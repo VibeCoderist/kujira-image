@@ -210,6 +210,7 @@ ctest --test-dir build --output-on-failure
 | Shortcut | Action |
 |---|---|
 | Wheel / `↑` `↓` / `Space` | Scroll gallery or comic strip |
+| `PageUp` `PageDown` / `Home` `End` | Page scroll or jump to start/end (Gallery, Reader & Lightbox) |
 | `Ctrl` + Wheel | Zoom gallery tiles or comic strip (anchored) |
 | Wheel *(Lightbox)* | Zoom toward the cursor |
 | `←` `→` *(Lightbox)* | Previous / next photo |
@@ -218,7 +219,7 @@ ctest --test-dir build --output-on-failure
 | `Ctrl+Z` / `Ctrl+Y` *(Edit)* | Undo / redo |
 | Hold `Space` *(Edit)* | Compare with original |
 | `Ctrl+C` / `Ctrl+P` / `Del` | Copy / print / move to trash |
-| `+` / `-` *(Reader)* | Night-reading dimmer |
+| `+` / `-` *(Reader)* | `Light+` / `Light-` (adjust page brightness / dimmer) |
 | `[` / `]` *(Reader)* | Previous / next chapter |
 | `Ctrl+F` | Search / filter the gallery |
 | `F` / `F11` | Fullscreen |

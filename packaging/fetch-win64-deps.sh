@@ -76,10 +76,16 @@ for dll in libwebp-7.dll libwebpdemux-2.dll; do
 done
 
 # Upstream SDL2_ttf MinGW DLL includes ~7 MB of DWARF debug info; strip it if
-# MinGW strip is installed so the portable bundle stays small (~1.8 MB).
-if [[ -f "${PREFIX}/bin/SDL2_ttf.dll" ]] && command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
-    echo ">> stripping debug symbols from SDL2_ttf.dll"
-    x86_64-w64-mingw32-strip --strip-unneeded "${PREFIX}/bin/SDL2_ttf.dll"
+# a compatible MinGW strip tool is available so the portable bundle stays small (~1.8 MB).
+STRIP_BIN=""
+if command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
+    STRIP_BIN="x86_64-w64-mingw32-strip"
+elif [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] && command -v strip >/dev/null 2>&1; then
+    STRIP_BIN="strip"
+fi
+if [[ -f "${PREFIX}/bin/SDL2_ttf.dll" && -n "${STRIP_BIN}" ]]; then
+    echo ">> stripping debug symbols from SDL2_ttf.dll (${STRIP_BIN})"
+    "${STRIP_BIN}" --strip-unneeded "${PREFIX}/bin/SDL2_ttf.dll"
 fi
 
 # Upstream SDL2 2.30.10 sdl2-config.cmake hardcodes /tmp/tardir/... build paths;
