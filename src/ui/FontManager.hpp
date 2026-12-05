@@ -33,6 +33,13 @@ public:
                    int pt_size,
                    Color color);
 
+    void draw_text_f(SDL_Renderer* renderer,
+                     const std::string& text,
+                     float x,
+                     float y,
+                     int pt_size,
+                     Color color);
+
     // Draws text clipped with "..." if it exceeds max_width.
     void draw_text_ellipsized(SDL_Renderer* renderer,
                               const std::string& text,
@@ -41,6 +48,14 @@ public:
                               int max_width,
                               int pt_size,
                               Color color);
+
+    void draw_text_ellipsized_f(SDL_Renderer* renderer,
+                                const std::string& text,
+                                float x,
+                                float y,
+                                int max_width,
+                                int pt_size,
+                                Color color);
 
     void clear_texture_cache();
 
@@ -51,12 +66,21 @@ private:
         int h = 0;
     };
 
+    struct CachedSize {
+        int w = 0;
+        int h = 0;
+    };
+
     TTF_Font* get_font(int pt_size);
+    const std::string& ellipsize_cached(const std::string& text, int max_width, int pt_size);
 
     std::filesystem::path font_path_;
     std::unordered_map<int, TTF_Font*> fonts_;
     std::unordered_map<std::string, CachedText> cache_;
+    std::unordered_map<std::string, CachedSize> measure_cache_;
+    std::unordered_map<std::string, std::string> ellipsize_cache_;
     static constexpr size_t kMaxCachedEntries = 512;
+    static constexpr size_t kMaxMetricEntries = 1024;
 };
 
 } // namespace kujira

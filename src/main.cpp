@@ -40,12 +40,13 @@ int main(int argc, char* argv[]) {
     const auto args = get_utf8_args(argc, argv);
     std::vector<std::filesystem::path> cli_paths;
     std::filesystem::path import_test_source;
+    bool frame_stats = false;
 
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (arg == "-h" || arg == "--help") {
             std::printf("Kujira Image v0.3.0 — Simple cross-platform photo gallery, CBZ reader & editor\n");
-            std::printf("Usage: %s [--import-test <source_dir>] [folder_or_cbz_or_image ...]\n",
+            std::printf("Usage: %s [--import-test <source_dir>] [--frame-stats] [folder_or_cbz_or_image ...]\n",
                         args.empty() ? "kujira" : args[0].c_str());
             std::printf("\nControls:\n");
             std::printf("  Mouse wheel / Arrows       Scroll gallery or comic strip\n");
@@ -66,10 +67,15 @@ int main(int argc, char* argv[]) {
             import_test_source = kujira::utf8_to_path(args[++i]);
             continue;
         }
+        if (arg == "--frame-stats") {
+            frame_stats = true;
+            continue;
+        }
         cli_paths.push_back(kujira::utf8_to_path(arg));
     }
 
     kujira::App app;
+    app.set_frame_stats(frame_stats);
     if (!app.init(cli_paths, import_test_source)) {
         return 1;
     }

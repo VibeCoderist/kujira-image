@@ -21,6 +21,8 @@ bool FontManager::init(const std::filesystem::path& font_path) {
 
 void FontManager::shutdown() {
     clear_texture_cache();
+    measure_cache_.clear();
+    ellipsize_cache_.clear();
     for (auto& [sz, font] : fonts_) {
         if (font) TTF_CloseFont(font);
     }
@@ -46,9 +48,27 @@ void FontManager::measure(const std::string& text, int pt_size, int& out_w, int&
     out_w = 0;
     out_h = 0;
     if (text.empty()) return;
+    pt_size = std::clamp(pt_size, 9, 48);
+
+    std::string mkey;
+    mkey.reserve(text.size() + 6);
+    mkey.append(std::to_string(pt_size));
+    mkey.push_back('|');
+    mkey.append(text);
+
+    if (auto it = measure_cache_.find(mkey); it != measure_cache_.end()) {
+        out_w = it->second.w;
+        out_h = it->second.h;
+        return;
+    }
+
     TTF_Font* f = get_font(pt_size);
     if (!f) return;
     TTF_SizeUTF8(f, text.c_str(), &out_w, &out_h);
+    if (measure_cache_.size() >= kMaxMetricEntries) {
+        measure_cache_.clear();
+    }
+    measure_cache_.emplace(std::move(mkey), CachedSize{out_w, out_h});
 }
 
 void FontManager::draw_text(SDL_Renderer* renderer,
@@ -57,6 +77,15 @@ void FontManager::draw_text(SDL_Renderer* renderer,
                             int y,
                             int pt_size,
                             Color color) {
+    draw_text_f(renderer, text, static_cast<float>(x), static_cast<float>(y), pt_size, color);
+}
+
+void FontManager::draw_text_f(SDL_Renderer* renderer,
+                              const std::string& text,
+                              float x,
+                              float y,
+                              int pt_size,
+                              Color color) {
     if (!renderer || text.empty()) return;
     TTF_Font* f = get_font(pt_size);
     if (!f) return;
@@ -93,6 +122,7 @@ void FontManager::draw_text(SDL_Renderer* renderer,
         // alpha blending across Linux OpenGL, Windows Direct3D, and Wine wined3d renderers.
         SDL_Surface* rgba = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
         SDL_Surface* upload = rgba ? rgba : raw;
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
         SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, upload);
         int w = upload->w;
         int h = upload->h;
@@ -114,8 +144,65 @@ void FontManager::draw_text(SDL_Renderer* renderer,
         it = inserted;
     }
 
-    SDL_Rect dst{x, y, it->second.w, it->second.h};
-    SDL_RenderCopy(renderer, it->second.texture, nullptr, &dst);
+    SDL_FRect dst{x, y, static_cast<float>(it->second.w), static_cast<float>(it->second.h)};
+    SDL_RenderCopyF(renderer, it->second.texture, nullptr, &dst);
+}
+
+const std::string& FontManager::ellipsize_cached(const std::string& text,
+                                                 int max_width,
+                                                 int pt_size) {
+    pt_size = std::clamp(pt_size, 9, 48);
+    std::string ekey;
+    ekey.reserve(text.size() + 14);
+    ekey.append(std::to_string(pt_size));
+    ekey.push_back('|');
+    ekey.append(std::to_string(max_width));
+    ekey.push_back('|');
+    ekey.append(text);
+
+    if (auto it = ellipsize_cache_.find(ekey); it != ellipsize_cache_.end()) {
+        return it->second;
+    }
+
+    int w = 0, h = 0;
+    measure(text, pt_size, w, h);
+    std::string result;
+    if (w <= max_width) {
+        result = text;
+    } else {
+        // Collect valid UTF-8 codepoint boundary byte offsets so binary search
+        // can never split a multi-byte sequence or stall with mid == lo.
+        std::vector<size_t> cuts;
+        cuts.reserve(text.size() + 1);
+        cuts.push_back(0);
+        for (size_t i = 1; i <= text.size(); ++i) {
+            if (i == text.size() || (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80) {
+                cuts.push_back(i);
+            }
+        }
+
+        const std::string dots = "...";
+        size_t lo = 0;
+        size_t hi = cuts.size() - 1;
+        while (lo < hi) {
+            size_t mid = (lo + hi + 1) / 2;
+            std::string cand = text.substr(0, cuts[mid]) + dots;
+            int cw = 0, ch = 0;
+            measure(cand, pt_size, cw, ch);
+            if (cw <= max_width) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        result = (lo > 0) ? (text.substr(0, cuts[lo]) + dots) : dots;
+    }
+
+    if (ellipsize_cache_.size() >= kMaxMetricEntries) {
+        ellipsize_cache_.clear();
+    }
+    auto [inserted, _] = ellipsize_cache_.emplace(std::move(ekey), std::move(result));
+    return inserted->second;
 }
 
 void FontManager::draw_text_ellipsized(SDL_Renderer* renderer,
@@ -125,42 +212,20 @@ void FontManager::draw_text_ellipsized(SDL_Renderer* renderer,
                                        int max_width,
                                        int pt_size,
                                        Color color) {
+    draw_text_ellipsized_f(renderer, text, static_cast<float>(x), static_cast<float>(y),
+                           max_width, pt_size, color);
+}
+
+void FontManager::draw_text_ellipsized_f(SDL_Renderer* renderer,
+                                         const std::string& text,
+                                         float x,
+                                         float y,
+                                         int max_width,
+                                         int pt_size,
+                                         Color color) {
     if (!renderer || text.empty() || max_width <= 8) return;
-    int w = 0, h = 0;
-    measure(text, pt_size, w, h);
-    if (w <= max_width) {
-        draw_text(renderer, text, x, y, pt_size, color);
-        return;
-    }
-
-    // Collect valid UTF-8 codepoint boundary byte offsets so binary search
-    // can never split a multi-byte sequence or stall with mid == lo.
-    std::vector<size_t> cuts;
-    cuts.reserve(text.size() + 1);
-    cuts.push_back(0);
-    for (size_t i = 1; i <= text.size(); ++i) {
-        if (i == text.size() || (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80) {
-            cuts.push_back(i);
-        }
-    }
-
-    const std::string dots = "...";
-    size_t lo = 0;
-    size_t hi = cuts.size() - 1;
-    while (lo < hi) {
-        size_t mid = (lo + hi + 1) / 2;
-        std::string cand = text.substr(0, cuts[mid]) + dots;
-        int cw = 0, ch = 0;
-        measure(cand, pt_size, cw, ch);
-        if (cw <= max_width) {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-
-    std::string final_str = (lo > 0) ? (text.substr(0, cuts[lo]) + dots) : dots;
-    draw_text(renderer, final_str, x, y, pt_size, color);
+    const std::string& final_str = ellipsize_cached(text, max_width, pt_size);
+    draw_text_f(renderer, final_str, x, y, pt_size, color);
 }
 
 void FontManager::clear_texture_cache() {

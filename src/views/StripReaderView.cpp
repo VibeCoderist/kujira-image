@@ -51,6 +51,8 @@ void StripReaderView::open(std::string title,
     zoom_ = std::clamp(static_cast<double>(initial_zoom), 0.4, 2.5);
     dimmer_alpha_ = std::clamp(initial_dimmer, 0, 210);
     current_page_ = 0;
+    last_first_vis_ = 0;
+    last_last_vis_ = 0;
 }
 
 void StripReaderView::close() {
@@ -69,6 +71,8 @@ void StripReaderView::close() {
     pages_.clear();
     title_.clear();
     current_page_ = 0;
+    last_first_vis_ = 0;
+    last_last_vis_ = 0;
     pan_dragging_ = false;
 }
 
@@ -329,7 +333,11 @@ void StripReaderView::clamp_scroll(const Rect& viewport) noexcept {
 
 int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
     if (!r) return 0;
-    const int max_uploads = (std::abs(scroll_vel_) > 30.0) ? 1 : 3;
+    const bool coasting = (std::abs(scroll_vel_) > 1.0);
+    const int max_uploads = coasting ? 1 : 3;
+    const int vis_lo = std::max(0, last_first_vis_ - 1);
+    const int vis_hi = last_last_vis_ + 1;
+    std::deque<DecodedPage> deferred;
     int uploaded = 0;
     while (uploaded < max_uploads) {
         DecodedPage dp;
@@ -340,6 +348,15 @@ int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
             ready_.pop_front();
         }
         if (dp.session != session_id_ || dp.index >= pages_.size()) continue;
+        // While momentum coasting, only upload visible/immediately-adjacent pages so off-screen
+        // multi-megabyte GPU texture uploads never stutter deceleration!
+        if (coasting) {
+            const int idx_i = static_cast<int>(dp.index);
+            if (idx_i < vis_lo || idx_i > vis_hi) {
+                deferred.push_back(std::move(dp));
+                continue;
+            }
+        }
         auto& slot = pages_[dp.index];
         slot.queued = false;
         if (!dp.surface) {
@@ -381,6 +398,13 @@ int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
             ++uploaded;
         } else {
             slot.failed = true;
+        }
+    }
+    if (!deferred.empty()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        while (!deferred.empty()) {
+            ready_.push_front(std::move(deferred.back()));
+            deferred.pop_back();
         }
     }
     return uploaded;
@@ -631,19 +655,27 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
         const double damping = touch_coasting_ ? 3.4 : 9.5;
         const double decay = std::exp(-damping * dt_seconds);
         const double step = scroll_vel_ * ((1.0 - decay) / damping);
+        const double prev_primary = is_horizontal() ? scroll_x_ : scroll_y_;
         if (is_horizontal()) {
             scroll_x_ += step;
         } else {
             scroll_y_ += step;
         }
         scroll_vel_ *= decay;
-        if (std::abs(scroll_vel_) < 24.0) {
+        if (std::abs(scroll_vel_) < 5.0) {
+            scroll_vel_ = 0.0;
+            touch_coasting_ = false;
+        }
+        clamp_scroll(viewport);
+        const double cur_primary = is_horizontal() ? scroll_x_ : scroll_y_;
+        if (std::abs(cur_primary - prev_primary) < 1e-6 && std::abs(step) > 0.01) {
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
         }
         animating = true;
+    } else {
+        clamp_scroll(viewport);
     }
-    clamp_scroll(viewport);
     return animating;
 }
 
@@ -794,11 +826,20 @@ void StripReaderView::render(SDL_Renderer* r,
         first_vis = current_page_;
         last_vis = current_page_;
     }
+    last_first_vis_ = first_vis;
+    last_last_vis_ = last_vis;
 
     int load_lo = std::max(0, first_vis - 2);
     int load_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 4);
     int keep_lo = std::max(0, first_vis - 8);
     int keep_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 10);
+
+    int live_textures = 0;
+    for (const auto& slot : pages_) {
+        if (slot.texture) ++live_textures;
+    }
+    // Defer synchronous glDeleteTextures eviction while actively coasting unless VRAM budget is high
+    const bool allow_evict = (std::abs(scroll_vel_) <= 1.0 && !pan_dragging_) || live_textures > 24;
 
     const uint64_t gen = pool_.current_generation();
     const uint64_t sess = session_id_;
@@ -818,7 +859,7 @@ void StripReaderView::render(SDL_Renderer* r,
                     ready_.push_back(DecodedPage{i, sess, std::move(surf)});
                 });
             }
-        } else if (ii < keep_lo || ii > keep_hi) {
+        } else if (allow_evict && (ii < keep_lo || ii > keep_hi)) {
             if (slot.texture) {
                 SDL_DestroyTexture(slot.texture);
                 slot.texture = nullptr;

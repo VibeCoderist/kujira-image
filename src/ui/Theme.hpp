@@ -39,6 +39,8 @@ void fill_rect(SDL_Renderer* r, const Rect& rect, Color c);
 void draw_rect(SDL_Renderer* r, const Rect& rect, Color c);
 void fill_rounded_rect(SDL_Renderer* r, const Rect& rect, int radius, Color c);
 void draw_rounded_rect(SDL_Renderer* r, const Rect& rect, int radius, Color c);
+void fill_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c);
+void draw_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c);
 void fill_circle(SDL_Renderer* r, int cx, int cy, int radius, Color c);
 
 // Computes aspect-preserving destination rect centered inside `bounds`.

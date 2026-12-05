@@ -713,7 +713,7 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
         // Exact analytical integral of v(t) = v0 * exp(-k*t) for jitter-free framerate-independent glide
         scroll_y_ += scroll_vel_ * ((1.0 - decay) / damping);
         scroll_vel_ *= decay;
-        if (std::abs(scroll_vel_) < 24.0) {
+        if (std::abs(scroll_vel_) < 6.0) {
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
         }
@@ -799,7 +799,7 @@ void GalleryView::render(SDL_Renderer* r,
     const int row_step = gl.cell_h + gl.gap;
     const double vis_top = scroll_y_;
     const double vis_bot = scroll_y_ + viewport.h;
-    const bool do_lookahead = (!fast_scrolling && !dragging_bar && std::abs(scroll_vel_) < 40.0);
+    const bool do_lookahead = (!fast_scrolling && !dragging_bar && std::abs(scroll_vel_) < 1.0);
     const double pre_top = do_lookahead ? (vis_top - row_step * 2) : vis_top;
     const double pre_bot = do_lookahead ? (vis_bot + row_step * 3) : vis_bot;
 
@@ -812,14 +812,18 @@ void GalleryView::render(SDL_Renderer* r,
 
         // Draw foldable section header bar (click to fold / unfold folder or date group!)
         if (!sec.header.empty()) {
-            int hy = viewport.y + sec.y_header - static_cast<int>(std::lround(scroll_y_));
+            const float hyf = static_cast<float>(static_cast<double>(viewport.y + sec.y_header) - scroll_y_);
+            int hy = static_cast<int>(std::lround(hyf));
+            const float h_sub_dy = hyf - static_cast<float>(hy);
             if (hy + gl.header_h >= viewport.y && hy <= viewport.y + viewport.h) {
                 const bool hhov = (static_cast<int>(sidx) == hovered_header_);
                 int bar_x = viewport.x + gl.pad_x;
                 int bar_w = viewport.w - gl.pad_x * 2 - gl.scrollbar_w;
                 if (hhov) {
-                    ui_draw::fill_rounded_rect(r, Rect{bar_x - 6, hy + 1, bar_w + 12, gl.header_h - 4},
-                                               6, theme.card_hover);
+                    ui_draw::fill_rounded_rect_f(r, static_cast<float>(bar_x - 6), hyf + 1.0f,
+                                                 static_cast<float>(bar_w + 12),
+                                                 static_cast<float>(gl.header_h - 4),
+                                                 6, theme.card_hover);
                 }
 
                 // Crisp chevron: ">" when folded, "v" when expanded
@@ -840,14 +844,18 @@ void GalleryView::render(SDL_Renderer* r,
 
                 int hw = 0, hh = 0;
                 fonts.measure(sec.header, 15, hw, hh);
-                fonts.draw_text(r, sec.header, bar_x + 22, hy + (gl.header_h - hh) / 2 - 1, 15,
-                                hhov ? theme.accent : theme.text);
+                fonts.draw_text_f(r, sec.header, static_cast<float>(bar_x + 22),
+                                  static_cast<float>(hy + (gl.header_h - hh) / 2 - 1) + h_sub_dy,
+                                  15, hhov ? theme.accent : theme.text);
 
                 int line_x = bar_x + 22 + hw + 14;
                 int line_w = (bar_x + bar_w) - line_x;
                 if (line_w > 20) {
-                    ui_draw::fill_rect(r, Rect{line_x, hy + gl.header_h / 2 - 1, line_w, 1},
-                                       hhov ? theme.accent.with_alpha(120) : theme.card_border);
+                    SDL_FRect hline{static_cast<float>(line_x),
+                                    hyf + static_cast<float>(gl.header_h) * 0.5f - 1.0f,
+                                    static_cast<float>(line_w), 1.0f};
+                    ui_draw::set_color(r, hhov ? theme.accent.with_alpha(120) : theme.card_border);
+                    SDL_RenderFillRectF(r, &hline);
                 }
             }
         }
@@ -891,8 +899,11 @@ void GalleryView::render(SDL_Renderer* r,
                 Rect card{x, y, gl.cell_w, gl.cell_h};
                 const bool frameless_img = (frameless_tiles_ && item.kind == ItemKind::Image);
                 if (!frameless_img) {
-                    ui_draw::fill_rounded_rect(r, card, frameless_tiles_ ? 6 : 10,
-                                               is_hover ? theme.card_hover : theme.card_bg);
+                    ui_draw::fill_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
+                                                 static_cast<float>(gl.cell_w),
+                                                 static_cast<float>(gl.cell_h),
+                                                 frameless_tiles_ ? 6 : 10,
+                                                 is_hover ? theme.card_hover : theme.card_bg);
                 }
 
                 const int inset = frameless_img ? 0 : (frameless_tiles_ ? 3 : 6);
@@ -911,7 +922,7 @@ void GalleryView::render(SDL_Renderer* r,
                         img_bounds = dst;
                         SDL_FRect fdst{
                             static_cast<float>(dst.x),
-                            static_cast<float>(dst.y) + (frameless_img ? sub_dy : 0.0f),
+                            static_cast<float>(dst.y) + sub_dy,
                             static_cast<float>(dst.w),
                             static_cast<float>(dst.h),
                         };
@@ -1011,10 +1022,19 @@ void GalleryView::render(SDL_Renderer* r,
                         if (tex.texture) {
                             SDL_Rect src = ui_draw::cover_source_rect(tex.width, tex.height,
                                                                       slots[s].w, slots[s].h);
-                            SDL_Rect dst = slots[s].to_sdl();
-                            SDL_RenderCopy(r, tex.texture, &src, &dst);
+                            SDL_FRect fdst{
+                                static_cast<float>(slots[s].x),
+                                static_cast<float>(slots[s].y) + sub_dy,
+                                static_cast<float>(slots[s].w),
+                                static_cast<float>(slots[s].h),
+                            };
+                            SDL_RenderCopyF(r, tex.texture, &src, &fdst);
                         } else {
-                            ui_draw::fill_rounded_rect(r, slots[s], 4, theme.placeholder_bg);
+                            ui_draw::fill_rounded_rect_f(r, static_cast<float>(slots[s].x),
+                                                         static_cast<float>(slots[s].y) + sub_dy,
+                                                         static_cast<float>(slots[s].w),
+                                                         static_cast<float>(slots[s].h),
+                                                         4, theme.placeholder_bg);
                         }
                     }
 
@@ -1037,20 +1057,24 @@ void GalleryView::render(SDL_Renderer* r,
                 if (!frameless_img) {
                     const int radius = frameless_tiles_ ? 6 : 10;
                     Color border_c = (is_selected || is_hover) ? theme.accent : theme.card_border;
-                    ui_draw::draw_rounded_rect(r, card, radius, border_c);
+                    ui_draw::draw_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
+                                                 static_cast<float>(gl.cell_w),
+                                                 static_cast<float>(gl.cell_h),
+                                                 radius, border_c);
                     if (is_selected) {
-                        ui_draw::draw_rounded_rect(
-                            r, Rect{card.x + 1, card.y + 1, card.w - 2, card.h - 2}, radius - 1,
-                            theme.accent);
+                        ui_draw::draw_rounded_rect_f(
+                            r, static_cast<float>(x + 1), static_cast<float>(yf) + 1.0f,
+                            static_cast<float>(gl.cell_w - 2), static_cast<float>(gl.cell_h - 2),
+                            radius - 1, theme.accent);
                     }
                 }
 
                 // Caption beneath media
-                int text_y = y + gl.media_h + (frameless_tiles_ ? 4 : 6);
+                float text_yf = static_cast<float>(y + gl.media_h + (frameless_tiles_ ? 4 : 6)) + sub_dy;
                 int text_pad = frameless_img ? 4 : 10;
-                fonts.draw_text_ellipsized(r, item.name, x + text_pad, text_y,
-                                           gl.cell_w - text_pad * 2, 13,
-                                           (is_hover || is_selected) ? theme.text : theme.text_muted);
+                fonts.draw_text_ellipsized_f(r, item.name, static_cast<float>(x + text_pad), text_yf,
+                                             gl.cell_w - text_pad * 2, 13,
+                                             (is_hover || is_selected) ? theme.text : theme.text_muted);
             }
         }
     }

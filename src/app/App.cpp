@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <thread>
 
 namespace kujira {
 
@@ -1733,6 +1735,32 @@ int App::run() {
         return 1.0 / 60.0;
     };
     double target_dt = display_target_dt();
+    double vsync_dt = target_dt;
+    double prev_raw_dt = target_dt;
+    int fast_present_streak = 0;
+    bool vsync_broken = !has_vsync_;
+    bool pace_active = false;
+    clock::time_point pace_deadline = prev_time;
+    double steady_dt_sum = 0.0;
+    double steady_dt_ref = 0.0;
+    int steady_dt_count = 0;
+
+    // Optional --frame-stats diagnostics (zero cost when disabled)
+    double stats_accum_sec = 0.0;
+    int stats_frames = 0;
+    int stats_drops = 0;
+    double stats_min_dt = 1e9;
+    double stats_max_dt = 0.0;
+    double stats_max_cpu = 0.0;
+    double stats_max_present = 0.0;
+    if (frame_stats_) {
+        SDL_RendererInfo ri{};
+        SDL_GetRendererInfo(renderer_, &ri);
+        std::fprintf(stderr,
+                     "[frame-stats] renderer=%s has_vsync=%d target_ms=%.3f\n",
+                     ri.name ? ri.name : "?", has_vsync_ ? 1 : 0, target_dt * 1000.0);
+        std::fflush(stderr);
+    }
 
     while (running_) {
         const bool scan_active =
@@ -1775,15 +1803,46 @@ int App::run() {
         auto frame_start = clock::now();
         double raw_dt = std::chrono::duration<double>(frame_start - prev_time).count();
         prev_time = frame_start;
-        // Eliminate first-frame sleep-jump and X11/compositor VSync dt jitter during smooth scrolling
+
+        // Self-calibrate vsync_dt gently to true display VSync period (handles 59.94Hz or 120Hz+ panels)
+        if (was_animating && has_vsync_ && !vsync_broken && raw_dt >= 0.0025 && raw_dt <= 0.04) {
+            if (std::abs(raw_dt - vsync_dt) <= vsync_dt * 0.25) {
+                vsync_dt = 0.90 * vsync_dt + 0.10 * raw_dt;
+                steady_dt_count = 0;
+            } else {
+                if (steady_dt_count == 0 ||
+                    std::abs(raw_dt - steady_dt_ref) > steady_dt_ref * 0.15) {
+                    steady_dt_ref = raw_dt;
+                    steady_dt_sum = raw_dt;
+                    steady_dt_count = 1;
+                } else {
+                    steady_dt_sum += raw_dt;
+                    ++steady_dt_count;
+                    if (steady_dt_count >= 8) {
+                        vsync_dt = steady_dt_sum / static_cast<double>(steady_dt_count);
+                        target_dt = vsync_dt;
+                        steady_dt_count = 0;
+                    }
+                }
+            }
+        }
+
+        // Swap-queue-immune VSync dt: absorbs X11/compositor wakeup jitter & triple-buffer pre-fill pairs
+        const double step_dt = vsync_broken ? target_dt : vsync_dt;
         double dt = 0.0;
         if (!was_animating) {
-            dt = std::clamp(raw_dt, 0.0, target_dt);
-        } else if (raw_dt >= target_dt * 0.65 && raw_dt <= target_dt * 1.35) {
-            dt = target_dt;
+            dt = std::clamp(raw_dt, 0.0, step_dt);
+        } else if (raw_dt < step_dt * 1.75) {
+            dt = step_dt;
+        } else if (!vsync_broken && prev_raw_dt < step_dt * 0.60 &&
+                   (prev_raw_dt + raw_dt) <= step_dt * 2.40) {
+            dt = step_dt;
         } else {
-            dt = std::clamp(raw_dt, 0.0, 0.05);
+            double refreshes = std::max(1.0, std::round(raw_dt / step_dt));
+            dt = std::clamp(refreshes * step_dt, step_dt, 0.05);
+            if (frame_stats_) ++stats_drops;
         }
+        prev_raw_dt = raw_dt;
         app_time_sec_ += std::clamp(raw_dt, 0.0, 0.5);
 
         int win_w = 0, win_h = 0;
@@ -1839,8 +1898,15 @@ int App::run() {
                     win_dragging_ = false;
                     return;
                 }
+                if (e.window.event == SDL_WINDOWEVENT_MOVED ||
+                    e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
+                    target_dt = display_target_dt();
+                    vsync_dt = target_dt;
+                    return;
+                }
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
                     target_dt = display_target_dt();
+                    vsync_dt = target_dt;
                     if (!is_fullscreen_ && !is_maximized_) {
                         normal_win_w_ = e.window.data1;
                         normal_win_h_ = e.window.data2;
@@ -2186,9 +2252,18 @@ int App::run() {
             needs_redraw = true;
         }
 
-        // Keep GPU texture upload budget tight while scrolling/animating so VSync never drops a frame
-        if (thumbs_ && thumbs_->pump_uploads(renderer_, animating ? 1.8 : 5.0) > 0) {
-            needs_redraw = true;
+        // Pause background gallery thumbnail GPU uploads during StripReader momentum, and keep
+        // gallery upload budget ultra-tight during gallery coasting so VSync never stalls a frame.
+        const bool strip_coasting =
+            (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+        const bool gallery_coasting =
+            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+             gallery_.is_animating());
+        if (thumbs_ && !strip_coasting) {
+            const double budget_ms = gallery_coasting ? 0.6 : (animating ? 1.5 : 5.0);
+            if (thumbs_->pump_uploads(renderer_, budget_ms) > 0) {
+                needs_redraw = true;
+            }
         }
 
         if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
@@ -2197,7 +2272,11 @@ int App::run() {
             if (lightbox_.update(dt, renderer_)) needs_redraw = true;
         } else if (view_state_ == ViewState::StripReader) {
             if (strip_reader_.update(dt, content_vp, renderer_)) {
-                topbar_.set_title(strip_reader_.title(), strip_reader_.page_subtitle());
+                std::string sub = strip_reader_.page_subtitle();
+                if (sub != last_strip_subtitle_) {
+                    last_strip_subtitle_ = sub;
+                    topbar_.set_title(strip_reader_.title(), sub);
+                }
                 needs_redraw = true;
             }
         }
@@ -2232,6 +2311,10 @@ int App::run() {
 
         // Skip rendering completely when idle — keeps idle CPU at ~0%!
         if (!needs_redraw) {
+            was_animating = false;
+            pace_active = false;
+            fast_present_streak = 0;
+            steady_dt_count = 0;
             continue;
         }
 
@@ -2315,7 +2398,9 @@ int App::run() {
             SDL_RenderDrawRect(renderer_, &border);
         }
 
+        auto present_start = clock::now();
         SDL_RenderPresent(renderer_);
+        auto present_end = clock::now();
         needs_redraw = false;
 
         // Track whether we're actively animating going into the next frame
@@ -2324,18 +2409,89 @@ int App::run() {
                                 gallery_.is_animating()) ||
                                (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
                                (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+
+        const double cpu_sec = std::chrono::duration<double>(present_start - frame_start).count();
+        const double present_sec = std::chrono::duration<double>(present_end - present_start).count();
+        const double frame_sec = std::chrono::duration<double>(present_end - frame_start).count();
+
+        if (frame_stats_ && was_animating) {
+            stats_accum_sec += raw_dt;
+            ++stats_frames;
+            stats_min_dt = std::min(stats_min_dt, raw_dt);
+            stats_max_dt = std::max(stats_max_dt, raw_dt);
+            stats_max_cpu = std::max(stats_max_cpu, cpu_sec);
+            stats_max_present = std::max(stats_max_present, present_sec);
+            if (stats_accum_sec >= 1.0) {
+                std::fprintf(stderr,
+                             "[frame-stats] fps=%.1f vsync=%.2fms raw_dt=[%.2f/%.2f/%.2f]ms "
+                             "max_cpu=%.2fms max_present=%.2fms paced=%d drops=%d\n",
+                             static_cast<double>(stats_frames) / stats_accum_sec,
+                             step_dt * 1000.0,
+                             stats_min_dt * 1000.0,
+                             (stats_accum_sec / std::max(1, stats_frames)) * 1000.0,
+                             stats_max_dt * 1000.0,
+                             stats_max_cpu * 1000.0,
+                             stats_max_present * 1000.0,
+                             vsync_broken ? 1 : 0,
+                             stats_drops);
+                std::fflush(stderr);
+                stats_accum_sec = 0.0;
+                stats_frames = 0;
+                stats_drops = 0;
+                stats_min_dt = 1e9;
+                stats_max_dt = 0.0;
+                stats_max_cpu = 0.0;
+                stats_max_present = 0.0;
+            }
+        }
+
         was_animating = still_animating;
 
-        // Pace frames cleanly when running without VSync OR when an X11 compositor returns from
-        // glXSwapBuffers immediately (preventing swap-queue overflow & 1ms/32ms sawtooth stutter).
         if (still_animating) {
-            double frame_sec = std::chrono::duration<double>(clock::now() - frame_start).count();
-            if (!has_vsync_ || frame_sec < target_dt * 0.55) {
-                int sleep_ms = static_cast<int>((target_dt - frame_sec) * 1000.0) - 1;
-                if (sleep_ms >= 1) {
-                    SDL_Delay(static_cast<Uint32>(sleep_ms));
+            // Only fall back to software pacing if VSync is genuinely absent/non-blocking
+            // (8 consecutive frames completing in < 2.5ms, impossible on <= 360Hz hardware VSync).
+            // Never sleep after a working VSync present, which causes missed VSync beats!
+            if (has_vsync_) {
+                if (frame_sec < 0.0025) {
+                    ++fast_present_streak;
+                    if (fast_present_streak >= 8) {
+                        vsync_broken = true;
+                    }
+                } else {
+                    fast_present_streak = 0;
+                    if (vsync_broken && present_sec >= target_dt * 0.55) {
+                        vsync_broken = false;
+                        pace_active = false;
+                    }
                 }
             }
+
+            if (vsync_broken) {
+                auto target_dur = std::chrono::duration_cast<clock::duration>(
+                    std::chrono::duration<double>(target_dt));
+                if (!pace_active || pace_deadline < present_end - target_dur) {
+                    pace_deadline = frame_start + target_dur;
+                    pace_active = true;
+                } else {
+                    pace_deadline += target_dur;
+                }
+                auto now = clock::now();
+                if (pace_deadline > now) {
+                    constexpr auto kSpinMargin = std::chrono::microseconds(1500);
+                    if (pace_deadline - now > kSpinMargin) {
+                        std::this_thread::sleep_until(pace_deadline - kSpinMargin);
+                    }
+                    while (clock::now() < pace_deadline) {
+                        std::this_thread::yield();
+                    }
+                }
+            } else {
+                pace_active = false;
+            }
+        } else {
+            fast_present_streak = 0;
+            pace_active = false;
+            steady_dt_count = 0;
         }
     }
 

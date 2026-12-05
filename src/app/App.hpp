@@ -40,6 +40,7 @@ public:
     // import_test_source: optional folder to immediately open in Camera Import mode.
     bool init(const std::vector<std::filesystem::path>& cli_paths,
               const std::filesystem::path& import_test_source = {});
+    void set_frame_stats(bool enabled) noexcept { frame_stats_ = enabled; }
     int run();
     void shutdown();
 
@@ -118,6 +119,8 @@ private:
     bool is_fullscreen_ = false;
     bool is_maximized_ = false;
     bool has_vsync_ = false;
+    bool frame_stats_ = false;
+    std::string last_strip_subtitle_;
     bool use_manual_drag_ = false; // X11: handle TopBar drag + double-click maximize in-app
     bool win_drag_pending_ = false;
     bool win_dragging_ = false;

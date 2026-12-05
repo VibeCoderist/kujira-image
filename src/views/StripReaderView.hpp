@@ -130,6 +130,8 @@ private:
     double zoom_ = 1.0;
     int dimmer_alpha_ = 0; // 0 = bright (no dimming), up to 210
     int current_page_ = 0;
+    int last_first_vis_ = 0;
+    int last_last_vis_ = 0;
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
     float touch_momentum_ = 1.5f;

@@ -140,6 +140,68 @@ void draw_rounded_rect(SDL_Renderer* r, const Rect& rect, int radius, Color c) {
     }
 }
 
+void fill_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c) {
+    if (w <= 0.0f || h <= 0.0f) return;
+    int rad = std::clamp(radius, 0, static_cast<int>(std::min(w, h) * 0.5f));
+    set_color(r, c);
+    if (rad <= 1) {
+        SDL_FRect sr{x, y, w, h};
+        SDL_RenderFillRectF(r, &sr);
+        return;
+    }
+
+    const float rf = static_cast<float>(rad);
+    SDL_FRect mid{x, y + rf, w, h - 2.0f * rf};
+    if (mid.h > 0.0f) SDL_RenderFillRectF(r, &mid);
+
+    for (int dy = 0; dy < rad; ++dy) {
+        float cy = rf - static_cast<float>(dy) - 0.5f;
+        float dx = std::floor(rf - std::sqrt(std::max(0.0f, rf * rf - cy * cy)));
+        float x0 = x + dx;
+        float span = w - 2.0f * dx;
+        if (span > 0.0f) {
+            SDL_FRect top{x0, y + static_cast<float>(dy), span, 1.0f};
+            SDL_FRect bot{x0, y + h - 1.0f - static_cast<float>(dy), span, 1.0f};
+            SDL_RenderFillRectF(r, &top);
+            SDL_RenderFillRectF(r, &bot);
+        }
+    }
+}
+
+void draw_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c) {
+    if (w <= 0.0f || h <= 0.0f) return;
+    int rad = std::clamp(radius, 0, static_cast<int>(std::min(w, h) * 0.5f));
+    set_color(r, c);
+    if (rad <= 1) {
+        SDL_FRect sr{x, y, w, h};
+        SDL_RenderDrawRectF(r, &sr);
+        return;
+    }
+
+    const float rf = static_cast<float>(rad);
+    SDL_RenderDrawLineF(r, x + rf, y, x + w - 1.0f - rf, y);
+    SDL_RenderDrawLineF(r, x + rf, y + h - 1.0f, x + w - 1.0f - rf, y + h - 1.0f);
+    SDL_RenderDrawLineF(r, x, y + rf, x, y + h - 1.0f - rf);
+    SDL_RenderDrawLineF(r, x + w - 1.0f, y + rf, x + w - 1.0f, y + h - 1.0f - rf);
+
+    int prev_dx = rad;
+    for (int dy = 0; dy <= rad; ++dy) {
+        float cy = rf - static_cast<float>(dy);
+        int dx = static_cast<int>(std::lround(rf - std::sqrt(std::max(0.0f, rf * rf - cy * cy))));
+        int x_start = std::min(dx, prev_dx);
+        int x_end = std::max(dx, prev_dx);
+        float dyf = static_cast<float>(dy);
+        for (int sx = x_start; sx <= x_end; ++sx) {
+            float sxf = static_cast<float>(sx);
+            SDL_RenderDrawPointF(r, x + sxf, y + dyf);
+            SDL_RenderDrawPointF(r, x + w - 1.0f - sxf, y + dyf);
+            SDL_RenderDrawPointF(r, x + sxf, y + h - 1.0f - dyf);
+            SDL_RenderDrawPointF(r, x + w - 1.0f - sxf, y + h - 1.0f - dyf);
+        }
+        prev_dx = dx;
+    }
+}
+
 void fill_circle(SDL_Renderer* r, int cx, int cy, int radius, Color c) {
     if (radius <= 0) return;
     set_color(r, c);
