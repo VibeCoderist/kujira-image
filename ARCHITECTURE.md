@@ -1,0 +1,109 @@
+# Kujira Image — Codebase Architecture
+
+This document is a concise guide to how **Kujira Image** is structured, how data flows through the application, and the key design invariants to preserve when making changes.
+
+---
+
+## 1. High-Level Overview
+
+Kujira Image is a native **C++20 / SDL2** desktop application built as a single static core library (`kujira_core`, shared by both the `kujira` executable and `kujira_tests`) with zero heavy GUI framework dependencies. All UI chrome, vector icons, sliders, scrollbars, popovers, and smooth scrolling are rendered directly through `SDL_Renderer`.
+
+```text
+main.cpp
+  └─ App (src/app/) — SDL event loop, state machine, frameless windowing, async orchestration
+       ├─ TopBar & UI widgets (src/ui/) — single top bar, popovers, themes, vector icons, UTF-8 text
+       ├─ Views (src/views/)
+       │    ├─ GalleryView      — grid/split-section layout, scrollbar scrubbing, batch select, import grid
+       │    ├─ LightboxView     — single-photo viewer, zoom/pan, slideshow, EXIF info, live Edit Studio
+       │    └─ StripReaderView  — vertical / horizontal / manga RTL comic reader, windowed page cache
+       ├─ Media pipeline (src/media/)
+       │    ├─ ThumbCache       — two-tier GPU LRU + disk JPEG cache with prioritized worker pool
+       │    ├─ ImageOps         — image decoding (disk, .cbz, WPD), rotate/crop/flip, PNG/JPEG export
+       │    ├─ PhotoEngine      — non-destructive tone/color/sharpen/vignette/straighten/preset pipeline
+       │    └─ Exif             — fast 16 KB JPEG header parser (DateTimeOriginal, camera/shot, orientation)
+       ├─ Indexing & Import (src/index/)
+       │    ├─ LibraryIndex     — directory scanning (Card & Expanded), nested inspect cache, EXIF cache
+       │    ├─ ZipArchive       — miniz wrapper with cached entry lists for .cbz/.zip archives
+       │    ├─ DirectoryMonitor — lightweight background polling for filesystem changes
+       │    └─ Importer         — camera/SD/MTP streaming scan, deduplication, date-subfolder copy
+       ├─ Core utilities (src/core/) — Types, Utf8, Settings, Favorites, ReadingProgress, I18n, NaturalSort, ThreadPool
+       └─ Platform layer (src/platform/) — OS pickers, Trash, clipboard, wallpaper, WPD (Windows), GTK3 (Linux)
+```
+
+---
+
+## 2. Module Guide
+
+### `src/app/` — Application Coordinator
+- **`App.hpp` / `App.cpp`**: Owns the SDL2 window/renderer, event loop, and the 4-state view machine (`Gallery`, `Import`, `Lightbox`, `StripReader`).
+  - **Idle-first loop**: Sleeps via `SDL_WaitEventTimeout` when idle so background CPU usage stays near 0%; wakes immediately on input, texture uploads, animations, or async job completion.
+  - **Frameless windowing**: Uses `SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE` with `SDL_SetWindowHitTest` for 8-way native edge/corner resizing. On X11 and Windows/Wine, empty TopBar dragging and double-click Maximize/Restore are handled in-app (with an explicit self-resetting double-click tracker so repeated double-clicks in the same spot always work and single clicks never unmaximize). On Windows/Wine, maximizing sizes directly to `SDL_GetDisplayUsableBounds()` so the taskbar is respected and Wine `WS_POPUP` deadlocks are avoided.
+  - **Gallery Scan Cache (`gallery_scan_cache_`)**: Caches recent folder scan results keyed by `(mode, sort, path/roots)` so switching `Cards` ↔ `Lines`, `Name` ↔ `Date`, or navigating `Back` is instantaneous. Automatically invalidated on filesystem changes (`monitor_dirty_`), folder add/remove, import, trash, or language change.
+
+### `src/core/` — Core Data, Persistence & i18n
+- **`Types.hpp`**: Fundamental value types (`Rect`, `Color`, `MediaKey`, `GalleryItem`, `EditParams`, `ThemeMode`, `SortMode`, `StripDirection`, `ImportNaming`, `PhotoPreset`) and extension predicates.
+  - `MediaKey` uniquely identifies any renderable image across three sources: regular disk files, `.cbz`/`.zip` archive members (`archive_entry`), and Windows WPD MTP/PTP camera objects (`wpd_device_id` + `wpd_object_id`).
+- **`Utf8.hpp`**: Cross-platform UTF-8 ↔ `std::filesystem::path` helpers (`utf8_to_path`, `path_to_utf8`, `path_filename_utf8`, `path_stem_utf8`, `path_generic_utf8`). Always use these instead of `.string()` / `.u8string()` directly so non-ASCII filenames work identically on Linux and Windows MinGW/MSVC.
+- **`Settings.hpp/.cpp`**: INI persistence (`settings.ini`) for indexed folders, theme, sort mode, language, thumbnail size, comic zoom/direction/manga RTL/margin/dimmer, reverse scroll/zoom, import naming, and window dimensions. Slider/zoom writes are debounced via `App::mark_settings_dirty()`.
+- **`Favorites.hpp/.cpp`**: Line-delimited list of favorited photo paths with O(1) empty short-circuit and parent-directory canonicalization cache (keeps large gallery reloads fast).
+- **`ReadingProgress.hpp/.cpp`**: Persists last-read page index per comic book/folder path (`reading_progress.ini`).
+- **`I18n.hpp/.cpp`**: Loads `assets/lang/*.lang` (`key = value` with `{0}`/`{1}` placeholder substitution via `tr()` / `tr_fmt()`), with built-in English fallback and first-launch OS language auto-detection.
+- **`NaturalSort.hpp/.cpp`**: Case-insensitive natural string comparator (`2.jpg` before `10.jpg`).
+- **`ThreadPool.hpp/.cpp`**: Priority worker pool supporting high-priority visible requests and cancellable background work.
+
+### `src/index/` — Library Scanning, Archives & Camera Import
+- **`LibraryIndex.hpp/.cpp`**:
+  - `scan_directory` / `scan_roots` (**Card mode**): Loose images + 2×2 preview cards for folders and `.cbz` archives.
+  - `scan_directory_expanded` / `scan_roots_expanded` (**Expanded / Split mode**): Unfolds subfolders inline under collapsible section headers (including direct images, `.cbz` archives, and nested media subfolders).
+  - `inspect_subdirectory`: Discovers nested media up to 4 levels deep (budgeted at 32 dirs/folder, skipping common non-media code/build directories like `node_modules` and `CMakeFiles`), picks diverse covers across chapters/volumes, and caches results in `SubdirInspectCache` keyed by `(path, mtime)`.
+  - `ExifDateCache`: Persistent cache (`exif_dates.cache`) keyed by `(path, mtime, size)` so Date-sorted libraries avoid re-reading JPEG headers.
+  - Uses `directory_entry::last_write_time()` (`entry_mtime_seconds`) to minimize redundant `stat` / `_wstat64` syscalls on Windows/Wine.
+- **`ZipArchive.hpp/.cpp`**: RAII wrapper over vendored `third_party/miniz/` with cached naturally-sorted image entry lists per `(archive_path, mtime, size)` and safe on-demand entry extraction into memory.
+- **`DirectoryMonitor.hpp/.cpp`**: Background polling thread that flags `monitor_dirty_` when monitored roots change.
+- **`Importer.hpp/.cpp`**: Resolves DCIM/Camera roots on SD cards and Android MTP mounts, streams discovered batches live into the UI, flags already-imported files by `(filename, size)`, and copies selected items into flat or date-organized destination folders without overwriting existing files.
+
+### `src/media/` — Image Decoding, Thumbnails & Photo Editing
+- **`ThumbCache.hpp/.cpp`**:
+  - Two-tier cache: bounded GPU texture LRU (`SDL_Texture*`, uploaded exclusively on the main SDL thread via `pump_uploads()` with a per-frame time budget) + persistent disk JPEG cache (`cache/thumbs/*.jpg`), pruned by size and file count (`prune_disk_cache()`).
+  - `request_cached_only()` serves already-cached disk thumbnails during fast scrollbar scrubbing without queueing expensive full decodes until scrolling settles (300 ms).
+- **`ImageOps.hpp/.cpp`**: Decodes images from disk, `.cbz` memory buffers, or Windows WPD streams (converting to RGBA32 and applying EXIF orientation), performs 90° rotations, horizontal flip, normalized crop, aspect-preserving downscaling (e.g. 1920 px email copy), and PNG/JPEG saving.
+- **`PhotoEngine.hpp/.cpp`**: Non-destructive pixel pipeline (exposure, brightness, contrast, shadows/highlights, saturation, warmth, 6 color presets, unsharp-mask sharpen, vignette, and auto-cropped horizon straighten), plus auto-enhance histogram analysis and undo/redo history.
+- **`Exif.hpp/.cpp`**: Zero-dependency JPEG APP1/EXIF parser reading only the first 16 KB of a file to extract `DateTimeOriginal`, orientation, camera make/model, focal length, aperture, shutter speed, and ISO.
+
+### `src/ui/` — Custom UI Chrome & Rendering
+- **`Theme.hpp/.cpp`**: `DarkOcean` and `LightSeaMist` palettes plus rounded-rect, circle, and aspect-fit/cover drawing primitives (`ui_draw`).
+- **`FontManager.hpp/.cpp`**: `SDL_ttf` glyph/string texture cache with UTF-8 codepoint-safe binary-search ellipsization (`draw_text_ellipsized`) and RGBA32 surface normalization (ensures clean rendering under Wine/Direct3D).
+- **`VectorIcons.hpp/.cpp`**: Procedural vector icon renderer (brand whale fluke, swimming whale loader, navigation/editing icons, and frameless window Min/Max/Restore/Close glyphs).
+- **`Widget`, `Button`, `Slider`, `ScrollBar`**: Lightweight retained-bounds widgets; `ScrollBar` supports both vertical and horizontal orientations.
+- **`TopBar.hpp/.cpp`**: Single persistent chrome bar adapting to 6 modes (`GalleryRoot`, `GallerySubdir`, `GallerySelect`, `Import`, `Lightbox`, `StripReader`), plus floating popovers (root switcher, `≡` hamburger menu, `< Language` and `< Comic & Scroll` flyout sub-menus, `More v` PhotoEngine popover, Import options popover) and `is_draggable_point()` for frameless window dragging.
+
+### `src/views/` — Main Workspace Views
+- **`GalleryView.hpp/.cpp`**: Virtualized grid layout with collapsible section headers, 2×2 folder/archive collage cards, fast-scroll settle detection (immediate settle on `PageUp`/`PageDown`/`Home`/`End`), floating scrollbar timeline date pill, batch selection mode, and anchored `Ctrl+Wheel` tile resizing.
+- **`LightboxView.hpp/.cpp`**: Async high-res photo loader with smooth cursor-anchored zoom/pan, EXIF overlay, wall-clock slideshow with crossfade, live PhotoEngine preview + before/after compare, interactive crop handles with aspect ratios, and non-destructive save copy / email copy.
+- **`StripReaderView.hpp/.cpp`**: Continuous strip/comic reader supporting `Vertical`, `Horizontal` (LTR), and `HorizontalRTL` (Manga) flow, configurable page margin, windowed async page decoding (keeps memory bounded on long `.cbz` files), page-anchored zoom & direction switching, `Light-`/`Light+` dimmer overlay, and reverse scroll/zoom options.
+
+### `src/platform/` — OS Integration
+- **`Platform.hpp`**: Platform-independent interface for default picture dirs, config/cache dirs, font discovery, folder picker, OS Trash, reveal in file manager, clipboard image copy, print, desktop wallpaper, system language detection, default-app registration, camera/SD detection, and frameless window setup.
+- **`PlatformLinux.cpp`**: XDG user dirs/Trash, `xdg-open`, `wl-copy`/`xclip`, GVFS MTP/PTP mounts, `gsettings`/`plasma-apply-wallpaperimage`, `.desktop` registration, and a desktop-aware folder picker:
+  - On **Xfce** (detected via `XDG_CURRENT_DESKTOP`/`DESKTOP_SESSION` or running `xfwm4`): opens the native GTK 3 `GtkFileChooserDialog` centered with a standard `xfwm4` titlebar (`python3-gi` with a direct `ctypes` `libgtk-3.so.0` fallback).
+  - On other desktops: uses vendored `portable-file-dialogs.h` (`zenity`/`kdialog`/`matedialog`/`qarma`), falling back to `yad` → GTK 3 → `tkinter`.
+- **`PlatformWindows.cpp` & `WpdWindows.cpp`**: Win32 `IFileOpenDialog`, Recycle Bin (`SHFileOperationW`), `CF_DIB` clipboard, `ShellExecuteW`, HKCU Open With / Default Apps registration (no UAC/admin needed), `SystemParametersInfoW` wallpaper, and native **Windows Portable Devices (WPD)** COM interfaces for MTP/PTP cameras (with a registry pre-check on `CLSID_PortableDeviceManager` so Wine/stripped Windows without WPD never log COM errors).
+
+---
+
+## 3. Threading & Safety Invariants
+
+1. **SDL2 Renderer Thread Affinity**: All `SDL_Texture` creation, rendering, and destruction happen **strictly on the main thread**. Worker threads decode into CPU `SDL_Surface` (`SurfacePtr`) or byte buffers and hand them over via mutex-protected queues (`ThumbCache::pump_uploads`, `StripReaderView::pump_decoded_pages`, `LightboxView::update`).
+2. **Non-Blocking Detached Async Jobs**: Folder scans (`GalleryScanJob`), device polling (`DevicePollJob`), background pre-thumbnail discovery (`PrethumbJob`), and camera scans (`ScanJob`) use `std::shared_ptr<Job>` with `std::atomic<bool> cancel` flags so switching views or closing the app never stalls the UI waiting on `.join()`.
+3. **Warning-Free Cross-Platform Builds**: Both Linux (`-Wall -Wextra -Wpedantic`) and Windows MinGW-w64 / MSVC (`/W4`) builds are kept at **0 compiler and linker warnings**. Third-party headers (`third_party/miniz`, `third_party/pfd`) are isolated as system includes or compiled with suppressed warnings.
+4. **Value-Copy on Chapter/Navigation Transitions**: Callbacks that replace owned collections (such as `App::open_archive_as_strip` clearing `strip_chapters_`) take or copy paths by value to prevent reference invalidation.
+
+---
+
+## 4. Tests & Packaging
+
+- **`tests/test_fixtures.cpp` & `tests/test_main.cpp`**: Self-contained unit test suite (12 test groups) generating synthetic JPEGs (with EXIF), WebP folders, and `.cbz` archives in the OS temp directory so `ctest` passes on any clean checkout (Linux native and Windows PE64 under `wine64`).
+- **`packaging/`**:
+  - `fetch-win64-deps.sh`: Downloads, SHA-256 verifies, strips, and prepares the official `libsdl-org` MinGW-w64 libraries and DLLs into `third_party/win64-deps/prefix/`.
+  - `package-linux.sh`: Stages portable Linux `.tar.gz` and `.zip` archives.
+  - `package-windows.sh` & `package-windows-installer.sh`: Stages `KujiraImage-win64.zip` and builds the per-user `KujiraImage-setup.exe` installer via vendored `gsetup`.

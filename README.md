@@ -182,10 +182,14 @@ ctest --test-dir build --output-on-failure
 ### Option C: cross-compile from Linux (MinGW-w64 + Wine)
 
 1. Install `mingw-w64` and Wine.
-2. Download the official `SDL2-devel-*-mingw.tar.gz`, `SDL2_image-devel-*-mingw.tar.gz` and
-   `SDL2_ttf-devel-*-mingw.tar.gz` archives from the SDL GitHub releases and extract their
-   `x86_64-w64-mingw32/` trees into one prefix, e.g. `third_party/win64-deps/prefix/`
-   (git-ignored).
+2. Fetch and prepare the official `libsdl-org` MinGW-w64 archives (`SDL2 2.30.10`,
+   `SDL2_image 2.8.4` + WebP DLLs, and `SDL2_ttf 2.22.0`) into `third_party/win64-deps/prefix/`
+   (git-ignored):
+
+   ```bash
+   ./packaging/fetch-win64-deps.sh
+   ```
+
 3. Configure and build:
 
    ```bash
@@ -222,6 +226,8 @@ ctest --test-dir build --output-on-failure
 | `Esc` / `Backspace` | Back / close edit or crop mode |
 
 ## Project layout
+
+See [`ARCHITECTURE.md`](ARCHITECTURE.md) for a full guide to the codebase modules, threading model, caching, and platform layer.
 
 ```
 src/

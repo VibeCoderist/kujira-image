@@ -21,18 +21,20 @@ It bundles or links the following third-party components. Full license texts are
 
 ## Linked / redistributed binaries
 
-The Windows release bundle (`KujiraImage-win64.zip`) ships the following DLLs, and the
-Linux build links against these libraries:
+The Windows release bundle (`KujiraImage-win64.zip` / `KujiraImage-setup.exe`) ships the
+following DLLs, and the Linux build links against these libraries:
 
-| Component | License | Copyright |
-|---|---|---|
-| **SDL2** (`SDL2.dll` / `libSDL2-2.0`) | zlib | © 1997-2024 Sam Lantinga |
-| **SDL2_image** | zlib | © 1997-2024 Sam Lantinga |
-| **SDL2_ttf** | zlib | © 1997-2024 Sam Lantinga |
-| **libwebp / libwebpdemux** | BSD-3-Clause | © 2010 Google Inc. |
+| Component | Version (Win64 bundle) | Upstream Source Archive | License | Copyright |
+|---|---|---|---|---|
+| **SDL2** (`SDL2.dll` / `libSDL2-2.0`) | `2.30.10` | `libsdl-org/SDL` (`SDL2-devel-2.30.10-mingw.tar.gz`, `x86_64-w64-mingw32/bin/SDL2.dll`) | zlib | © 1997-2024 Sam Lantinga |
+| **SDL2_image** (`SDL2_image.dll`) | `2.8.4` | `libsdl-org/SDL_image` (`SDL2_image-devel-2.8.4-mingw.tar.gz`, `x86_64-w64-mingw32/bin/SDL2_image.dll`) | zlib | © 1997-2024 Sam Lantinga |
+| **libwebp / libwebpdemux** (`libwebp-7.dll`, `libwebpdemux-2.dll`) | bundled in `SDL2_image 2.8.4` | `libsdl-org/SDL_image` (`SDL2_image-2.8.4-win32-x64.zip`, `optional/`) | BSD-3-Clause | © 2010 Google Inc. |
+| **SDL2_ttf** (`SDL2_ttf.dll`, statically bundles FreeType & HarfBuzz) | `2.22.0` | `libsdl-org/SDL_ttf` (`SDL2_ttf-devel-2.22.0-mingw.tar.gz`, `x86_64-w64-mingw32/bin/SDL2_ttf.dll`, stripped with `x86_64-w64-mingw32-strip --strip-unneeded`) | zlib (FreeType: FTL, HarfBuzz: Old MIT) | © 1997-2024 Sam Lantinga |
 
 - SDL2 family: [`LICENSES/Zlib.txt`](LICENSES/Zlib.txt).
 - libwebp: [`LICENSES/BSD-3-Clause.txt`](LICENSES/BSD-3-Clause.txt).
+- To reproduce the exact Windows MinGW-w64 dependency prefix and DLLs from upstream GitHub
+  releases, run `./packaging/fetch-win64-deps.sh`.
 
 The Windows executable is built with MinGW-w64; the GCC runtime (`libstdc++`,
 `libgcc`, `winpthread`) is linked statically under the GCC Runtime Library Exception.
