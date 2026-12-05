@@ -145,6 +145,27 @@ bool dir_has_any_media(const fs::path& dir, int max_depth = 3) {
     return false;
 }
 
+// Only treat a mounted volume/partition as an auto-detected camera/SD import device
+// if it contains a standard camera directory (DCIM, case-insensitive) with photos,
+// preventing general external HDDs / USB drives from falsely triggering camera import.
+std::optional<fs::path> find_standard_camera_dir(const fs::path& mount) {
+    std::error_code ec;
+    if (!fs::is_directory(mount, ec)) return std::nullopt;
+    for (const auto& entry :
+         fs::directory_iterator(mount, fs::directory_options::skip_permission_denied, ec)) {
+        std::error_code eec;
+        if (!entry.is_directory(eec)) continue;
+        std::string name = entry.path().filename().string();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (name == "dcim") {
+            return entry.path();
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::vector<fs::path> default_picture_dirs() {
@@ -535,12 +556,12 @@ std::vector<MediaDevice> detect_camera_devices() {
             fs::path mount = entry.path();
             if (user && mount.filename() == user) continue;
 
-            fs::path scan_target = fs::is_directory(mount / "DCIM", ec) ? (mount / "DCIM") : mount;
-            if (dir_has_any_media(scan_target, 3)) {
+            auto cam_dir = find_standard_camera_dir(mount);
+            if (cam_dir && dir_has_any_media(*cam_dir, 3)) {
                 MediaDevice dev;
                 dev.id = mount.generic_string();
                 dev.name = mount.filename().string();
-                dev.mount_path = scan_target;
+                dev.mount_path = *cam_dir;
                 dev.is_mtp = false;
                 dev.kind = DeviceKind::RemovableDrive;
                 devices.push_back(std::move(dev));

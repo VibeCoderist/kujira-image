@@ -72,6 +72,18 @@ bool dir_has_any_media(const fs::path& dir, int max_depth = 3) {
     return false;
 }
 
+// Only treat a removable drive letter as an auto-detected camera/SD import device
+// if it contains a standard camera directory (DCIM) with photos, preventing general
+// external HDDs / USB flash drives from falsely triggering camera import.
+std::optional<fs::path> find_standard_camera_dir(const fs::path& drive) {
+    std::error_code ec;
+    fs::path dcim = drive / "DCIM";
+    if (fs::is_directory(dcim, ec)) {
+        return dcim;
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::vector<fs::path> default_picture_dirs() {
@@ -382,9 +394,9 @@ std::vector<MediaDevice> detect_camera_devices() {
         std::error_code ec;
         if (!fs::exists(drive, ec)) continue;
 
-        fs::path dcim = drive / "DCIM";
-        fs::path scan_target = fs::is_directory(dcim, ec) ? dcim : drive;
-        if (!dir_has_any_media(scan_target, 3)) continue;
+        auto cam_dir = find_standard_camera_dir(drive);
+        if (!cam_dir || !dir_has_any_media(*cam_dir, 3)) continue;
+        fs::path scan_target = *cam_dir;
 
         wchar_t vol_name[MAX_PATH] = {};
         GetVolumeInformationW(root, vol_name, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0);
