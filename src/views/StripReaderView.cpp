@@ -49,6 +49,7 @@ void StripReaderView::open(std::string title,
     scroll_y_ = 0.0;
     scroll_vel_ = 0.0;
     pan_dragging_ = false;
+    autoscroll_active_ = false;
     zoom_ = std::clamp(static_cast<double>(initial_zoom), 0.4, 2.5);
     dimmer_alpha_ = std::clamp(initial_dimmer, 0, 210);
     current_page_ = 0;
@@ -75,6 +76,7 @@ void StripReaderView::close() {
     last_first_vis_ = 0;
     last_last_vis_ = 0;
     pan_dragging_ = false;
+    autoscroll_active_ = false;
 }
 
 void StripReaderView::set_direction(StripDirection dir) {
@@ -84,6 +86,7 @@ void StripReaderView::set_direction(StripDirection dir) {
     scrollbar_.set_horizontal(is_horizontal());
     scroll_vel_ = 0.0;
     pan_dragging_ = false;
+    autoscroll_active_ = false;
     jump_to_page(keep_page);
 }
 
@@ -430,6 +433,35 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         scrollbar_.set_metrics(scroll_y_, viewport.h, total_h);
     }
 
+    if (autoscroll_active_) {
+        if (e.type == SDL_MOUSEMOTION) {
+            autoscroll_cur_x_ = e.motion.x;
+            autoscroll_cur_y_ = e.motion.y;
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN) {
+            autoscroll_active_ = false;
+            return true;
+        }
+        if (e.type == SDL_MOUSEWHEEL) {
+            autoscroll_active_ = false;
+        }
+    }
+
+    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_MIDDLE &&
+        viewport.contains(e.button.x, e.button.y)) {
+        autoscroll_active_ = true;
+        autoscroll_origin_x_ = e.button.x;
+        autoscroll_origin_y_ = e.button.y;
+        autoscroll_cur_x_ = e.button.x;
+        autoscroll_cur_y_ = e.button.y;
+        scroll_vel_ = 0.0;
+        touch_coasting_ = false;
+        pan_dragging_ = false;
+        pan_drag_from_touch_ = false;
+        return true;
+    }
+
     if (scrollbar_.handle_event(e)) {
         return true;
     }
@@ -707,7 +739,30 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
     int uploaded = pump_decoded_pages(r, viewport);
 
     bool animating = (uploaded > 0);
-    if (std::abs(scroll_vel_) > 0.5) {
+    if (autoscroll_active_) {
+        constexpr double kDeadzone = 16.0;
+        const bool horiz = is_horizontal();
+        const bool rtl = (direction_ == StripDirection::HorizontalRTL);
+        const bool can_x = horiz || (base_page_width(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.w - 14)) + 1.0);
+        const bool can_y = !horiz || (base_page_height(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.h - 14)) + 1.0);
+        const double dx = can_x ? static_cast<double>(autoscroll_cur_x_ - autoscroll_origin_x_) : 0.0;
+        const double dy = can_y ? static_cast<double>(autoscroll_cur_y_ - autoscroll_origin_y_) : 0.0;
+        const double dist = std::hypot(dx, dy);
+        if (dist > kDeadzone) {
+            const double off = dist - kDeadzone;
+            const double speed = std::min(4500.0, off * 2.2 + off * off * 0.045);
+            const double vx = (dx / dist) * speed;
+            const double vy = (dy / dist) * speed;
+            if (can_x) {
+                scroll_x_ += (rtl ? -vx : vx) * dt_seconds;
+            }
+            if (can_y) {
+                scroll_y_ += vy * dt_seconds;
+            }
+            clamp_scroll(viewport);
+        }
+        animating = true;
+    } else if (std::abs(scroll_vel_) > 0.5) {
         // Viscous + constant kinetic (Coulomb) friction: dv/dt = -k*v - c*sign(v)
         // Gives a generous high-speed glide and a crisp, finite-time stop without a long
         // sub-pixel crawl tail where <1 px/frame LCD pixel-boundary stepping becomes visible.
@@ -972,6 +1027,18 @@ void StripReaderView::render(SDL_Renderer* r,
         scrollbar_.set_metrics(scroll_y_, viewport.h, total_span);
     }
     scrollbar_.render(r, theme, fonts);
+
+    if (autoscroll_active_) {
+        const bool can_x = horiz || (base_page_width(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.w - sb_size)) + 1.0);
+        const bool can_y = !horiz || (base_page_height(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.h - sb_size)) + 1.0);
+        const int dx = can_x ? (autoscroll_cur_x_ - autoscroll_origin_x_) : 0;
+        const int dy = can_y ? (autoscroll_cur_y_ - autoscroll_origin_y_) : 0;
+        const bool outside = (std::hypot(static_cast<double>(dx), static_cast<double>(dy)) > 16.0);
+        const int dir_x = (outside && std::abs(dx) > 6) ? ((dx > 0) ? 1 : -1) : 0;
+        const int dir_y = (outside && std::abs(dy) > 6) ? ((dy > 0) ? 1 : -1) : 0;
+        ui_draw::draw_autoscroll_indicator(r, autoscroll_origin_x_, autoscroll_origin_y_,
+                                           can_x, can_y, dir_x, dir_y, theme);
+    }
 
     SDL_RenderSetClipRect(r, nullptr);
 }

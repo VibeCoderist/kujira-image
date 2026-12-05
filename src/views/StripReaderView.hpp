@@ -79,7 +79,9 @@ public:
 
     bool handle_event(const SDL_Event& e, const Rect& viewport);
     bool update(double dt_seconds, const Rect& viewport, SDL_Renderer* r);
-    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 0.5; }
+    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 0.5 || autoscroll_active_; }
+    bool is_autoscrolling() const noexcept { return autoscroll_active_; }
+    void cancel_autoscroll() noexcept { autoscroll_active_ = false; }
     bool has_pending_pages() const;
     bool wants_hand_cursor() const noexcept;
 
@@ -144,6 +146,11 @@ private:
     bool pan_drag_from_touch_ = false;
     int pan_last_x_ = 0;
     int pan_last_y_ = 0;
+    bool autoscroll_active_ = false;
+    int autoscroll_origin_x_ = 0;
+    int autoscroll_origin_y_ = 0;
+    int autoscroll_cur_x_ = 0;
+    int autoscroll_cur_y_ = 0;
     Rect last_viewport_{0, 54, 1280, 786};
     ScrollBar scrollbar_;
 

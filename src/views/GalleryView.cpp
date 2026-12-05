@@ -60,6 +60,7 @@ void GalleryView::set_items(std::vector<GalleryItem> items, bool reset_scroll) {
         last_thumb_scroll_y_ = 0.0;
         scroll_vel_ = 0.0;
         scroll_settle_sec_ = kScrollSettleDelaySec;
+        autoscroll_active_ = false;
     }
 }
 
@@ -432,6 +433,41 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
                                gl.scrollbar_w, viewport.h});
     scrollbar_.set_metrics(scroll_y_, viewport.h, gl.content_h);
 
+    if (autoscroll_active_) {
+        if (e.type == SDL_MOUSEMOTION) {
+            autoscroll_cur_x_ = e.motion.x;
+            autoscroll_cur_y_ = e.motion.y;
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN) {
+            autoscroll_active_ = false;
+            return true;
+        }
+        if (e.type == SDL_MOUSEWHEEL) {
+            autoscroll_active_ = false;
+        }
+    }
+
+    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_MIDDLE &&
+        viewport.contains(e.button.x, e.button.y)) {
+        autoscroll_active_ = true;
+        autoscroll_origin_x_ = e.button.x;
+        autoscroll_origin_y_ = e.button.y;
+        autoscroll_cur_x_ = e.button.x;
+        autoscroll_cur_y_ = e.button.y;
+        scroll_vel_ = 0.0;
+        touch_coasting_ = false;
+        mouse_drag_armed_ = false;
+        mouse_dragging_ = false;
+        hovered_index_ = -1;
+        hovered_header_ = -1;
+        hover_heart_ = false;
+        pressed_index_ = -1;
+        pressed_header_ = -1;
+        pressed_heart_ = false;
+        return true;
+    }
+
     if (scrollbar_.handle_event(e)) {
         return true;
     }
@@ -800,7 +836,17 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 
 bool GalleryView::update(double dt_seconds, const Rect& viewport) {
     bool animating = false;
-    if (std::abs(scroll_vel_) > 0.5) {
+    if (autoscroll_active_) {
+        constexpr double kDeadzone = 16.0;
+        const double dy = static_cast<double>(autoscroll_cur_y_ - autoscroll_origin_y_);
+        const double abs_dy = std::abs(dy);
+        if (abs_dy > kDeadzone) {
+            const double off = abs_dy - kDeadzone;
+            const double speed = std::min(4500.0, off * 2.2 + off * off * 0.045);
+            scroll_y_ += ((dy >= 0.0) ? 1.0 : -1.0) * speed * dt_seconds;
+        }
+        animating = true;
+    } else if (std::abs(scroll_vel_) > 0.5) {
         // Viscous + constant kinetic (Coulomb) friction: dv/dt = -k*v - c*sign(v)
         // Eliminates the long exponential <1 px/frame crawl tail while landing cleanly at zero.
         const double k = touch_coasting_ ? 2.1 : 8.0;
@@ -910,7 +956,8 @@ void GalleryView::render(SDL_Renderer* r,
     const int row_step = gl.cell_h + gl.gap;
     const double vis_top = scroll_y_;
     const double vis_bot = scroll_y_ + viewport.h;
-    const bool do_lookahead = (!fast_scrolling && !dragging_bar && std::abs(scroll_vel_) < 1.0);
+    const bool do_lookahead =
+        (!fast_scrolling && !dragging_bar && !autoscroll_active_ && std::abs(scroll_vel_) < 1.0);
     const double pre_top = do_lookahead ? (vis_top - row_step * 2) : vis_top;
     const double pre_bot = do_lookahead ? (vis_bot + row_step * 3) : vis_bot;
 
@@ -1234,6 +1281,13 @@ void GalleryView::render(SDL_Renderer* r,
             fonts.draw_text_ellipsized(r, pill_label, pill.x + 12, pill.y + 7, box_w - 24, 14,
                                        theme.badge_text);
         }
+    }
+
+    if (autoscroll_active_) {
+        const int dy = autoscroll_cur_y_ - autoscroll_origin_y_;
+        const int dir_y = (std::abs(dy) > 16) ? ((dy > 0) ? 1 : -1) : 0;
+        ui_draw::draw_autoscroll_indicator(r, autoscroll_origin_x_, autoscroll_origin_y_,
+                                           false, true, 0, dir_y, theme);
     }
 
     SDL_RenderSetClipRect(r, nullptr);

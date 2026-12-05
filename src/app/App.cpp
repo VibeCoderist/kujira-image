@@ -1899,6 +1899,8 @@ int App::run() {
                     e.window.event == SDL_WINDOWEVENT_LEAVE) {
                     topbar_.clear_hover();
                     if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                        gallery_.cancel_autoscroll();
+                        strip_reader_.cancel_autoscroll();
                         if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
                         win_drag_pending_ = false;
                         win_dragging_ = false;
@@ -2054,6 +2056,27 @@ int App::run() {
                         }
                         return;
                     }
+                }
+            }
+
+            // Firefox-style middle-click autoscroll: clicking anywhere or pressing Esc exits cleanly,
+            // and moving the cursor anywhere (including over TopBar) steers autoscroll smoothly.
+            const bool gallery_auto =
+                ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+                 gallery_.is_autoscrolling());
+            const bool strip_auto =
+                (view_state_ == ViewState::StripReader && strip_reader_.is_autoscrolling());
+            if (gallery_auto || strip_auto) {
+                if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN ||
+                    (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
+                    gallery_.cancel_autoscroll();
+                    strip_reader_.cancel_autoscroll();
+                    return;
+                }
+                if (e.type == SDL_MOUSEMOTION) {
+                    if (gallery_auto) gallery_.handle_event(e, content_vp);
+                    if (strip_auto) strip_reader_.handle_event(e, content_vp);
+                    return;
                 }
             }
 

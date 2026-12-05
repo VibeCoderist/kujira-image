@@ -211,6 +211,66 @@ void fill_circle(SDL_Renderer* r, int cx, int cy, int radius, Color c) {
     }
 }
 
+void draw_autoscroll_indicator(SDL_Renderer* r,
+                               int cx,
+                               int cy,
+                               bool allow_horiz,
+                               bool allow_vert,
+                               int dir_x,
+                               int dir_y,
+                               const ThemePalette& theme) {
+    constexpr int kRad = 16;
+    // Soft drop shadow + translucent disc
+    fill_circle(r, cx + 1, cy + 2, kRad + 1, Color{0, 0, 0, 95});
+    fill_circle(r, cx, cy, kRad, theme.topbar_bg.with_alpha(232));
+
+    // Crisp outer ring
+    set_color(r, (dir_x != 0 || dir_y != 0) ? theme.accent : theme.card_border);
+    int prev_dx = kRad;
+    for (int dy = 0; dy <= kRad; ++dy) {
+        double fy = static_cast<double>(dy);
+        int dx = static_cast<int>(std::lround(std::sqrt(std::max(0.0, static_cast<double>(kRad * kRad) - fy * fy))));
+        int x0 = std::min(dx, prev_dx);
+        int x1 = std::max(dx, prev_dx);
+        for (int sx = x0; sx <= x1; ++sx) {
+            SDL_RenderDrawPoint(r, cx + sx, cy + dy);
+            SDL_RenderDrawPoint(r, cx - sx, cy + dy);
+            SDL_RenderDrawPoint(r, cx + sx, cy - dy);
+            SDL_RenderDrawPoint(r, cx - sx, cy - dy);
+        }
+        prev_dx = dx;
+    }
+
+    // Center dot
+    fill_circle(r, cx, cy, 2, theme.accent);
+
+    // Directional arrowheads (highlighted in accent when scrolling in that direction)
+    if (allow_vert) {
+        // Up triangle
+        set_color(r, dir_y < 0 ? theme.accent_hover : theme.text_muted);
+        for (int i = 0; i < 4; ++i) {
+            SDL_RenderDrawLine(r, cx - i, cy - 11 + i, cx + i, cy - 11 + i);
+        }
+        // Down triangle
+        set_color(r, dir_y > 0 ? theme.accent_hover : theme.text_muted);
+        for (int i = 0; i < 4; ++i) {
+            SDL_RenderDrawLine(r, cx - i, cy + 11 - i, cx + i, cy + 11 - i);
+        }
+    }
+    if (allow_horiz) {
+        // Left triangle
+        set_color(r, dir_x < 0 ? theme.accent_hover : theme.text_muted);
+        for (int i = 0; i < 4; ++i) {
+            SDL_RenderDrawLine(r, cx - 11 + i, cy - i, cx - 11 + i, cy + i);
+        }
+        // Right triangle
+        set_color(r, dir_x > 0 ? theme.accent_hover : theme.text_muted);
+        for (int i = 0; i < 4; ++i) {
+            SDL_RenderDrawLine(r, cx + 11 - i, cy - i, cx + 11 - i, cy + i);
+        }
+    }
+}
+
 Rect fit_aspect(int src_w, int src_h, const Rect& bounds) noexcept {
     if (src_w <= 0 || src_h <= 0 || bounds.w <= 0 || bounds.h <= 0) {
         return bounds;
