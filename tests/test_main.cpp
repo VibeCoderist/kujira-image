@@ -645,6 +645,23 @@ void test_i18n_and_foldable_sections() {
                 lb.update(0.05, ren);
             }
             CHECK(lb.current_index() == 0);
+
+            // Touch pinch-to-zoom (SDL_MULTIGESTURE) zooms smoothly in and back out
+            Rect lb_vp{0, 54, 800, 600};
+            CHECK(std::abs(lb.zoom() - 1.0) < 0.01);
+            SDL_Event pinch{};
+            pinch.type = SDL_MULTIGESTURE;
+            pinch.mgesture.numFingers = 2;
+            pinch.mgesture.x = 0.5f;
+            pinch.mgesture.y = 0.5f;
+            pinch.mgesture.dDist = 0.25f;
+            CHECK(lb.handle_event(pinch, lb_vp));
+            CHECK(lb.zoom() > 1.8);
+            double zoomed_in = lb.zoom();
+
+            pinch.mgesture.dDist = -0.15f;
+            CHECK(lb.handle_event(pinch, lb_vp));
+            CHECK(lb.zoom() < zoomed_in);
         }
         SDL_DestroyRenderer(ren);
         SDL_DestroyWindow(win);

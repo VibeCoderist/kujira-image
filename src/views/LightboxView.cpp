@@ -722,6 +722,28 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
         return true;
     }
 
+    if (e.type == SDL_MULTIGESTURE && !crop_mode_) {
+        if (e.mgesture.numFingers >= 2 && std::abs(e.mgesture.dDist) > 0.0005f) {
+            const int win_w = viewport.x + viewport.w;
+            const int win_h = viewport.y + viewport.h;
+            int anchor_x = std::clamp(static_cast<int>(std::lround(e.mgesture.x * win_w)),
+                                      viewport.x, viewport.x + viewport.w);
+            int anchor_y = std::clamp(static_cast<int>(std::lround(e.mgesture.y * win_h)),
+                                      viewport.y, viewport.y + viewport.h);
+            double next_zoom = zoom_ + static_cast<double>(e.mgesture.dDist) * zoom_ * 4.5;
+            zoom_at(next_zoom, anchor_x, anchor_y, viewport);
+        }
+        return true;
+    }
+
+    if (e.type == SDL_FINGERMOTION && !crop_mode_) {
+        if (zoom_ > 1.02 && !panning_) {
+            pan_x_ += static_cast<double>(e.tfinger.dx) * viewport.w;
+            pan_y_ += static_cast<double>(e.tfinger.dy) * viewport.h;
+            return true;
+        }
+    }
+
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         if (!viewport.contains(e.button.x, e.button.y)) return false;
 

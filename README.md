@@ -54,16 +54,18 @@ an account or sends telemetry.
 ### Comic / strip reader (`.cbz`, `.zip` & folder mode)
 - Folders open in the gallery by default with an always-available **Comic** button; `.cbz`/`.zip`
   files open straight in the reader.
-- Vertical and horizontal reading modes, configurable page margin (`0–40 px`), page-anchored zoom,
-  `Light-` / `Light+` dimmer overlay, and automatic reading-progress resume.
+- Vertical and horizontal reading modes, configurable page margin (`0–40 px`), page-anchored wheel
+  and **touch pinch-to-zoom** (with touch momentum scrolling), `Light-` / `Light+` dimmer overlay,
+  and automatic reading-progress resume.
 - `< Ch` / `Ch >` (`[` / `]`) sibling chapter navigation.
 - Specialist settings live in `≡ → < Comic & Scroll`: page margin, manga mode (right-to-left),
   reverse scroll direction, and an independent reverse-zoom direction.
 
 ### Lightbox & Kujira PhotoEngine
-- Smooth zoom/pan, EXIF info popover (`I`), fullscreen crossfade slideshow (`S`), copy to clipboard
-  (`Ctrl+C`), print (`Ctrl+P`), save an email-sized copy (1920 px), set desktop wallpaper, and safe
-  move to trash (`Del`).
+- Smooth wheel & **touch pinch-to-zoom** (anchored to cursor or pinch center), touch & mouse pan,
+  EXIF info popover (`I`), fullscreen crossfade slideshow (`S`), copy to clipboard (`Ctrl+C`),
+  print (`Ctrl+P`), save an email-sized copy (1920 px), set desktop wallpaper, and safe move to
+  trash (`Del`).
 - Non-destructive **Edit Studio**: brightness, contrast, saturation, warmth, auto-enhance, crop,
   compare original (hold `Space`), plus `More v` exposure / shadows / highlights / sharpen /
   vignette / horizon straighten, 6 presets, rotate/flip, and undo/redo.
@@ -212,6 +214,7 @@ ctest --test-dir build --output-on-failure
 | Wheel / `↑` `↓` / `Space` | Scroll gallery or comic strip |
 | `PageUp` `PageDown` / `Home` `End` | Page scroll or jump to start/end (Gallery, Reader & Lightbox) |
 | `Ctrl` + Wheel | Zoom gallery tiles or comic strip (anchored) |
+| Pinch gesture *(Lightbox & Reader)* | Touch pinch-to-zoom anchored to the gesture center (+ touch pan/scroll) |
 | Wheel *(Lightbox)* | Zoom toward the cursor |
 | `←` `→` *(Lightbox)* | Previous / next photo |
 | `E` / `R` / `I` / `H` *(Lightbox)* | Edit / Rotate / Info / Favorite |

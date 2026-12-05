@@ -53,6 +53,7 @@ public:
     std::string current_subtitle() const;
 
     void reset_zoom();
+    double zoom() const noexcept { return zoom_; }
     void rotate_cw();
     void rotate_ccw();
     void flip_h();
