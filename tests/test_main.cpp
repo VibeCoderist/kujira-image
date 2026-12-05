@@ -155,6 +155,14 @@ void test_strip_reader_anchored_zoom() {
         Rect vp{0, 54, 1000, 746};
         view.open("184", pages, 1.0f, 0);
 
+        // Wait for asynchronous page decoding first: page dimensions drive the strip
+        // layout, so the momentum assertions below need a stable document height.
+        for (int w = 0; w < 300 && view.has_pending_pages(); ++w) {
+            view.update(0.016, vp, ren);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        for (int w = 0; w < 10; ++w) view.update(0.05, vp, ren);
+
         // Scroll down to around page 7 using PageDown events
         SDL_Event kd{};
         kd.type = SDL_KEYDOWN;
