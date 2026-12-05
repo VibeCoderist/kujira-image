@@ -25,13 +25,38 @@ mkdir -p "${STAGE}"
 # Executable, language files, fonts and license documents.
 cmake --install "${BUILD_DIR}" --prefix "${STAGE}" >/dev/null
 
-# Overlay any runtime DLLs that CMake did not copy itself (MinGW cross-builds).
-shopt -s nullglob
-dlls=("${BUILD_DIR}"/*.dll)
-dlls+=("${ROOT}/third_party/win64-deps/prefix/bin"/*.dll)
-for dll in "${dlls[@]}"; do
-    [[ -f "${dll}" ]] && cp -f "${dll}" "${STAGE}/"
-done
+# Overlay any runtime DLLs that CMake did not copy itself (MinGW builds).
+# Then walk the PE import table so no transitive DLL is left behind.
+OBJDUMP_BIN="${OBJDUMP:-}"
+if [[ -z "${OBJDUMP_BIN}" ]]; then
+    for candidate in x86_64-w64-mingw32-objdump objdump; do
+        if command -v "${candidate}" >/dev/null 2>&1; then OBJDUMP_BIN="${candidate}"; break; fi
+    done
+fi
+
+DLL_DIRS=("${BUILD_DIR}" "${ROOT}/third_party/win64-deps/prefix/bin")
+[[ -n "${WIN_DLL_DIR:-}" ]] && DLL_DIRS+=("${WIN_DLL_DIR}")
+[[ -d /mingw64/bin ]] && DLL_DIRS+=("/mingw64/bin")
+
+if [[ -n "${OBJDUMP_BIN}" ]]; then
+    declare -A seen=()
+    queue=("${STAGE}/kujira.exe")
+    while [[ ${#queue[@]} -gt 0 ]]; do
+        current="${queue[0]}"
+        queue=("${queue[@]:1}")
+        while IFS= read -r dep; do
+            [[ -z "${dep}" || -n "${seen[${dep}]:-}" ]] && continue
+            seen["${dep}"]=1
+            for dir in "${DLL_DIRS[@]}"; do
+                if [[ -f "${dir}/${dep}" ]]; then
+                    cp -f "${dir}/${dep}" "${STAGE}/"
+                    queue+=("${STAGE}/${dep}")
+                    break
+                fi
+            done
+        done < <("${OBJDUMP_BIN}" -p "${current}" 2>/dev/null | awk '/DLL Name:/ {print $3}')
+    done
+fi
 
 mkdir -p "${STAGE}/lang" "${STAGE}/fonts"
 cp -f "${ROOT}"/assets/lang/*.lang "${STAGE}/lang/"

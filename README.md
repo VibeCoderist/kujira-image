@@ -14,6 +14,8 @@ ocean / whale theme.
 
 No installer, no account, no telemetry. Unzip/untar and run.
 
+![Kujira Image gallery screenshot](docs/img/gallery.jpg)
+
 ## Contents
 
 - [Features](#features)
