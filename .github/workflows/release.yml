@@ -48,14 +48,31 @@ jobs:
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-SDL2
-            mingw-w64-x86_64-SDL2_image
-            mingw-w64-x86_64-SDL2_ttf
             zip
+            curl
+            tar
+      - name: Fetch self-contained SDL2 MinGW builds
+        shell: msys2 {0}
+        run: |
+          set -e
+          PREFIX="$PWD/third_party/win64-deps/prefix"
+          mkdir -p "$PREFIX"
+          for url in \
+            https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-devel-2.30.9-mingw.tar.gz \
+            https://github.com/libsdl-org/SDL_image/releases/download/release-2.8.4/SDL2_image-devel-2.8.4-mingw.tar.gz \
+            https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-devel-2.22.0-mingw.tar.gz; do
+            archive="$(mktemp)"
+            tree="$(mktemp -d)"
+            curl -fsSL "$url" -o "$archive"
+            tar xzf "$archive" -C "$tree"
+            cp -r "$tree"/*/x86_64-w64-mingw32/. "$PREFIX"/
+            rm -rf "$archive" "$tree"
+          done
       - name: Build
         shell: msys2 {0}
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKUJIRA_WIN32_GUI=ON
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKUJIRA_WIN32_GUI=ON \
+            -DCMAKE_PREFIX_PATH="$(cygpath -w "$PWD/third_party/win64-deps/prefix")"
           cmake --build build
       - name: Test
         shell: msys2 {0}
