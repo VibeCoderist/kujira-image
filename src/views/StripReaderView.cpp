@@ -505,8 +505,9 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
             const uint32_t now_ms = SDL_GetTicks();
             const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
             if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > 60.0) {
-                scroll_vel_ = std::clamp(touch_vel_ema_ * static_cast<double>(touch_momentum_),
-                                         -16000.0, 16000.0);
+                scroll_vel_ = std::clamp(
+                    touch_vel_ema_ * static_cast<double>(touch_momentum_) * 1.22,
+                    -18000.0, 18000.0);
                 touch_coasting_ = true;
             }
             touch_vel_ema_ = 0.0;
@@ -627,7 +628,7 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
 
     bool animating = (uploaded > 0);
     if (std::abs(scroll_vel_) > 1.0) {
-        const double damping = touch_coasting_ ? 2.8 : 9.5;
+        const double damping = touch_coasting_ ? 3.4 : 9.5;
         const double decay = std::exp(-damping * dt_seconds);
         const double step = scroll_vel_ * ((1.0 - decay) / damping);
         if (is_horizontal()) {
@@ -636,7 +637,7 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
             scroll_y_ += step;
         }
         scroll_vel_ *= decay;
-        if (std::abs(scroll_vel_) < 18.0) {
+        if (std::abs(scroll_vel_) < 24.0) {
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
         }

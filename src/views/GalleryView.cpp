@@ -531,8 +531,9 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
                 const uint32_t now_ms = SDL_GetTicks();
                 const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
                 if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > 60.0) {
-                    scroll_vel_ = std::clamp(touch_vel_ema_ * static_cast<double>(touch_momentum_),
-                                             -15000.0, 15000.0);
+                    scroll_vel_ = std::clamp(
+                        touch_vel_ema_ * static_cast<double>(touch_momentum_) * 1.22,
+                        -16000.0, 16000.0);
                     touch_coasting_ = true;
                 }
                 touch_vel_ema_ = 0.0;
@@ -707,12 +708,12 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 bool GalleryView::update(double dt_seconds, const Rect& viewport) {
     bool animating = false;
     if (std::abs(scroll_vel_) > 1.0) {
-        const double damping = touch_coasting_ ? 2.8 : 10.5;
+        const double damping = touch_coasting_ ? 3.4 : 10.5;
         const double decay = std::exp(-damping * dt_seconds);
         // Exact analytical integral of v(t) = v0 * exp(-k*t) for jitter-free framerate-independent glide
         scroll_y_ += scroll_vel_ * ((1.0 - decay) / damping);
         scroll_vel_ *= decay;
-        if (std::abs(scroll_vel_) < 18.0) {
+        if (std::abs(scroll_vel_) < 24.0) {
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
         }
@@ -910,7 +911,7 @@ void GalleryView::render(SDL_Renderer* r,
                         img_bounds = dst;
                         SDL_FRect fdst{
                             static_cast<float>(dst.x),
-                            static_cast<float>(dst.y) + sub_dy,
+                            static_cast<float>(dst.y) + (frameless_img ? sub_dy : 0.0f),
                             static_cast<float>(dst.w),
                             static_cast<float>(dst.h),
                         };

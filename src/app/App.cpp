@@ -1721,6 +1721,18 @@ int App::run() {
     using clock = std::chrono::steady_clock;
     auto prev_time = clock::now();
     bool needs_redraw = true;
+    bool was_animating = false;
+
+    auto display_target_dt = [this]() -> double {
+        SDL_DisplayMode dm{};
+        int disp = window_ ? std::max(0, SDL_GetWindowDisplayIndex(window_)) : 0;
+        if (SDL_GetCurrentDisplayMode(disp, &dm) == 0 &&
+            dm.refresh_rate >= 30 && dm.refresh_rate <= 360) {
+            return 1.0 / static_cast<double>(dm.refresh_rate);
+        }
+        return 1.0 / 60.0;
+    };
+    double target_dt = display_target_dt();
 
     while (running_) {
         const bool scan_active =
@@ -1760,11 +1772,18 @@ int App::run() {
             }
         }
 
-        auto now = clock::now();
-        double raw_dt = std::chrono::duration<double>(now - prev_time).count();
-        prev_time = now;
-        // Never inflate tiny raw_dt upward; clamp only upper bound for animation stability
-        double dt = std::clamp(raw_dt, 0.0, 0.05);
+        auto frame_start = clock::now();
+        double raw_dt = std::chrono::duration<double>(frame_start - prev_time).count();
+        prev_time = frame_start;
+        // Eliminate first-frame sleep-jump and X11/compositor VSync dt jitter during smooth scrolling
+        double dt = 0.0;
+        if (!was_animating) {
+            dt = std::clamp(raw_dt, 0.0, target_dt);
+        } else if (raw_dt >= target_dt * 0.65 && raw_dt <= target_dt * 1.35) {
+            dt = target_dt;
+        } else {
+            dt = std::clamp(raw_dt, 0.0, 0.05);
+        }
         app_time_sec_ += std::clamp(raw_dt, 0.0, 0.5);
 
         int win_w = 0, win_h = 0;
@@ -1821,6 +1840,7 @@ int App::run() {
                     return;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                    target_dt = display_target_dt();
                     if (!is_fullscreen_ && !is_maximized_) {
                         normal_win_w_ = e.window.data1;
                         normal_win_h_ = e.window.data2;
@@ -2298,10 +2318,24 @@ int App::run() {
         SDL_RenderPresent(renderer_);
         needs_redraw = false;
 
-        // Only throttle manually when running without VSync (software renderer);
-        // sleeping after a VSync present wastes frame time and causes 60->30fps stutter!
-        if (animating && !has_vsync_) {
-            SDL_Delay(8);
+        // Track whether we're actively animating going into the next frame
+        bool still_animating = animating ||
+                               ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+                                gallery_.is_animating()) ||
+                               (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
+                               (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+        was_animating = still_animating;
+
+        // Pace frames cleanly when running without VSync OR when an X11 compositor returns from
+        // glXSwapBuffers immediately (preventing swap-queue overflow & 1ms/32ms sawtooth stutter).
+        if (still_animating) {
+            double frame_sec = std::chrono::duration<double>(clock::now() - frame_start).count();
+            if (!has_vsync_ || frame_sec < target_dt * 0.55) {
+                int sleep_ms = static_cast<int>((target_dt - frame_sec) * 1000.0) - 1;
+                if (sleep_ms >= 1) {
+                    SDL_Delay(static_cast<Uint32>(sleep_ms));
+                }
+            }
         }
     }
 
