@@ -67,7 +67,11 @@ END
 EOF
 fi
 
-CFLAGS=(-O2 -std=c11 -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -I"${SRC}" -w -municode)
+# gsetup targets Windows 8+. Pinning the SDK level makes compressapi.h available
+# regardless of the mingw-w64 headers' default NTDDI_VERSION (MSYS2 defaults lower).
+CFLAGS=(-O2 -std=c11 -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN \
+    -D_WIN32_WINNT=0x0602 -DWINVER=0x0602 -DNTDDI_VERSION=0x06020000 \
+    -I"${SRC}" -w -municode)
 LIBS=(-luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -lshlwapi -ladvapi32 -lbcrypt -lcabinet -luuid)
 
 echo ">> compiling installer stub"
