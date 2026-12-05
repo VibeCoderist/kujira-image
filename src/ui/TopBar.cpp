@@ -30,6 +30,7 @@ enum MenuIds {
     kMenuReverseScroll = 118,
     kMenuReverseZoom = 119,
     kMenuTouchMomentum = 120,
+    kMenuFramelessTiles = 121,
     kMenuCopyImage = 105,
     kMenuPrintImage = 106,
     kMenuRevealFolder = 107,
@@ -682,6 +683,7 @@ void TopBar::rebuild_menu_rows() {
     int reader_sub_y = cy;
     add(kMenuComicScrollSub, "<  " + tr("menu.comic_scroll_sub"));
     add(kMenuRememberLight, tr("menu.remember_light"), true, remember_light_level_);
+    add(kMenuFramelessTiles, tr("menu.frameless_tiles"), true, frameless_tiles_);
     add(kMenuDarkTheme, tr("menu.dark_theme"), true, theme_mode_ == ThemeMode::DarkOcean);
     add(kMenuRegisterApp, tr("menu.register_app"));
 
@@ -1371,6 +1373,9 @@ bool TopBar::handle_event(const SDL_Event& e) {
                             }
                         } else if (id == kMenuRememberLight) {
                             if (cb_.on_toggle_remember_light_level) cb_.on_toggle_remember_light_level();
+                            rebuild_menu_rows();
+                        } else if (id == kMenuFramelessTiles) {
+                            if (cb_.on_toggle_frameless_tiles) cb_.on_toggle_frameless_tiles();
                             rebuild_menu_rows();
                         } else if (id == kMenuDarkTheme) {
                             if (cb_.on_toggle_theme) cb_.on_toggle_theme();

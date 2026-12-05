@@ -84,6 +84,7 @@ void test_settings_roundtrip() {
     s.sort_mode = SortMode::Date;
     s.language = "nb";
     s.expand_folders = true;
+    s.frameless_gallery_tiles = true;
     s.thumb_size = 280;
     s.strip_zoom = 1.45f;
     s.strip_direction = StripDirection::Horizontal;
@@ -110,6 +111,7 @@ void test_settings_roundtrip() {
     CHECK(loaded.sort_mode == SortMode::Date);
     CHECK(loaded.language == "nb");
     CHECK(loaded.expand_folders == true);
+    CHECK(loaded.frameless_gallery_tiles == true);
     CHECK(loaded.thumb_size == 280);
     CHECK(std::abs(loaded.strip_zoom - 1.45f) < 0.01f);
     CHECK(loaded.strip_direction == StripDirection::Horizontal);

@@ -66,6 +66,13 @@ public:
 
     void set_tile_size(int px, int viewport_w, int viewport_h, double anchor_y_in_vp = 0.0);
     int tile_size() const noexcept { return tile_size_; }
+    void set_frameless_tiles(bool frameless) noexcept {
+        if (frameless_tiles_ != frameless) {
+            frameless_tiles_ = frameless;
+            layout_dirty_ = true;
+        }
+    }
+    bool frameless_tiles() const noexcept { return frameless_tiles_; }
     void set_scroll_options(bool reverse_scroll,
                             bool reverse_zoom,
                             float touch_momentum = 1.5f) noexcept {
@@ -133,6 +140,7 @@ private:
     bool group_by_date_ = false;
     bool use_item_sections_ = false;
     bool selection_mode_ = false;
+    bool frameless_tiles_ = false;
 
     mutable GridLayout cached_layout_{};
     mutable int cached_layout_w_ = -1;

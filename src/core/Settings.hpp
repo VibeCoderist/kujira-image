@@ -13,6 +13,7 @@ struct Settings {
     SortMode sort_mode = SortMode::Name;
     std::string language = "en"; // Language code matching lang/<code>.lang
     bool expand_folders = false; // Show subfolders expanded inline with date/folder line separators
+    bool frameless_gallery_tiles = false; // Render gallery images without surrounding rounded card boxes and tighter spacing
     int thumb_size = 220; // Pixels per tile cell width/height (preserved)
     float strip_zoom = 1.0f; // Strip/comic reader zoom level (preserved)
     StripDirection strip_direction = StripDirection::Vertical; // Vertical or Horizontal comic flow

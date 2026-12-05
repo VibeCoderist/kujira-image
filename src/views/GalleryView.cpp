@@ -194,11 +194,16 @@ const GalleryView::GridLayout& GalleryView::ensure_layout(const Rect& viewport) 
     }
 
     GridLayout gl;
+    if (frameless_tiles_) {
+        gl.gap = 6;
+        gl.pad_x = 10;
+        gl.pad_y = 10;
+        gl.caption_h = 24;
+    }
     int usable_w = std::max(120, viewport.w - gl.pad_x * 2 - gl.scrollbar_w);
     gl.cols = std::max(1, (usable_w + gl.gap) / (tile_size_ + gl.gap));
     gl.cell_w = std::max(90, (usable_w - (gl.cols - 1) * gl.gap) / gl.cols);
     gl.media_h = static_cast<int>(std::lround(gl.cell_w * 0.82));
-    gl.caption_h = 28;
     gl.cell_h = gl.media_h + gl.caption_h;
 
     if (items_.empty()) {
@@ -880,9 +885,13 @@ void GalleryView::render(SDL_Renderer* r,
                 const bool is_selected = (selection_mode_ && idx < selected_.size() && selected_[idx]);
 
                 Rect card{x, y, gl.cell_w, gl.cell_h};
-                ui_draw::fill_rounded_rect(r, card, 10, is_hover ? theme.card_hover : theme.card_bg);
+                const bool frameless_img = (frameless_tiles_ && item.kind == ItemKind::Image);
+                if (!frameless_img) {
+                    ui_draw::fill_rounded_rect(r, card, frameless_tiles_ ? 6 : 10,
+                                               is_hover ? theme.card_hover : theme.card_bg);
+                }
 
-                const int inset = 6;
+                const int inset = frameless_img ? 0 : (frameless_tiles_ ? 3 : 6);
                 Rect media_box{x + inset, y + inset, gl.cell_w - inset * 2, gl.media_h - inset};
 
                 if (item.kind == ItemKind::Image) {
@@ -892,8 +901,10 @@ void GalleryView::render(SDL_Renderer* r,
                                   ? thumbs.request_cached_only(item.previews[0], priority)
                                   : thumbs.request_texture(item.previews[0], priority);
                     }
+                    Rect img_bounds = media_box;
                     if (tex.texture) {
                         Rect dst = ui_draw::fit_aspect(tex.width, tex.height, media_box);
+                        img_bounds = dst;
                         SDL_Rect sdst = dst.to_sdl();
                         // Gently dim unselected photos during import so ticked ones pop clearly
                         if (selection_mode_ && !is_selected) {
@@ -904,12 +915,24 @@ void GalleryView::render(SDL_Renderer* r,
                         SDL_RenderCopy(r, tex.texture, nullptr, &sdst);
                         SDL_SetTextureAlphaMod(tex.texture, 255);
                     } else {
-                        ui_draw::fill_rounded_rect(r, media_box, 6, theme.placeholder_bg);
+                        ui_draw::fill_rounded_rect(r, media_box, frameless_img ? 3 : 6,
+                                                   theme.placeholder_bg);
+                    }
+
+                    if (frameless_img && (is_selected || is_hover)) {
+                        ui_draw::set_color(r, theme.accent);
+                        SDL_Rect b1 = img_bounds.to_sdl();
+                        SDL_RenderDrawRect(r, &b1);
+                        if (is_selected && b1.w > 2 && b1.h > 2) {
+                            SDL_Rect b2{b1.x + 1, b1.y + 1, b1.w - 2, b1.h - 2};
+                            SDL_RenderDrawRect(r, &b2);
+                        }
                     }
 
                     // Selection / Import tick overlay
                     if (selection_mode_) {
-                        Rect chk{x + 12, y + 12, 24, 24};
+                        Rect chk{frameless_img ? (img_bounds.x + 6) : (x + 12),
+                                 frameless_img ? (img_bounds.y + 6) : (y + 12), 24, 24};
                         if (is_selected) {
                             ui_draw::fill_rounded_rect(r, chk, 6, theme.accent);
                             vector_icons::draw(r, IconKind::Save,
@@ -925,7 +948,7 @@ void GalleryView::render(SDL_Renderer* r,
                             const std::string imp_txt = tr("import.badge_imported", "Imported");
                             int iw = 0, ih = 0;
                             fonts.measure(imp_txt, 11, iw, ih);
-                            Rect badge{media_box.x + media_box.w - iw - 14, media_box.y + 6,
+                            Rect badge{img_bounds.x + img_bounds.w - iw - 14, img_bounds.y + 6,
                                        iw + 12, 20};
                             ui_draw::fill_rounded_rect(r, badge, 5, theme.badge_bg);
                             fonts.draw_text(r, imp_txt, badge.x + 6, badge.y + (20 - ih) / 2, 11,
@@ -1001,17 +1024,23 @@ void GalleryView::render(SDL_Renderer* r,
                                     theme.badge_text);
                 }
 
-                // Card border highlight (cerulean when hovered or ticked for import)
-                Color border_c = (is_selected || is_hover) ? theme.accent : theme.card_border;
-                ui_draw::draw_rounded_rect(r, card, 10, border_c);
-                if (is_selected) {
-                    ui_draw::draw_rounded_rect(
-                        r, Rect{card.x + 1, card.y + 1, card.w - 2, card.h - 2}, 9, theme.accent);
+                // Card border highlight (omitted for frameless photo tiles)
+                if (!frameless_img) {
+                    const int radius = frameless_tiles_ ? 6 : 10;
+                    Color border_c = (is_selected || is_hover) ? theme.accent : theme.card_border;
+                    ui_draw::draw_rounded_rect(r, card, radius, border_c);
+                    if (is_selected) {
+                        ui_draw::draw_rounded_rect(
+                            r, Rect{card.x + 1, card.y + 1, card.w - 2, card.h - 2}, radius - 1,
+                            theme.accent);
+                    }
                 }
 
                 // Caption beneath media
-                int text_y = y + gl.media_h + 6;
-                fonts.draw_text_ellipsized(r, item.name, x + 10, text_y, gl.cell_w - 20, 13,
+                int text_y = y + gl.media_h + (frameless_tiles_ ? 4 : 6);
+                int text_pad = frameless_img ? 4 : 10;
+                fonts.draw_text_ellipsized(r, item.name, x + text_pad, text_y,
+                                           gl.cell_w - text_pad * 2, 13,
                                            (is_hover || is_selected) ? theme.text : theme.text_muted);
             }
         }

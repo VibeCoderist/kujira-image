@@ -95,6 +95,8 @@ bool Settings::load(const fs::path& file_path) {
             language = val;
         } else if (key == "expand_folders") {
             expand_folders = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "frameless_gallery_tiles") {
+            frameless_gallery_tiles = (val == "true" || val == "1" || val == "yes");
         } else if (key == "thumb_size") {
             try { thumb_size = std::clamp(std::stoi(val), 110, 400); } catch (...) {}
         } else if (key == "strip_zoom") {
@@ -168,6 +170,7 @@ bool Settings::save(const fs::path& file_path) const {
     out << "sort = " << (sort_mode == SortMode::Date ? "date" : "name") << "\n";
     out << "language = " << language << "\n";
     out << "expand_folders = " << (expand_folders ? "true" : "false") << "\n";
+    out << "frameless_gallery_tiles = " << (frameless_gallery_tiles ? "true" : "false") << "\n";
     out << "thumb_size = " << thumb_size << "\n";
     out << "strip_zoom = " << strip_zoom << "\n";
     const char* dir_str = (strip_direction == StripDirection::Vertical) ? "vertical" : "horizontal";

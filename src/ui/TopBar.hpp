@@ -33,6 +33,7 @@ struct TopBarCallbacks {
     std::function<void()> on_toggle_expand_folders;
     std::function<void(int thumb_size)> on_thumb_size_changed;
     std::function<void()> on_toggle_theme;
+    std::function<void()> on_toggle_frameless_tiles;
     std::function<void()> on_toggle_remember_light_level;
     std::function<void(const std::string& lang_code)> on_select_language;
     std::function<void()> on_open_strip_reader;
@@ -153,6 +154,10 @@ public:
     void set_filter_state(bool open, const std::string& query, size_t shown, size_t total);
     void set_select_count(int selected_count);
     void set_remember_light_level(bool remember) noexcept { remember_light_level_ = remember; }
+    void set_frameless_tiles(bool frameless) noexcept {
+        frameless_tiles_ = frameless;
+        if (menu_open_) rebuild_menu_rows();
+    }
     void set_fullscreen(bool fs) noexcept { btn_fullscreen_.set_active(fs); }
     void set_maximized(bool maximized) noexcept;
     bool is_draggable_point(int x, int y) const noexcept;
@@ -340,6 +345,7 @@ private:
     bool lang_submenu_open_ = false;
     bool reader_submenu_open_ = false;
     bool remember_light_level_ = false;
+    bool frameless_tiles_ = false;
     bool manga_rtl_ = false;
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
