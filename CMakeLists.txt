@@ -224,17 +224,11 @@ if(WIN32)
 endif()
 
 # --- Install / packaging layout (shared by local packaging scripts & CI) ---
-if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
-    install(TARGETS kujira RUNTIME_DEPENDENCIES
-        PRE_EXCLUDE_REGEXES "api-ms-.*" "ext-ms-.*"
-        POST_EXCLUDE_REGEXES ".*[Ss]ystem32.*"
-        RUNTIME DESTINATION .)
+# Runtime DLLs are collected by packaging/package-windows.sh, which walks the PE
+# import table (more reliable than CMake's resolver across MSYS2/vcpkg/MinGW).
+install(TARGETS kujira RUNTIME DESTINATION .)
+if(WIN32)
     install(DIRECTORY assets/fonts DESTINATION .)
-else()
-    install(TARGETS kujira RUNTIME DESTINATION .)
-    if(WIN32)
-        install(DIRECTORY assets/fonts DESTINATION .)
-    endif()
 endif()
 install(DIRECTORY assets/lang DESTINATION .)
 install(FILES LICENSE THIRD_PARTY_LICENSES.md README.md DESTINATION .)
