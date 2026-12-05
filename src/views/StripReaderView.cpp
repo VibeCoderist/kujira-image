@@ -334,10 +334,11 @@ void StripReaderView::clamp_scroll(const Rect& viewport) noexcept {
 
 int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
     if (!r) return 0;
-    const bool coasting = (std::abs(scroll_vel_) > 1.0);
-    const int max_uploads = coasting ? 1 : 3;
-    const int vis_lo = std::max(0, last_first_vis_ - 1);
-    const int vis_hi = last_last_vis_ + 1;
+    const bool coasting = (std::abs(scroll_vel_) > 0.5);
+    // Never upload more than 1 full page per frame (prevents 30-47ms multi-upload VSync stalls)
+    const int max_uploads = 1;
+    const int vis_lo = std::max(0, last_first_vis_);
+    const int vis_hi = last_last_vis_;
     std::deque<DecodedPage> deferred;
     int uploaded = 0;
     while (uploaded < max_uploads) {
@@ -349,8 +350,8 @@ int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
             ready_.pop_front();
         }
         if (dp.session != session_id_ || dp.index >= pages_.size()) continue;
-        // While momentum coasting, only upload visible/immediately-adjacent pages so off-screen
-        // multi-megabyte GPU texture uploads never stutter deceleration!
+        // While momentum coasting, only upload pages actually visible on screen right now;
+        // off-screen prefetched pages stay decoded in RAM and upload 1/frame once settled!
         if (coasting) {
             const int idx_i = static_cast<int>(dp.index);
             if (idx_i < vis_lo || idx_i > vis_hi) {
@@ -492,15 +493,14 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
             const bool from_touch = pan_drag_from_touch_;
             pan_dragging_ = false;
             pan_drag_from_touch_ = false;
-            if (from_touch) {
-                const uint32_t now_ms = SDL_GetTicks();
-                const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
-                if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > 60.0) {
-                    scroll_vel_ = std::clamp(
-                        touch_vel_ema_ * static_cast<double>(touch_momentum_) * 1.22,
-                        -18000.0, 18000.0);
-                    touch_coasting_ = true;
-                }
+            const uint32_t now_ms = SDL_GetTicks();
+            const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
+            const double min_vel = from_touch ? 60.0 : 120.0;
+            if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > min_vel) {
+                scroll_vel_ = std::clamp(
+                    touch_vel_ema_ * static_cast<double>(touch_momentum_) * 1.22,
+                    -18000.0, 18000.0);
+                touch_coasting_ = true;
             }
             touch_vel_ema_ = 0.0;
             return true;
@@ -515,20 +515,18 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         pan_last_y_ = e.motion.y;
         scroll_x_ += rtl ? dx : -dx;
         scroll_y_ -= dy;
-        if (pan_drag_from_touch_) {
-            const double primary_delta = horiz ? static_cast<double>(rtl ? dx : -dx)
-                                               : static_cast<double>(-dy);
-            const uint32_t now_ms = SDL_GetTicks();
-            const double dt = (touch_last_ms_ > 0 && now_ms > touch_last_ms_)
-                                  ? std::clamp(static_cast<double>(now_ms - touch_last_ms_) / 1000.0,
-                                               0.004, 0.08)
-                                  : 0.016;
-            touch_last_ms_ = now_ms;
-            const double inst_v = primary_delta / dt;
-            touch_vel_ema_ = (std::abs(touch_vel_ema_) < 1.0)
-                                 ? inst_v
-                                 : (0.40 * touch_vel_ema_ + 0.60 * inst_v);
-        }
+        const double primary_delta = horiz ? static_cast<double>(rtl ? dx : -dx)
+                                           : static_cast<double>(-dy);
+        const uint32_t now_ms = SDL_GetTicks();
+        const double dt = (touch_last_ms_ > 0 && now_ms > touch_last_ms_)
+                              ? std::clamp(static_cast<double>(now_ms - touch_last_ms_) / 1000.0,
+                                           0.004, 0.08)
+                              : 0.016;
+        touch_last_ms_ = now_ms;
+        const double inst_v = primary_delta / dt;
+        touch_vel_ema_ = (std::abs(touch_vel_ema_) < 1.0)
+                             ? inst_v
+                             : (0.40 * touch_vel_ema_ + 0.60 * inst_v);
         clamp_scroll(viewport);
         return true;
     }
@@ -908,17 +906,19 @@ void StripReaderView::render(SDL_Renderer* r,
     last_first_vis_ = first_vis;
     last_last_vis_ = last_vis;
 
-    int load_lo = std::max(0, first_vis - 2);
-    int load_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 4);
-    int keep_lo = std::max(0, first_vis - 8);
-    int keep_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 10);
+    int load_lo = std::max(0, first_vis - 3);
+    int load_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 5);
+    int keep_lo = std::max(0, first_vis - 12);
+    int keep_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 14);
 
     int live_textures = 0;
     for (const auto& slot : pages_) {
         if (slot.texture) ++live_textures;
     }
-    // Defer synchronous glDeleteTextures eviction while actively coasting unless VRAM budget is high
-    const bool allow_evict = (std::abs(scroll_vel_) <= 1.0 && !pan_dragging_) || live_textures > 24;
+    // Defer synchronous glDeleteTextures eviction while actively coasting unless VRAM budget is high,
+    // and destroy at most 1 texture per frame to prevent GPU pipeline flushes.
+    const bool allow_evict = (std::abs(scroll_vel_) <= 0.5 && !pan_dragging_) || live_textures > 32;
+    int evicted_this_frame = 0;
 
     const uint64_t gen = pool_.current_generation();
     const uint64_t sess = session_id_;
@@ -934,14 +934,23 @@ void StripReaderView::render(SDL_Renderer* r,
                 int prio = (ii >= first_vis && ii <= last_vis) ? 200 : 100;
                 pool_.enqueue(prio, gen, [this, mk, i, sess]() {
                     SurfacePtr surf = image_ops::load_media_surface(mk);
+                    // Downscale huge multi-megapixel photos on the worker thread so GPU texture
+                    // uploads stay fast (<3ms) instead of stalling VSync for 15-45ms!
+                    constexpr int kMaxStripTexDim = 2048;
+                    if (surf && (surf->w > kMaxStripTexDim || surf->h > kMaxStripTexDim)) {
+                        if (SurfacePtr scaled = image_ops::downscale_box(surf.get(), kMaxStripTexDim)) {
+                            surf = std::move(scaled);
+                        }
+                    }
                     std::lock_guard<std::mutex> lock(mutex_);
                     ready_.push_back(DecodedPage{i, sess, std::move(surf)});
                 });
             }
-        } else if (allow_evict && (ii < keep_lo || ii > keep_hi)) {
+        } else if (allow_evict && evicted_this_frame < 1 && (ii < keep_lo || ii > keep_hi)) {
             if (slot.texture) {
                 SDL_DestroyTexture(slot.texture);
                 slot.texture = nullptr;
+                ++evicted_this_frame;
             }
         }
     }

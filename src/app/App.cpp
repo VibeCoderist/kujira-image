@@ -1753,6 +1753,8 @@ int App::run() {
     double stats_min_dt = 1e9;
     double stats_max_dt = 0.0;
     double stats_max_cpu = 0.0;
+    double stats_max_upd = 0.0;
+    double stats_max_rnd = 0.0;
     double stats_max_present = 0.0;
     if (frame_stats_) {
         SDL_RendererInfo ri{};
@@ -2257,6 +2259,7 @@ int App::run() {
             needs_redraw = true;
         }
 
+        auto upd_start = clock::now();
         // Pause background gallery thumbnail GPU uploads during StripReader momentum, and keep
         // gallery upload budget ultra-tight during gallery coasting so VSync never stalls a frame.
         const bool strip_coasting =
@@ -2285,6 +2288,7 @@ int App::run() {
                 needs_redraw = true;
             }
         }
+        auto upd_end = clock::now();
 
         // Fullscreen slideshow auto-hide: fade out TopBar & cursor after 2.5s idle
         const bool in_fs_slideshow =
@@ -2338,6 +2342,7 @@ int App::run() {
         }
         update_cursor(hand);
 
+        auto rnd_start = clock::now();
         const ThemePalette& theme = theme_palette(settings_.theme);
         ui_draw::set_color(renderer_, theme.bg);
         SDL_RenderClear(renderer_);
@@ -2408,14 +2413,19 @@ int App::run() {
         auto present_end = clock::now();
         needs_redraw = false;
 
-        // Track whether we're actively animating going into the next frame
-        bool still_animating = animating ||
-                               ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
-                                gallery_.is_animating()) ||
-                               (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
-                               (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+        // Track whether we're actively animating going into the NEXT frame (using post-update state
+        // ONLY — never stale top-of-frame `animating`, so idle waits after a flick never look like drops!)
+        const bool view_still_anim =
+            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+             gallery_.is_animating()) ||
+            (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
+            (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+        bool still_animating = scan_active || gallery_whale_visible || copy_active ||
+                               (toast_timer_ > 0.0) || view_still_anim;
 
         const double cpu_sec = std::chrono::duration<double>(present_start - frame_start).count();
+        const double upd_sec = std::chrono::duration<double>(upd_end - upd_start).count();
+        const double rnd_sec = std::chrono::duration<double>(present_start - rnd_start).count();
         const double present_sec = std::chrono::duration<double>(present_end - present_start).count();
         const double frame_sec = std::chrono::duration<double>(present_end - frame_start).count();
 
@@ -2425,17 +2435,21 @@ int App::run() {
             stats_min_dt = std::min(stats_min_dt, raw_dt);
             stats_max_dt = std::max(stats_max_dt, raw_dt);
             stats_max_cpu = std::max(stats_max_cpu, cpu_sec);
+            stats_max_upd = std::max(stats_max_upd, upd_sec);
+            stats_max_rnd = std::max(stats_max_rnd, rnd_sec);
             stats_max_present = std::max(stats_max_present, present_sec);
             if (stats_accum_sec >= 1.0) {
                 std::fprintf(stderr,
                              "[frame-stats] fps=%.1f vsync=%.2fms raw_dt=[%.2f/%.2f/%.2f]ms "
-                             "max_cpu=%.2fms max_present=%.2fms paced=%d drops=%d\n",
+                             "max_cpu=%.2fms(upd=%.2f,rnd=%.2f) max_present=%.2fms paced=%d drops=%d\n",
                              static_cast<double>(stats_frames) / stats_accum_sec,
                              step_dt * 1000.0,
                              stats_min_dt * 1000.0,
                              (stats_accum_sec / std::max(1, stats_frames)) * 1000.0,
                              stats_max_dt * 1000.0,
                              stats_max_cpu * 1000.0,
+                             stats_max_upd * 1000.0,
+                             stats_max_rnd * 1000.0,
                              stats_max_present * 1000.0,
                              vsync_broken ? 1 : 0,
                              stats_drops);
@@ -2446,6 +2460,8 @@ int App::run() {
                 stats_min_dt = 1e9;
                 stats_max_dt = 0.0;
                 stats_max_cpu = 0.0;
+                stats_max_upd = 0.0;
+                stats_max_rnd = 0.0;
                 stats_max_present = 0.0;
             }
         }
