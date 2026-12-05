@@ -54,9 +54,12 @@ public:
 
     void set_page_margin(int margin_px);
     int page_margin() const noexcept { return page_margin_; }
-    void set_scroll_options(bool reverse_scroll, bool reverse_zoom) noexcept {
+    void set_scroll_options(bool reverse_scroll,
+                            bool reverse_zoom,
+                            float touch_momentum = 1.5f) noexcept {
         reverse_scroll_ = reverse_scroll;
         reverse_zoom_ = reverse_zoom;
+        touch_momentum_ = std::clamp(touch_momentum, 0.0f, 3.0f);
     }
     void jump_to_page(int zero_based_page);
 
@@ -129,6 +132,11 @@ private:
     int current_page_ = 0;
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
+    float touch_momentum_ = 1.5f;
+    bool touch_coasting_ = false;
+    int touch_fingers_ = 0;
+    double touch_vel_ema_ = 0.0;
+    uint32_t touch_last_ms_ = 0;
     bool pan_dragging_ = false;
     int pan_last_x_ = 0;
     int pan_last_y_ = 0;

@@ -430,17 +430,20 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
             delta = -static_cast<double>(e.wheel.y);
         }
         if (reverse_scroll_) delta = -delta;
+        touch_coasting_ = false;
         scroll_vel_ += delta * 960.0;
         scroll_vel_ = std::clamp(scroll_vel_, -7200.0, 7200.0);
         return true;
     }
 
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
+        e.button.which != SDL_TOUCH_MOUSEID &&
         viewport.contains(e.button.x, e.button.y)) {
         pan_dragging_ = true;
         pan_last_x_ = e.button.x;
         pan_last_y_ = e.button.y;
         scroll_vel_ = 0.0;
+        touch_coasting_ = false;
         return true;
     }
 
@@ -451,7 +454,7 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         }
     }
 
-    if (e.type == SDL_MOUSEMOTION && pan_dragging_) {
+    if (e.type == SDL_MOUSEMOTION && pan_dragging_ && e.motion.which != SDL_TOUCH_MOUSEID) {
         int dx = e.motion.x - pan_last_x_;
         int dy = e.motion.y - pan_last_y_;
         pan_last_x_ = e.motion.x;
@@ -462,22 +465,64 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         return true;
     }
 
+    if (e.type == SDL_FINGERDOWN) {
+        ++touch_fingers_;
+        scroll_vel_ = 0.0;
+        touch_coasting_ = false;
+        pan_dragging_ = false;
+        touch_vel_ema_ = 0.0;
+        touch_last_ms_ = SDL_GetTicks();
+        return true;
+    }
+
     if (e.type == SDL_FINGERMOTION) {
-        scroll_x_ += rtl ? (e.tfinger.dx * viewport.w) : (-e.tfinger.dx * viewport.w);
-        scroll_y_ -= e.tfinger.dy * viewport.h;
-        double primary = horiz ? (e.tfinger.dx * viewport.w) : (e.tfinger.dy * viewport.h);
-        if (std::abs(primary) > 2.0) {
-            scroll_vel_ = (rtl ? primary : -primary) * 28.0;
+        if (touch_fingers_ <= 1) {
+            const double dx_px = static_cast<double>(e.tfinger.dx) * static_cast<double>(viewport.w);
+            const double dy_px = static_cast<double>(e.tfinger.dy) * static_cast<double>(viewport.h);
+            scroll_x_ += rtl ? dx_px : -dx_px;
+            scroll_y_ -= dy_px;
+
+            const double primary_delta = horiz ? (rtl ? dx_px : -dx_px) : -dy_px;
+            const uint32_t now_ms = SDL_GetTicks();
+            const double dt = (touch_last_ms_ > 0 && now_ms > touch_last_ms_)
+                                  ? std::clamp(static_cast<double>(now_ms - touch_last_ms_) / 1000.0,
+                                               0.004, 0.08)
+                                  : 0.016;
+            touch_last_ms_ = now_ms;
+            const double inst_v = primary_delta / dt;
+            touch_vel_ema_ = (std::abs(touch_vel_ema_) < 1.0)
+                                 ? inst_v
+                                 : (0.40 * touch_vel_ema_ + 0.60 * inst_v);
+            clamp_scroll(viewport);
         }
-        clamp_scroll(viewport);
+        return true;
+    }
+
+    if (e.type == SDL_FINGERUP) {
+        touch_fingers_ = std::max(0, touch_fingers_ - 1);
+        if (touch_fingers_ == 0) {
+            const uint32_t now_ms = SDL_GetTicks();
+            const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
+            if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > 60.0) {
+                scroll_vel_ = std::clamp(touch_vel_ema_ * static_cast<double>(touch_momentum_),
+                                         -16000.0, 16000.0);
+                touch_coasting_ = true;
+            }
+            touch_vel_ema_ = 0.0;
+        }
         return true;
     }
 
     if (e.type == SDL_MULTIGESTURE) {
-        double anchor = horiz ? (static_cast<double>(e.mgesture.x) * viewport.w)
-                              : (static_cast<double>(e.mgesture.y) * viewport.h);
-        double next_zoom = zoom_ + e.mgesture.dDist * zoom_ * 4.5;
-        set_zoom(static_cast<float>(next_zoom), viewport, anchor, true);
+        if (e.mgesture.numFingers >= 2 && std::abs(e.mgesture.dDist) > 0.0005f) {
+            scroll_vel_ = 0.0;
+            touch_coasting_ = false;
+            touch_vel_ema_ = 0.0;
+            double anchor = horiz ? (static_cast<double>(e.mgesture.x) * viewport.w)
+                                  : (static_cast<double>(e.mgesture.y) * viewport.h);
+            double next_zoom = zoom_ + e.mgesture.dDist * zoom_ * 4.5;
+            set_zoom(static_cast<float>(next_zoom), viewport, anchor, true);
+        }
         return true;
     }
 
@@ -586,8 +631,12 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
         } else {
             scroll_y_ += scroll_vel_ * dt_seconds;
         }
-        scroll_vel_ *= std::exp(-9.5 * dt_seconds);
-        if (std::abs(scroll_vel_) < 4.0) scroll_vel_ = 0.0;
+        const double damping = touch_coasting_ ? 2.8 : 9.5;
+        scroll_vel_ *= std::exp(-damping * dt_seconds);
+        if (std::abs(scroll_vel_) < 4.0) {
+            scroll_vel_ = 0.0;
+            touch_coasting_ = false;
+        }
         animating = true;
     }
     clamp_scroll(viewport);

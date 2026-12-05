@@ -39,7 +39,8 @@ an account or sends telemetry.
 - **Dark Ocean** and **Light Sea Mist** themes (`Ctrl+T`), remembered between runs.
 
 ### Fast photo & comic gallery
-- Aspect-preserving photo grid with smooth momentum scrolling and `Ctrl + Scroll` zooming.
+- Aspect-preserving photo grid with smooth momentum scrolling, **touch drag/flick inertia**, and
+  `Ctrl + Scroll` / **touch pinch-to-zoom** tile scaling.
 - **Card mode** shows folders and `.cbz` archives as 2×2 preview collages with item counts.
 - **Expanded / Split mode** unfolds folders inline under clean date / folder headers, including
   nested `.cbz` series folders and folders-of-folders.
@@ -58,8 +59,9 @@ an account or sends telemetry.
   and **touch pinch-to-zoom** (with touch momentum scrolling), `Light-` / `Light+` dimmer overlay,
   and automatic reading-progress resume.
 - `< Ch` / `Ch >` (`[` / `]`) sibling chapter navigation.
-- Specialist settings live in `≡ → < Comic & Scroll`: page margin, manga mode (right-to-left),
-  reverse scroll direction, and an independent reverse-zoom direction.
+- Specialist settings live in `≡ → < Comic & Scroll`: page margin, **touch flick momentum**
+  (`Off` / `0.8x` / `1.5x` / `2.2x` / `3.0x`), manga mode (right-to-left), reverse scroll direction,
+  and an independent reverse-zoom direction.
 
 ### Lightbox & Kujira PhotoEngine
 - Smooth wheel & **touch pinch-to-zoom** (anchored to cursor or pinch center), touch & mouse pan,
@@ -214,7 +216,7 @@ ctest --test-dir build --output-on-failure
 | Wheel / `↑` `↓` / `Space` | Scroll gallery or comic strip |
 | `PageUp` `PageDown` / `Home` `End` | Page scroll or jump to start/end (Gallery, Reader & Lightbox) |
 | `Ctrl` + Wheel | Zoom gallery tiles or comic strip (anchored) |
-| Pinch gesture *(Lightbox & Reader)* | Touch pinch-to-zoom anchored to the gesture center (+ touch pan/scroll) |
+| Pinch gesture *(Gallery, Lightbox & Reader)* | Touch pinch-to-zoom anchored to the gesture center (+ touch flick inertia) |
 | Wheel *(Lightbox)* | Zoom toward the cursor |
 | `←` `→` *(Lightbox)* | Previous / next photo |
 | `E` / `R` / `I` / `H` *(Lightbox)* | Edit / Rotate / Info / Favorite |

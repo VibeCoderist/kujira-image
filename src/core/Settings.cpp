@@ -116,6 +116,8 @@ bool Settings::load(const fs::path& file_path) {
             reverse_scroll = (val == "true" || val == "1" || val == "yes");
         } else if (key == "reverse_zoom") {
             reverse_zoom = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "touch_momentum") {
+            try { touch_momentum = std::clamp(std::stof(val), 0.0f, 3.0f); } catch (...) {}
         } else if (key == "remember_light_level") {
             remember_light_level = (val == "true" || val == "1" || val == "yes");
         } else if (key == "strip_dimmer") {
@@ -174,6 +176,7 @@ bool Settings::save(const fs::path& file_path) const {
     out << "strip_page_margin = " << strip_page_margin << "\n";
     out << "reverse_scroll = " << (reverse_scroll ? "true" : "false") << "\n";
     out << "reverse_zoom = " << (reverse_zoom ? "true" : "false") << "\n";
+    out << "touch_momentum = " << touch_momentum << "\n";
     out << "remember_light_level = " << (remember_light_level ? "true" : "false") << "\n";
     if (remember_light_level) {
         out << "strip_dimmer = " << strip_dimmer << "\n";

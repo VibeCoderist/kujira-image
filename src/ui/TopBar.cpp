@@ -29,6 +29,7 @@ enum MenuIds {
     kMenuMangaRtl = 117,
     kMenuReverseScroll = 118,
     kMenuReverseZoom = 119,
+    kMenuTouchMomentum = 120,
     kMenuCopyImage = 105,
     kMenuPrintImage = 106,
     kMenuRevealFolder = 107,
@@ -493,10 +494,14 @@ void TopBar::set_reader_options(StripDirection dir, int page_margin_px) {
     if (menu_open_) rebuild_menu_rows();
 }
 
-void TopBar::set_scroll_options(bool manga_rtl, bool reverse_scroll, bool reverse_zoom) {
+void TopBar::set_scroll_options(bool manga_rtl,
+                                bool reverse_scroll,
+                                bool reverse_zoom,
+                                float touch_momentum) {
     manga_rtl_ = manga_rtl;
     reverse_scroll_ = reverse_scroll;
     reverse_zoom_ = reverse_zoom;
+    touch_momentum_ = touch_momentum;
     if (menu_open_) rebuild_menu_rows();
 }
 
@@ -705,7 +710,15 @@ void TopBar::rebuild_reader_submenu_rows(int anchor_y) {
         cy += row_h + 2;
     };
 
+    auto format_momentum = [this]() -> std::string {
+        if (touch_momentum_ <= 0.05f) return tr("value.off", "Off");
+        char buf[16]{};
+        std::snprintf(buf, sizeof(buf), "%.1fx", static_cast<double>(touch_momentum_));
+        return std::string(buf);
+    };
+
     add_sub(kMenuComicMargin, tr_fmt("menu.comic_margin", std::to_string(reader_page_margin_)));
+    add_sub(kMenuTouchMomentum, tr_fmt("menu.touch_momentum", format_momentum()));
     add_sub(kMenuMangaRtl, tr("menu.manga_rtl"), true, manga_rtl_);
     add_sub(kMenuReverseScroll, tr("menu.reverse_scroll"), true, reverse_scroll_);
     add_sub(kMenuReverseZoom, tr("menu.reverse_zoom"), true, reverse_zoom_);
@@ -1300,6 +1313,8 @@ bool TopBar::handle_event(const SDL_Event& e) {
                             if (cb_.on_toggle_reverse_scroll) cb_.on_toggle_reverse_scroll();
                         } else if (rid == kMenuReverseZoom) {
                             if (cb_.on_toggle_reverse_zoom) cb_.on_toggle_reverse_zoom();
+                        } else if (rid == kMenuTouchMomentum) {
+                            if (cb_.on_cycle_touch_momentum) cb_.on_cycle_touch_momentum();
                         }
                         rebuild_reader_submenu_rows(reader_submenu_anchor_y_);
                         return true;

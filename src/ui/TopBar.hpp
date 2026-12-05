@@ -93,6 +93,7 @@ struct TopBarCallbacks {
     std::function<void()> on_toggle_manga_rtl;
     std::function<void()> on_toggle_reverse_scroll;
     std::function<void()> on_toggle_reverse_zoom;
+    std::function<void()> on_cycle_touch_momentum;
     std::function<void()> on_prev_chapter;
     std::function<void()> on_next_chapter;
     std::function<void()> on_toggle_fullscreen;
@@ -147,7 +148,7 @@ public:
 
     void set_reader_zoom(float zoom);
     void set_reader_options(StripDirection dir, int page_margin_px);
-    void set_scroll_options(bool manga_rtl, bool reverse_scroll, bool reverse_zoom);
+    void set_scroll_options(bool manga_rtl, bool reverse_scroll, bool reverse_zoom, float touch_momentum);
     void set_chapter_nav(bool has_prev, bool has_next);
     void set_filter_state(bool open, const std::string& query, size_t shown, size_t total);
     void set_select_count(int selected_count);
@@ -342,6 +343,7 @@ private:
     bool manga_rtl_ = false;
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
+    float touch_momentum_ = 1.5f;
     Rect menu_rect_{};
     std::vector<MenuActionRow> menu_rows_;
     int menu_hover_row_ = -1;

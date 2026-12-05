@@ -141,6 +141,8 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
         return false;
     }
 
+    SDL_EventState(SDL_FINGERDOWN, SDL_ENABLE);
+    SDL_EventState(SDL_FINGERUP, SDL_ENABLE);
     SDL_EventState(SDL_FINGERMOTION, SDL_ENABLE);
     SDL_EventState(SDL_MULTIGESTURE, SDL_ENABLE);
 
@@ -167,9 +169,11 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     int ww = 0, wh = 0;
     SDL_GetWindowSize(window_, &ww, &wh);
     gallery_.set_tile_size(settings_.thumb_size, ww, std::max(1, wh - TopBar::kMainHeight));
-    gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+    gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                settings_.touch_momentum);
     lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
-    strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+    strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                     settings_.touch_momentum);
 
     wire_callbacks();
 
@@ -611,34 +615,65 @@ void App::wire_callbacks() {
         }
         settings_.save(Settings::default_file_path());
         topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                                   settings_.reverse_zoom);
+                                   settings_.reverse_zoom, settings_.touch_momentum);
         show_toast(settings_.strip_manga_rtl ? tr("toast.manga_rtl_on")
                                              : tr("toast.manga_rtl_off"),
                    2.2);
     };
     cb.on_toggle_reverse_scroll = [this]() {
         settings_.reverse_scroll = !settings_.reverse_scroll;
-        gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                    settings_.touch_momentum);
         lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
-        strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                         settings_.touch_momentum);
         settings_.save(Settings::default_file_path());
         topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                                   settings_.reverse_zoom);
+                                   settings_.reverse_zoom, settings_.touch_momentum);
         show_toast(settings_.reverse_scroll ? tr("toast.reverse_scroll_on")
                                             : tr("toast.reverse_scroll_off"),
                    2.2);
     };
     cb.on_toggle_reverse_zoom = [this]() {
         settings_.reverse_zoom = !settings_.reverse_zoom;
-        gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                    settings_.touch_momentum);
         lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
-        strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                         settings_.touch_momentum);
         settings_.save(Settings::default_file_path());
         topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                                   settings_.reverse_zoom);
+                                   settings_.reverse_zoom, settings_.touch_momentum);
         show_toast(settings_.reverse_zoom ? tr("toast.reverse_zoom_on")
                                           : tr("toast.reverse_zoom_off"),
                    2.2);
+    };
+    cb.on_cycle_touch_momentum = [this]() {
+        static constexpr float kPresets[] = {0.0f, 0.8f, 1.5f, 2.2f, 3.0f};
+        float next = kPresets[0];
+        for (float p : kPresets) {
+            if (p > settings_.touch_momentum + 0.05f) {
+                next = p;
+                break;
+            }
+        }
+        settings_.touch_momentum = next;
+        gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                    settings_.touch_momentum);
+        strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
+                                         settings_.touch_momentum);
+        settings_.save(Settings::default_file_path());
+        topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
+                                   settings_.reverse_zoom, settings_.touch_momentum);
+        std::string label;
+        if (next <= 0.05f) {
+            label = tr("value.off", "Off");
+        } else {
+            char buf[16]{};
+            std::snprintf(buf, sizeof(buf), "%.1fx", static_cast<double>(next));
+            label = buf;
+        }
+        show_toast(tr_fmt("toast.touch_momentum", label), 2.2);
     };
     cb.on_prev_chapter = [this]() { open_sibling_chapter(-1); };
     cb.on_next_chapter = [this]() { open_sibling_chapter(1); };
@@ -841,7 +876,7 @@ void App::sync_topbar() {
     topbar_.set_thumb_size(settings_.thumb_size);
     topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
     topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                               settings_.reverse_zoom);
+                               settings_.reverse_zoom, settings_.touch_momentum);
     topbar_.set_remember_light_level(settings_.remember_light_level);
     bool has_imgs = false;
     for (const auto& gi : gallery_.items()) {

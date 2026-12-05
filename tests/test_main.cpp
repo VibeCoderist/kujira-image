@@ -91,6 +91,7 @@ void test_settings_roundtrip() {
     s.strip_page_margin = 24;
     s.reverse_scroll = true;
     s.reverse_zoom = true;
+    s.touch_momentum = 2.2f;
     s.remember_light_level = false;
     s.strip_dimmer = 90;
     s.window_width = 1440;
@@ -116,6 +117,7 @@ void test_settings_roundtrip() {
     CHECK(loaded.strip_page_margin == 24);
     CHECK(loaded.reverse_scroll == true);
     CHECK(loaded.reverse_zoom == true);
+    CHECK(std::abs(loaded.touch_momentum - 2.2f) < 0.01f);
     CHECK(loaded.remember_light_level == false);
     CHECK(loaded.strip_dimmer == 0); // Not preserved when toggle is off
     CHECK(loaded.window_width == 1440);
@@ -572,6 +574,35 @@ void test_scale_2500_images_and_whale_loader() {
         ke.key.keysym.sym = SDLK_KP_7;
         CHECK(gv.handle_event(ke, vp));
         CHECK(gv.scroll_y() == 0.0);
+
+        // Touch flick pan & significant coasting momentum in GalleryView
+        gv.set_scroll_options(false, false, 2.2f);
+        SDL_Event td{};
+        td.type = SDL_FINGERDOWN;
+        gv.handle_event(td, vp);
+        SDL_Event tm{};
+        tm.type = SDL_FINGERMOTION;
+        tm.tfinger.dy = -0.08f; // brisk upward finger flick -> scrolls down
+        gv.handle_event(tm, vp);
+        gv.handle_event(tm, vp);
+        double after_drag = gv.scroll_y();
+        CHECK(after_drag > 80.0);
+        SDL_Event tu{};
+        tu.type = SDL_FINGERUP;
+        gv.handle_event(tu, vp);
+        for (int k = 0; k < 30; ++k) gv.update(0.03, vp);
+        CHECK(gv.scroll_y() > after_drag + 400.0); // Significant flick glide!
+
+        // Touch pinch-to-zoom resizes gallery tiles smoothly
+        int size_before = gv.tile_size();
+        SDL_Event pinch{};
+        pinch.type = SDL_MULTIGESTURE;
+        pinch.mgesture.numFingers = 2;
+        pinch.mgesture.x = 0.5f;
+        pinch.mgesture.y = 0.5f;
+        pinch.mgesture.dDist = 0.15f;
+        CHECK(gv.handle_event(pinch, vp));
+        CHECK(gv.tile_size() > size_before);
     }
     SDL_Event mv{};
     mv.type = SDL_MOUSEMOTION;

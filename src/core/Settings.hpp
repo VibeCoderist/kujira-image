@@ -20,6 +20,7 @@ struct Settings {
     int strip_page_margin = 4; // Pixels of gap/margin between comic pages (0..120)
     bool reverse_scroll = false; // Invert mouse-wheel scroll direction (vertical & horizontal)
     bool reverse_zoom = false; // Invert mouse-wheel zoom direction
+    float touch_momentum = 1.5f; // Touch flick inertia multiplier (0.0 = Off .. 3.0)
     bool remember_light_level = false; // If true, preserve dimmer/light level across sessions/books
     int strip_dimmer = 0; // 0..210 night-reading dimmer overlay alpha
     bool import_use_subfolders = true; // Organize camera imports into date subfolders

@@ -66,9 +66,12 @@ public:
 
     void set_tile_size(int px, int viewport_w, int viewport_h, double anchor_y_in_vp = 0.0);
     int tile_size() const noexcept { return tile_size_; }
-    void set_scroll_options(bool reverse_scroll, bool reverse_zoom) noexcept {
+    void set_scroll_options(bool reverse_scroll,
+                            bool reverse_zoom,
+                            float touch_momentum = 1.5f) noexcept {
         reverse_scroll_ = reverse_scroll;
         reverse_zoom_ = reverse_zoom;
+        touch_momentum_ = std::clamp(touch_momentum, 0.0f, 3.0f);
     }
 
     void set_on_activate(ActivateCallback cb) { on_activate_ = std::move(cb); }
@@ -140,6 +143,7 @@ private:
     static constexpr double kFastScrollJumpPx = 96.0;
 
     int tile_size_ = 220;
+    double tile_size_f_ = 220.0;
     double scroll_y_ = 0.0;
     double last_frame_scroll_y_ = 0.0;
     double last_thumb_scroll_y_ = 0.0;
@@ -147,6 +151,13 @@ private:
     double scroll_settle_sec_ = kScrollSettleDelaySec;
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
+    float touch_momentum_ = 1.5f;
+    bool touch_coasting_ = false;
+    int touch_fingers_ = 0;
+    bool touch_dragging_ = false;
+    double touch_total_move_ = 0.0;
+    double touch_vel_ema_ = 0.0;
+    uint32_t touch_last_ms_ = 0;
     int hovered_header_ = -1;
     int pressed_header_ = -1;
     int hovered_index_ = -1;
