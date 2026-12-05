@@ -707,17 +707,35 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 
 bool GalleryView::update(double dt_seconds, const Rect& viewport) {
     bool animating = false;
-    if (std::abs(scroll_vel_) > 1.0) {
-        const double damping = touch_coasting_ ? 3.4 : 10.5;
-        const double decay = std::exp(-damping * dt_seconds);
-        // Exact analytical integral of v(t) = v0 * exp(-k*t) for jitter-free framerate-independent glide
-        scroll_y_ += scroll_vel_ * ((1.0 - decay) / damping);
-        scroll_vel_ *= decay;
-        if (std::abs(scroll_vel_) < 6.0) {
+    if (std::abs(scroll_vel_) > 0.5) {
+        // Viscous + constant kinetic (Coulomb) friction: dv/dt = -k*v - c*sign(v)
+        // Eliminates the long exponential <1 px/frame crawl tail while landing cleanly at zero.
+        const double k = touch_coasting_ ? 2.4 : 8.0;
+        const double c = touch_coasting_ ? 520.0 : 680.0;
+        const double dir = (scroll_vel_ >= 0.0) ? 1.0 : -1.0;
+        const double v0 = std::abs(scroll_vel_);
+        const double ratio = c / k;
+        const double t_stop = std::log(1.0 + v0 / ratio) / k;
+
+        if (dt_seconds >= t_stop) {
+            scroll_y_ += dir * ((v0 - ratio * std::log(1.0 + v0 / ratio)) / k);
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
+        } else {
+            const double decay = std::exp(-k * dt_seconds);
+            scroll_y_ += dir * (((v0 + ratio) * (1.0 - decay) / k) - ratio * dt_seconds);
+            const double next_v = (v0 + ratio) * decay - ratio;
+            if (next_v <= 0.5) {
+                scroll_vel_ = 0.0;
+                touch_coasting_ = false;
+            } else {
+                scroll_vel_ = dir * next_v;
+            }
         }
         animating = true;
+    } else {
+        scroll_vel_ = 0.0;
+        touch_coasting_ = false;
     }
 
     double prev = scroll_y_;

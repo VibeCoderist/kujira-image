@@ -78,7 +78,7 @@ public:
 
     bool handle_event(const SDL_Event& e, const Rect& viewport);
     bool update(double dt_seconds, const Rect& viewport, SDL_Renderer* r);
-    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 1.0; }
+    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 0.5; }
     bool has_pending_pages() const;
     bool wants_hand_cursor() const noexcept;
 

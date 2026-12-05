@@ -651,20 +651,39 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
     int uploaded = pump_decoded_pages(r, viewport);
 
     bool animating = (uploaded > 0);
-    if (std::abs(scroll_vel_) > 1.0) {
-        const double damping = touch_coasting_ ? 3.4 : 9.5;
-        const double decay = std::exp(-damping * dt_seconds);
-        const double step = scroll_vel_ * ((1.0 - decay) / damping);
+    if (std::abs(scroll_vel_) > 0.5) {
+        // Viscous + constant kinetic (Coulomb) friction: dv/dt = -k*v - c*sign(v)
+        // Gives a generous high-speed glide and a crisp, finite-time stop without a long
+        // sub-pixel crawl tail where <1 px/frame LCD pixel-boundary stepping becomes visible.
+        const double k = touch_coasting_ ? 2.4 : 7.5;
+        const double c = touch_coasting_ ? 520.0 : 650.0;
+        const double dir = (scroll_vel_ >= 0.0) ? 1.0 : -1.0;
+        const double v0 = std::abs(scroll_vel_);
+        const double ratio = c / k;
+        const double t_stop = std::log(1.0 + v0 / ratio) / k;
+
+        double step = 0.0;
+        if (dt_seconds >= t_stop) {
+            step = dir * ((v0 - ratio * std::log(1.0 + v0 / ratio)) / k);
+            scroll_vel_ = 0.0;
+            touch_coasting_ = false;
+        } else {
+            const double decay = std::exp(-k * dt_seconds);
+            step = dir * (((v0 + ratio) * (1.0 - decay) / k) - ratio * dt_seconds);
+            const double next_v = (v0 + ratio) * decay - ratio;
+            if (next_v <= 0.5) {
+                scroll_vel_ = 0.0;
+                touch_coasting_ = false;
+            } else {
+                scroll_vel_ = dir * next_v;
+            }
+        }
+
         const double prev_primary = is_horizontal() ? scroll_x_ : scroll_y_;
         if (is_horizontal()) {
             scroll_x_ += step;
         } else {
             scroll_y_ += step;
-        }
-        scroll_vel_ *= decay;
-        if (std::abs(scroll_vel_) < 5.0) {
-            scroll_vel_ = 0.0;
-            touch_coasting_ = false;
         }
         clamp_scroll(viewport);
         const double cur_primary = is_horizontal() ? scroll_x_ : scroll_y_;
@@ -674,6 +693,8 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
         }
         animating = true;
     } else {
+        scroll_vel_ = 0.0;
+        touch_coasting_ = false;
         clamp_scroll(viewport);
     }
     return animating;
