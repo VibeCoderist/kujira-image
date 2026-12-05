@@ -1,0 +1,1186 @@
+#include "core/Favorites.hpp"
+#include "core/I18n.hpp"
+#include "core/NaturalSort.hpp"
+#include "core/ReadingProgress.hpp"
+#include "core/Settings.hpp"
+#include "core/Types.hpp"
+#include "core/Utf8.hpp"
+#include "index/DirectoryMonitor.hpp"
+#include "index/Importer.hpp"
+#include "index/LibraryIndex.hpp"
+#include "index/ZipArchive.hpp"
+#include "media/Exif.hpp"
+#include "media/ImageOps.hpp"
+#include "media/PhotoEngine.hpp"
+#include "media/ThumbCache.hpp"
+#include "platform/Platform.hpp"
+#include "ui/FontManager.hpp"
+#include "ui/Theme.hpp"
+#include "ui/TopBar.hpp"
+#include "ui/VectorIcons.hpp"
+#include "views/GalleryView.hpp"
+#include "views/LightboxView.hpp"
+#include "views/StripReaderView.hpp"
+
+#include "test_fixtures.hpp"
+
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_image.h>
+#include <SDL2/SDL_ttf.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace kujira;
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(expr)                                                                             \
+    do {                                                                                        \
+        if (!(expr)) {                                                                          \
+            std::fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr);              \
+            ++g_failures;                                                                       \
+        }                                                                                       \
+    } while (0)
+
+void test_natural_sort() {
+    std::vector<std::string> names = {"10.webp", "2.webp", "1.webp", "20.webp", "3.webp", "11.webp"};
+    std::sort(names.begin(), names.end(), natural_less);
+    CHECK(names[0] == "1.webp");
+    CHECK(names[1] == "2.webp");
+    CHECK(names[2] == "3.webp");
+    CHECK(names[3] == "10.webp");
+    CHECK(names[4] == "11.webp");
+    CHECK(names[5] == "20.webp");
+
+    CHECK(natural_less("Chapter 2", "chapter 12"));
+    CHECK(natural_less("img_009.jpg", "img_10.jpg"));
+    CHECK(is_supported_image_name("whale.JPG"));
+    CHECK(is_supported_image_name("page.webp"));
+    CHECK(!is_supported_image_name("readme.txt"));
+    CHECK(is_supported_archive_extension(fs::path("184.cbz")));
+    CHECK(is_supported_archive_extension(fs::path("manga.ZIP")));
+    std::printf("[PASS] test_natural_sort\n");
+}
+
+void test_settings_roundtrip() {
+    fs::path tmp = fs::temp_directory_path() / "kujira_test_settings.ini";
+    std::error_code ec;
+    fs::remove(tmp, ec);
+
+    Settings s;
+    s.theme = ThemeMode::LightSeaMist;
+    s.sort_mode = SortMode::Date;
+    s.language = "nb";
+    s.expand_folders = true;
+    s.thumb_size = 280;
+    s.strip_zoom = 1.45f;
+    s.strip_direction = StripDirection::Horizontal;
+    s.strip_manga_rtl = true;
+    s.strip_page_margin = 24;
+    s.reverse_scroll = true;
+    s.reverse_zoom = true;
+    s.remember_light_level = false;
+    s.strip_dimmer = 90;
+    s.window_width = 1440;
+    s.window_height = 900;
+    s.add_directory(fixtures::library().root);
+    s.add_directory(fixtures::library().root); // duplicate ignored
+    CHECK(s.indexed_dirs.size() == 1);
+    s.add_directory(fs::temp_directory_path());
+    CHECK(s.indexed_dirs.size() == 2);
+    s.active_root_index = 1;
+    CHECK(s.save(tmp));
+
+    Settings loaded;
+    CHECK(loaded.load(tmp));
+    CHECK(loaded.theme == ThemeMode::LightSeaMist);
+    CHECK(loaded.sort_mode == SortMode::Date);
+    CHECK(loaded.language == "nb");
+    CHECK(loaded.expand_folders == true);
+    CHECK(loaded.thumb_size == 280);
+    CHECK(std::abs(loaded.strip_zoom - 1.45f) < 0.01f);
+    CHECK(loaded.strip_direction == StripDirection::Horizontal);
+    CHECK(loaded.strip_manga_rtl == true);
+    CHECK(loaded.strip_page_margin == 24);
+    CHECK(loaded.reverse_scroll == true);
+    CHECK(loaded.reverse_zoom == true);
+    CHECK(loaded.remember_light_level == false);
+    CHECK(loaded.strip_dimmer == 0); // Not preserved when toggle is off
+    CHECK(loaded.window_width == 1440);
+    CHECK(loaded.window_height == 900);
+    CHECK(loaded.indexed_dirs.size() == 2);
+    CHECK(loaded.active_root_index == 1);
+
+    // When remember_light_level is enabled, strip_dimmer IS preserved
+    loaded.remember_light_level = true;
+    loaded.strip_dimmer = 110;
+    CHECK(loaded.save(tmp));
+    Settings loaded2;
+    CHECK(loaded2.load(tmp));
+    CHECK(loaded2.remember_light_level == true);
+    CHECK(loaded2.strip_dimmer == 110);
+
+    CHECK(loaded.remove_directory(1));
+    CHECK(loaded.indexed_dirs.size() == 1);
+    CHECK(loaded.active_root_index == -1);
+
+    fs::remove(tmp, ec);
+    std::printf("[PASS] test_settings_roundtrip\n");
+}
+
+void test_strip_reader_anchored_zoom() {
+    fs::path pics_dir = fixtures::library().root;
+    auto pages = LibraryIndex::list_archive_images(pics_dir / "184.cbz");
+    CHECK(pages.size() == 18);
+
+    SDL_Window* win = SDL_CreateWindow("strip_test", 0, 0, 1000, 800, SDL_WINDOW_HIDDEN);
+    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    CHECK(win && ren);
+
+    {
+        FontManager fm;
+        StripReaderView view;
+        Rect vp{0, 54, 1000, 746};
+        view.open("184", pages, 1.0f, 0);
+
+        // Scroll down to around page 7 using PageDown events
+        SDL_Event kd{};
+        kd.type = SDL_KEYDOWN;
+        kd.key.keysym.sym = SDLK_PAGEDOWN;
+        for (int i = 0; i < 14; ++i) {
+            view.handle_event(kd, vp);
+        }
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        int page_before = view.current_page_one_based();
+        CHECK(page_before >= 5);
+
+        // Zoom in sharply (1.0 -> 2.0) and verify we stay on the same page!
+        view.set_zoom(2.0f, vp, vp.h * 0.35, false);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        int page_after_in = view.current_page_one_based();
+        CHECK(page_after_in == page_before);
+
+        // Zoom out sharply (2.0 -> 0.55) and verify we STILL stay on the same page!
+        view.set_zoom(0.55f, vp, vp.h * 0.35, false);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        int page_after_out = view.current_page_one_based();
+        CHECK(page_after_out == page_before);
+
+        // Switch to Horizontal comic mode + custom 24px page margin and verify page stays anchored!
+        view.set_page_margin(24);
+        CHECK(view.page_margin() == 24);
+        view.set_direction(StripDirection::Horizontal);
+        CHECK(view.direction() == StripDirection::Horizontal);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        int page_horiz = view.current_page_one_based();
+        CHECK(page_horiz == page_before);
+
+        // Anchored zoom in Horizontal mode preserves current page
+        view.set_zoom(1.5f, vp, vp.w * 0.5, false);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        CHECK(view.current_page_one_based() == page_horiz);
+
+        // Right-to-Left (Manga) horizontal mode + jump_to_page
+        view.set_direction(StripDirection::HorizontalRTL);
+        CHECK(view.direction() == StripDirection::HorizontalRTL);
+        view.jump_to_page(10);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        CHECK(view.current_page_one_based() == 11);
+
+        // Reverse scroll direction flips mouse-wheel movement in StripReaderView (Vertical + Horizontal)
+        view.set_direction(StripDirection::Vertical);
+        view.jump_to_page(5);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        int p_start = view.current_page_one_based();
+        SDL_Event wh{};
+        wh.type = SDL_MOUSEWHEEL;
+        wh.wheel.y = -3; // normal wheel down -> advances pages
+        view.set_scroll_options(false, false);
+        for (int i = 0; i < 6; ++i) {
+            view.handle_event(wh, vp);
+            view.update(0.05, vp, ren);
+        }
+        for (int i = 0; i < 12; ++i) view.update(0.05, vp, ren);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        int p_norm = view.current_page_one_based();
+        CHECK(p_norm > p_start);
+
+        view.set_scroll_options(true, false);
+        for (int i = 0; i < 6; ++i) {
+            view.handle_event(wh, vp); // same wheel event now scrolls UP
+            view.update(0.05, vp, ren);
+        }
+        for (int i = 0; i < 12; ++i) view.update(0.05, vp, ren);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        CHECK(view.current_page_one_based() < p_norm);
+
+        // Home / End / PageUp / PageDown + Light- / Light+ direction check in StripReaderView
+        SDL_Event ke{};
+        ke.type = SDL_KEYDOWN;
+        ke.key.keysym.sym = SDLK_END;
+        view.handle_event(ke, vp);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        CHECK(view.current_page_one_based() >= 17);
+
+        ke.key.keysym.sym = SDLK_HOME;
+        view.handle_event(ke, vp);
+        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        CHECK(view.current_page_one_based() == 1);
+
+        // Light- ('-') darkens (higher dimmer alpha), Light+ ('+') brightens (lower dimmer alpha)
+        view.set_dimmer(0, false);
+        ke.key.keysym.sym = SDLK_MINUS;
+        view.handle_event(ke, vp);
+        CHECK(view.dimmer_alpha() > 0);
+        int after_minus = view.dimmer_alpha();
+        ke.key.keysym.sym = SDLK_PLUS;
+        view.handle_event(ke, vp);
+        CHECK(view.dimmer_alpha() < after_minus);
+
+        // ReadingProgress persistence round-trip
+        fs::path prog_file = fs::temp_directory_path() / "kujira_test_progress.ini";
+        std::error_code ec;
+        fs::remove(prog_file, ec);
+        ReadingProgress rp;
+        rp.set_page("books/184.cbz", 10);
+        CHECK(rp.get_page("books/184.cbz") == 10);
+        CHECK(rp.save(prog_file));
+        ReadingProgress rp2;
+        CHECK(rp2.load(prog_file));
+        CHECK(rp2.get_page("books/184.cbz") == 10);
+        rp2.clear_book("books/184.cbz");
+        CHECK(rp2.get_page("books/184.cbz") == 0);
+        fs::remove(prog_file, ec);
+    }
+
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+    std::printf("[PASS] test_strip_reader_anchored_zoom\n");
+}
+
+void test_exif_dates_and_favorites() {
+    int64_t ep = parse_exif_datetime_to_epoch("2026:12:04 18:30:00");
+    CHECK(ep > 0);
+    CHECK(format_month_year(ep) == "December 2026");
+    CHECK(format_import_subfolder(ep, ImportNaming::Flat).empty());
+    CHECK(format_import_subfolder(ep, ImportNaming::YearMonthDay) == "2026-12-04");
+    CHECK(format_import_subfolder(ep, ImportNaming::YearMonth) == "2026-12");
+    CHECK(format_import_subfolder(ep, ImportNaming::YearSlashYMD) == "2026/2026-12-04");
+
+    // Favorites persistence round-trip
+    fs::path fav_file = fs::temp_directory_path() / "kujira_test_favs.txt";
+    fs::path whale = fixtures::library().loose_jpg;
+    std::error_code ec;
+    fs::remove(fav_file, ec);
+
+    Favorites favs;
+    CHECK(!favs.is_favorite(whale));
+    CHECK(favs.toggle(whale) == true);
+    CHECK(favs.is_favorite(whale));
+    CHECK(favs.save(fav_file));
+
+    Favorites loaded;
+    CHECK(loaded.load(fav_file));
+    CHECK(loaded.is_favorite(whale));
+    CHECK(loaded.all_existing().size() == 1);
+    CHECK(loaded.toggle(whale) == false);
+    CHECK(!loaded.is_favorite(whale));
+    fs::remove(fav_file, ec);
+
+#ifndef _WIN32
+    // Safe XDG Trash test using isolated XDG_DATA_HOME
+    fs::path fake_xdg = fs::temp_directory_path() / "kujira_test_xdg_trash";
+    fs::path victim = fs::temp_directory_path() / "kujira_trash_victim.jpg";
+    fs::remove_all(fake_xdg, ec);
+    {
+        std::ofstream f(victim, std::ios::binary);
+        f << "trashme";
+    }
+    const char* prev_xdg = std::getenv("XDG_DATA_HOME");
+    std::string saved_xdg = prev_xdg ? prev_xdg : "";
+    setenv("XDG_DATA_HOME", fake_xdg.c_str(), 1);
+
+    CHECK(platform::move_to_trash(victim));
+    CHECK(!fs::exists(victim));
+    CHECK(fs::exists(fake_xdg / "Trash" / "files" / "kujira_trash_victim.jpg"));
+    CHECK(fs::exists(fake_xdg / "Trash" / "info" / "kujira_trash_victim.jpg.trashinfo"));
+
+    if (prev_xdg) setenv("XDG_DATA_HOME", saved_xdg.c_str(), 1);
+    else unsetenv("XDG_DATA_HOME");
+    fs::remove_all(fake_xdg, ec);
+#endif
+
+    std::printf("[PASS] test_exif_dates_and_favorites\n");
+}
+
+void test_photo_engine_library() {
+    // Low-contrast dim synthetic surface (values 55..85)
+    SurfacePtr dim(SDL_CreateRGBSurfaceWithFormat(0, 64, 48, 32, SDL_PIXELFORMAT_RGBA32));
+    CHECK(dim != nullptr);
+    auto* dp = static_cast<uint8_t*>(dim->pixels);
+    for (int y = 0; y < 48; ++y) {
+        uint8_t* row = dp + y * dim->pitch;
+        for (int x = 0; x < 64; ++x) {
+            row[x * 4 + 0] = static_cast<uint8_t>(55 + (x % 30));
+            row[x * 4 + 1] = static_cast<uint8_t>(60 + (y % 25));
+            row[x * 4 + 2] = static_cast<uint8_t>(70);
+            row[x * 4 + 3] = 255;
+        }
+    }
+
+    // Auto-Enhance lifts exposure/contrast on dim photo
+    EditParams auto_p = photo_engine::compute_auto_enhance(dim.get(), EditParams{});
+    CHECK(auto_p.exposure > 0.1f);
+    CHECK(auto_p.contrast > 5.0f);
+    CHECK(auto_p.saturation > 0.0f);
+
+    // Exposure +1.0 EV brightens midtones
+    EditParams exp_p;
+    exp_p.exposure = 1.0f;
+    SurfacePtr exp_s = photo_engine::process_color_and_tone(dim.get(), exp_p);
+    CHECK(exp_s != nullptr);
+    const uint8_t* ep = static_cast<const uint8_t*>(exp_s->pixels);
+    CHECK(ep[0] > dp[0] + 15);
+
+    // Vignette darkens corners relative to center
+    SurfacePtr flat(SDL_CreateRGBSurfaceWithFormat(0, 64, 64, 32, SDL_PIXELFORMAT_RGBA32));
+    SDL_FillRect(flat.get(), nullptr, SDL_MapRGBA(flat->format, 180, 180, 180, 255));
+    EditParams vig_p;
+    vig_p.vignette = 100.0f;
+    SurfacePtr vig_s = photo_engine::process_color_and_tone(flat.get(), vig_p);
+    CHECK(vig_s != nullptr);
+    const uint8_t* vp = static_cast<const uint8_t*>(vig_s->pixels);
+    uint8_t corner_r = vp[0];
+    uint8_t center_r = (vp + 32 * vig_s->pitch + 32 * 4)[0];
+    CHECK(center_r > corner_r + 30);
+
+    // Preset OceanCool boosts blue over red on neutral gray
+    EditParams ocean_p;
+    ocean_p.preset = PhotoPreset::OceanCool;
+    SurfacePtr ocean_s = photo_engine::process_color_and_tone(flat.get(), ocean_p);
+    CHECK(ocean_s != nullptr);
+    const uint8_t* op = static_cast<const uint8_t*>(ocean_s->pixels);
+    CHECK(op[2] > op[0] + 10);
+
+    // Straighten +8.5 deg preserves size and has NO black corners (inscribed auto-crop)
+    SurfacePtr str_s = photo_engine::straighten_surface(flat.get(), 8.5f);
+    CHECK(str_s && str_s->w == 64 && str_s->h == 64);
+    const uint8_t* stp = static_cast<const uint8_t*>(str_s->pixels);
+    CHECK(stp[0] >= 175 && stp[1] >= 175 && stp[2] >= 175);
+
+    // EditHistory Undo / Redo
+    photo_engine::EditHistory hist;
+    hist.reset(EditParams{});
+    CHECK(!hist.can_undo() && !hist.can_redo());
+    EditParams p1; p1.brightness = 25.0f;
+    EditParams p2; p2.brightness = 25.0f; p2.saturation = 40.0f;
+    hist.push(p1);
+    hist.push(p2);
+    CHECK(hist.can_undo() && !hist.can_redo());
+    CHECK(hist.undo() == p1);
+    CHECK(hist.can_redo());
+    CHECK(hist.redo() == p2);
+
+    std::printf("[PASS] test_photo_engine_library\n");
+}
+
+void test_camera_importer() {
+    fs::path base = fs::temp_directory_path() / "kujira_test_import";
+    fs::path cam_src = base / "DCIM" / "100KUJIR";
+    fs::path dest = base / "Pictures";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    fs::create_directories(cam_src, ec);
+    fs::create_directories(dest, ec);
+
+    // Copy 3 synthetic fixture photos into a fake camera DCIM, and pre-copy 1 into destination
+    fs::path pics_dir = fixtures::library().root;
+    fs::copy_file(pics_dir / "fin-whale-1.jpg", cam_src / "IMG_0001.jpg", ec);
+    fs::copy_file(pics_dir / "pW5SuD.jpg", cam_src / "IMG_0002.jpg", ec);
+    fs::copy_file(pics_dir / "552749.jpg", cam_src / "IMG_0003.jpg", ec);
+    fs::copy_file(cam_src / "IMG_0001.jpg", dest / "IMG_0001.jpg", ec); // Already imported!
+
+    auto scanned = Importer::scan_source(base / "DCIM", dest);
+    CHECK(scanned.size() == 3);
+
+    int already = 0;
+    size_t already_idx = 0;
+    size_t new_idx = 0;
+    for (size_t i = 0; i < scanned.size(); ++i) {
+        if (scanned[i].already_imported) {
+            ++already;
+            already_idx = i;
+        } else {
+            new_idx = i;
+        }
+    }
+    CHECK(already == 1);
+
+    // GalleryView selection mode auto-ticks only new photos, supports unticking & re-ticking!
+    GalleryView gv;
+    gv.set_selection_mode(true);
+    gv.set_items(scanned, true);
+    CHECK(gv.selected_count() == 2);
+    CHECK(!gv.selected_flags()[already_idx]);
+
+    // Untick one new photo, re-tick the auto-excluded photo
+    gv.toggle_selection(new_idx);
+    CHECK(gv.selected_count() == 1);
+    gv.toggle_selection(already_idx);
+    CHECK(gv.selected_count() == 2);
+    CHECK(gv.selected_flags()[already_idx]);
+
+    // Run import with YYYY-MM-DD subfolder organization
+    int prog_calls = 0;
+    ImportResult res = Importer::run_import(
+        gv.items(), gv.selected_flags(), dest, ImportNaming::YearMonthDay,
+        [&](int /*done*/, int /*tot*/) { ++prog_calls; });
+    CHECK(res.imported_count == 2);
+    CHECK(res.failed_count == 0);
+    CHECK(prog_calls == 2);
+    CHECK(fs::is_directory(res.last_dest_dir));
+    CHECK(res.last_dest_dir != dest);
+
+    // Run flat import directly into destination (verifies no clobbering!)
+    gv.select_all();
+    ImportResult flat_res = Importer::run_import(
+        gv.items(), gv.selected_flags(), dest, ImportNaming::Flat);
+    CHECK(flat_res.imported_count == 3);
+    CHECK(flat_res.last_dest_dir == dest);
+    CHECK(fs::exists(dest / "IMG_0001_2.jpg")); // Preserved original IMG_0001.jpg
+
+    // Verify Android phone MTP layout strictly resolves DCIM/Camera (ignoring Sent/Downloads)
+    fs::path phone = base / "fake_phone";
+    fs::path cam_dir = phone / "Internal shared storage" / "DCIM" / "Camera";
+    fs::path sent_dir = phone / "Internal shared storage" / "Messages" / "Sent";
+    fs::create_directories(cam_dir, ec);
+    fs::create_directories(sent_dir, ec);
+    for (int i = 1; i <= 5; ++i) {
+        fs::copy_file(pics_dir / "fin-whale-1.jpg",
+                      cam_dir / ("PXL_" + std::to_string(i) + ".jpg"), ec);
+    }
+    fs::copy_file(pics_dir / "pW5SuD.jpg", sent_dir / "sent_msg.jpg", ec);
+
+    auto resolved = Importer::resolve_camera_roots(phone);
+    CHECK(resolved.size() == 1);
+    CHECK(resolved[0].filename() == "Camera");
+
+    // Verify live streaming emits first batch right at 3 photos, newest-first!
+    std::vector<size_t> batch_sizes;
+    std::vector<std::string> streamed_names;
+    GalleryView stream_gv;
+    stream_gv.set_selection_mode(true);
+    auto all_phone = Importer::scan_source(
+        phone, dest, {}, nullptr,
+        [&](std::vector<GalleryItem>&& batch) {
+            batch_sizes.push_back(batch.size());
+            for (const auto& b : batch) streamed_names.push_back(b.name);
+            stream_gv.append_items(std::move(batch));
+        });
+    CHECK(all_phone.size() == 5); // Only DCIM/Camera, NOT sent_msg.jpg!
+    CHECK(batch_sizes.size() >= 2);
+    CHECK(batch_sizes[0] == 3); // Swimming whale hands off after first 3 photos!
+    CHECK(streamed_names[0] == "PXL_5.jpg"); // Newest entry streamed first!
+    CHECK(stream_gv.items().size() == 5);
+    // User unticks photo #0 during streaming, then final sort preserves that untick!
+    std::string unticked_path = stream_gv.items()[0].path.generic_string();
+    stream_gv.toggle_selection(0);
+    stream_gv.replace_items_preserving_selection(all_phone);
+    for (size_t i = 0; i < stream_gv.items().size(); ++i) {
+        if (stream_gv.items()[i].path.generic_string() == unticked_path) {
+            CHECK(!stream_gv.selected_flags()[i]);
+        }
+    }
+
+    fs::remove_all(base, ec);
+    std::printf("[PASS] test_camera_importer\n");
+}
+
+void test_scale_2500_images_and_whale_loader() {
+    // Stress-test GalleryView layout, date grouping, selection, and hit-testing with 2,500 items
+    std::vector<GalleryItem> many;
+    many.reserve(2500);
+    int64_t base_epoch = 1764800000; // Dec 2025..2026 range
+    for (int i = 0; i < 2500; ++i) {
+        GalleryItem gi;
+        gi.kind = ItemKind::Image;
+        gi.name = "IMG_" + std::to_string(i + 1) + ".jpg";
+        gi.path = fs::path("/virtual/cam") / gi.name;
+        gi.mtime = base_epoch - static_cast<int64_t>(i) * 36000; // Spread across ~30 months
+        gi.date_taken = gi.mtime;
+        gi.file_size = 2048000;
+        gi.item_count = 1;
+        gi.already_imported = (i % 5 == 0);
+        gi.previews.push_back(MediaKey{gi.path, "", gi.mtime, gi.file_size});
+        many.push_back(std::move(gi));
+    }
+
+    auto t0 = std::chrono::steady_clock::now();
+    GalleryView gv;
+    gv.set_group_by_date(true);
+    gv.set_selection_mode(true);
+    gv.set_items(std::move(many), true);
+    CHECK(gv.items().size() == 2500);
+    CHECK(gv.selected_count() == 2000); // 1/5 already imported -> 2000 auto-ticked
+
+    // Rapid resize & scroll updates must stay sub-millisecond per call
+    Rect vp{0, 54, 1280, 786};
+    for (int sz = 140; sz <= 320; sz += 30) {
+        gv.set_tile_size(sz, vp.w, vp.h, vp.h * 0.5);
+    }
+    // PageDown / PageUp / End / Home keyboard navigation in GalleryView (including numpad nav keys)
+    {
+        SDL_Event ke{};
+        ke.type = SDL_KEYDOWN;
+        ke.key.keysym.sym = SDLK_PAGEDOWN;
+        CHECK(gv.handle_event(ke, vp));
+        CHECK(gv.scroll_y() > 400.0);
+        double after_pgdn = gv.scroll_y();
+
+        ke.key.keysym.sym = SDLK_PAGEUP;
+        CHECK(gv.handle_event(ke, vp));
+        CHECK(gv.scroll_y() < after_pgdn);
+
+        ke.key.keysym.sym = SDLK_END;
+        CHECK(gv.handle_event(ke, vp));
+        CHECK(gv.scroll_y() > 10000.0);
+
+        ke.key.keysym.sym = SDLK_HOME;
+        CHECK(gv.handle_event(ke, vp));
+        CHECK(gv.scroll_y() == 0.0);
+
+        // Numpad End (KP_1 with NumLock off)
+        ke.key.keysym.sym = SDLK_KP_1;
+        ke.key.keysym.mod = 0;
+        CHECK(gv.handle_event(ke, vp));
+        CHECK(gv.scroll_y() > 10000.0);
+
+        ke.key.keysym.sym = SDLK_KP_7;
+        CHECK(gv.handle_event(ke, vp));
+        CHECK(gv.scroll_y() == 0.0);
+    }
+    SDL_Event mv{};
+    mv.type = SDL_MOUSEMOTION;
+    mv.motion.x = 300;
+    mv.motion.y = 300;
+    for (int k = 0; k < 100; ++k) {
+        gv.handle_event(mv, vp);
+    }
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 250.0); // 2500 items + 7 resizes + 100 hit-tests in well under 250ms!
+
+    // Smoke-test swimming whale loader rendering under software renderer
+    SDL_Window* win = SDL_CreateWindow("whale_test", 0, 0, 320, 240, SDL_WINDOW_HIDDEN);
+    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    CHECK(win && ren);
+    const auto& theme = theme_palette(ThemeMode::DarkOcean);
+    vector_icons::draw_swimming_whale(ren, 160, 120, 1.25, theme.accent, theme.text_muted);
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+
+    std::printf("[PASS] test_scale_2500_images_and_whale_loader (%.1f ms)\n", ms);
+}
+
+void test_i18n_and_foldable_sections() {
+    I18n& i18n = I18n::instance();
+    i18n.discover(fs::path(KUJIRA_SOURCE_DIR));
+    CHECK(i18n.available_languages().size() >= 6);
+
+    int64_t dec_ep = parse_exif_datetime_to_epoch("2026:12:04 18:30:00");
+    platform::MediaDevice phone_dev;
+    phone_dev.kind = platform::DeviceKind::UsbPhoneMtp;
+
+    CHECK(i18n.set_language("nb"));
+    CHECK(tr("btn.back") == "Tilbake");
+    CHECK(format_month_year(dec_ep) == "Desember 2026");
+    CHECK(platform::device_display_name(phone_dev) == "USB-telefon / kamera");
+
+    CHECK(i18n.set_language("de"));
+    CHECK(tr("btn.back") == "Zurück");
+    CHECK(format_month_year(dec_ep) == "Dezember 2026");
+    CHECK(platform::device_display_name(phone_dev) == "USB-Telefon / Kamera");
+
+    // Reset back to English
+    CHECK(i18n.set_language("en"));
+    CHECK(tr("btn.back") == "Back");
+    CHECK(tr("btn.dim_minus") == "Light-");
+    CHECK(tr("btn.dim_plus") == "Light+");
+    CHECK(format_month_year(dec_ep) == "December 2026");
+    CHECK(platform::device_display_name(phone_dev) == "USB Phone / Camera");
+
+    // Verify LightboxView slideshow uses real wall-clock time (rapid update() calls never speed up slides)
+    {
+        SDL_Window* win = SDL_CreateWindow("slide_test", 0, 0, 128, 128, SDL_WINDOW_HIDDEN);
+        SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+        CHECK(win && ren);
+        fs::path pics_dir = fixtures::library().root;
+        auto imgs = LibraryIndex::list_directory_images(pics_dir);
+        CHECK(imgs.size() >= 2);
+        {
+            LightboxView lb;
+            lb.open(imgs, 0);
+            // Wait briefly for first image async load
+            for (int w = 0; w < 60 && lb.is_loading(); ++w) {
+                lb.update(0.016, ren);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            lb.update(0.016, ren);
+            lb.set_slideshow(true, 3.0);
+            // Simulate 200 rapid frames in <5ms: must stay on index 0 (NOT skip ahead!)
+            for (int k = 0; k < 200; ++k) {
+                lb.update(0.05, ren);
+            }
+            CHECK(lb.current_index() == 0);
+        }
+        SDL_DestroyRenderer(ren);
+        SDL_DestroyWindow(win);
+    }
+
+    // Test folding / unfolding folder separator headers in GalleryView
+    fs::path pics_dir = fixtures::library().root;
+    auto expanded = LibraryIndex::scan_directory_expanded(pics_dir, SortMode::Name);
+    CHECK(!expanded.empty());
+    std::string first_hdr = expanded[0].section_header;
+    CHECK(!first_hdr.empty());
+
+    GalleryView gv;
+    gv.set_use_item_sections(true);
+    gv.set_items(expanded, true);
+    CHECK(!gv.is_section_collapsed(first_hdr));
+    gv.toggle_section_collapsed(first_hdr);
+    CHECK(gv.is_section_collapsed(first_hdr));
+    gv.toggle_section_collapsed(first_hdr);
+    CHECK(!gv.is_section_collapsed(first_hdr));
+
+    std::printf("[PASS] test_i18n_and_foldable_sections\n");
+}
+
+void test_zip_and_library_index() {
+    fs::path pics_dir = fixtures::library().root;
+    CHECK(fs::is_directory(pics_dir));
+
+    // Check miniz CBZ reading on 184.cbz
+    fs::path cbz184 = pics_dir / "184.cbz";
+    CHECK(fs::is_regular_file(cbz184));
+    auto zentries = ZipArchive::list_images(cbz184);
+    CHECK(zentries.size() == 18);
+    CHECK(zentries[0].name == "184/1.jpeg");
+    CHECK(zentries[1].name == "184/2.jpeg");
+    CHECK(zentries[9].name == "184/10.jpeg");
+
+    std::vector<uint8_t> bytes;
+    CHECK(ZipArchive::extract_file(cbz184, zentries[0].name, bytes));
+    CHECK(bytes.size() > 1000);
+    CHECK(bytes[0] == 0xFF && bytes[1] == 0xD8); // Valid JPEG SOI
+
+    // Check LibraryIndex on pics/
+    auto items = LibraryIndex::scan_directory(pics_dir, SortMode::Name);
+    CHECK(!items.empty());
+
+    int img_count = 0, dir_count = 0, cbz_count = 0;
+    for (const auto& item : items) {
+        if (item.kind == ItemKind::Image) {
+            ++img_count;
+            CHECK(item.previews.size() == 1);
+        } else if (item.kind == ItemKind::Directory) {
+            ++dir_count;
+            // Sub-dirs must carry up to 4 naturally-sorted preview thumbnails
+            CHECK(item.previews.size() == 4);
+            CHECK(item.item_count >= 17);
+            CHECK(item.previews[0].file_path.filename() == "1.webp");
+            CHECK(item.previews[1].file_path.filename() == "2.webp");
+            CHECK(item.previews[2].file_path.filename() == "3.webp");
+            CHECK(item.previews[3].file_path.filename() == "4.webp");
+        } else if (item.kind == ItemKind::Archive) {
+            ++cbz_count;
+            // CBZs must carry up to 4 naturally-sorted preview thumbnails
+            CHECK(item.previews.size() == 4);
+            CHECK(item.item_count >= 18);
+            CHECK(item.previews[0].is_archive_member());
+            CHECK(item.previews[0].archive_entry.find("1.jpeg") != std::string::npos);
+            CHECK(item.previews[1].archive_entry.find("2.jpeg") != std::string::npos);
+        }
+    }
+    CHECK(img_count == 7);
+    CHECK(dir_count == 4);
+    CHECK(cbz_count == 4);
+
+    // Verify expanded folder-separator mode unfolds subdirs 12-15 into images with section headers
+    // while keeping .cbz files as neat book cards
+    auto expanded = LibraryIndex::scan_directory_expanded(pics_dir, SortMode::Name);
+    int exp_imgs = 0, exp_dirs = 0, exp_cbz = 0;
+    std::vector<std::string> unique_headers;
+    for (const auto& it : expanded) {
+        CHECK(!it.section_header.empty());
+        if (unique_headers.empty() || unique_headers.back() != it.section_header) {
+            unique_headers.push_back(it.section_header);
+        }
+        if (it.kind == ItemKind::Image) ++exp_imgs;
+        else if (it.kind == ItemKind::Directory) ++exp_dirs;
+        else if (it.kind == ItemKind::Archive) ++exp_cbz;
+    }
+    CHECK(exp_dirs == 0);          // All subfolders expanded inline!
+    CHECK(exp_imgs > 70);          // 7 loose JPEGs + 4 x 17 WebP images from folders 12-15
+    CHECK(exp_cbz == 4);           // .cbz archives stay compact as book cards
+    CHECK(unique_headers.size() == 6); // Root pics + folders 12,13,14,15 + Comics & Archives
+
+    // Nested manga library test:
+    //  1) subfolder containing .cbz files (SeriesCbz/ch1.cbz, ch2.cbz)
+    //  2) folder containing folders of images (SeriesFolders/Ch01/1.webp, Ch02/1.webp)
+    //  3) deeply nested .cbz (DeepGroup/SubSeries/Vol01/ch1.cbz)
+    //  4) empty folder (EmptyDir/) stays hidden
+    {
+        fs::path mroot = fs::temp_directory_path() / "kujira_test_manga_tree";
+        std::error_code ec;
+        fs::remove_all(mroot, ec);
+        fs::create_directories(mroot / "SeriesCbz", ec);
+        fs::create_directories(mroot / "SeriesFolders" / "Ch01", ec);
+        fs::create_directories(mroot / "SeriesFolders" / "Ch02", ec);
+        fs::create_directories(mroot / "DeepGroup" / "SubSeries" / "Vol01", ec);
+        fs::create_directories(mroot / "EmptyDir", ec);
+
+        fs::copy_file(pics_dir / "184.cbz", mroot / "SeriesCbz" / "ch1.cbz", ec);
+        fs::copy_file(pics_dir / "185.cbz", mroot / "SeriesCbz" / "ch2.cbz", ec);
+        fs::copy_file(pics_dir / "12" / "1.webp", mroot / "SeriesFolders" / "Ch01" / "1.webp", ec);
+        fs::copy_file(pics_dir / "12" / "2.webp", mroot / "SeriesFolders" / "Ch02" / "1.webp", ec);
+        fs::copy_file(pics_dir / "184.cbz",
+                      mroot / "DeepGroup" / "SubSeries" / "Vol01" / "ch1.cbz", ec);
+
+        // Card mode: all 3 non-empty manga folders listed with previews; EmptyDir omitted
+        auto card_items = LibraryIndex::scan_directory(mroot, SortMode::Name);
+        CHECK(card_items.size() == 3);
+        for (const auto& ci : card_items) {
+            CHECK(ci.kind == ItemKind::Directory);
+            CHECK(!ci.previews.empty());
+            CHECK(ci.name != "EmptyDir");
+        }
+
+        // Expanded / Split mode: lists .cbz chapters inside SeriesCbz AND sub-folders inside
+        // SeriesFolders & DeepGroup cleanly under their folder headers!
+        auto exp_items = LibraryIndex::scan_directory_expanded(mroot, SortMode::Name);
+        int found_cbz = 0, found_subdirs = 0;
+        for (const auto& ei : exp_items) {
+            if (ei.kind == ItemKind::Archive) ++found_cbz;
+            if (ei.kind == ItemKind::Directory) ++found_subdirs;
+            CHECK(!ei.previews.empty());
+            CHECK(!ei.section_header.empty());
+        }
+        CHECK(found_cbz == 2);     // ch1.cbz + ch2.cbz under SeriesCbz
+        CHECK(found_subdirs == 3); // Ch01 + Ch02 under SeriesFolders, SubSeries under DeepGroup
+
+        fs::remove_all(mroot, ec);
+    }
+
+    // Check DirectoryMonitor signature changes when a new image appears
+    fs::path mon_dir = fs::temp_directory_path() / "kujira_test_mon";
+    std::error_code ec;
+    fs::remove_all(mon_dir, ec);
+    fs::create_directories(mon_dir, ec);
+
+    uint64_t sig1 = DirectoryMonitor::compute_roots_signature({mon_dir});
+    {
+        std::ofstream f(mon_dir / "added.jpg", std::ios::binary);
+        f << "fakejpg";
+    }
+    uint64_t sig2 = DirectoryMonitor::compute_roots_signature({mon_dir});
+    CHECK(sig1 != sig2);
+    fs::remove_all(mon_dir, ec);
+
+    std::printf("[PASS] test_zip_and_library_index\n");
+}
+
+std::vector<uint8_t> make_synthetic_exif_jpeg(uint16_t orientation, bool little_endian) {
+    // Minimal JPEG SOI + APP1 Exif header + 1 IFD0 entry for tag 0x0112 (Orientation)
+    std::vector<uint8_t> buf;
+    auto push16 = [&](uint16_t v) {
+        if (little_endian) {
+            buf.push_back(static_cast<uint8_t>(v & 0xFF));
+            buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        } else {
+            buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            buf.push_back(static_cast<uint8_t>(v & 0xFF));
+        }
+    };
+    auto push32 = [&](uint32_t v) {
+        if (little_endian) {
+            buf.push_back(static_cast<uint8_t>(v & 0xFF));
+            buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+            buf.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+        } else {
+            buf.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+            buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+            buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            buf.push_back(static_cast<uint8_t>(v & 0xFF));
+        }
+    };
+
+    buf.push_back(0xFF); buf.push_back(0xD8); // SOI
+    buf.push_back(0xFF); buf.push_back(0xE1); // APP1
+    // Length placeholder (big-endian)
+    size_t len_pos = buf.size();
+    buf.push_back(0); buf.push_back(0);
+
+    // "Exif\0\0"
+    buf.insert(buf.end(), {'E', 'x', 'i', 'f', 0, 0});
+    // TIFF header
+    if (little_endian) { buf.push_back('I'); buf.push_back('I'); }
+    else               { buf.push_back('M'); buf.push_back('M'); }
+    push16(42);
+    push32(8); // IFD0 offset
+
+    // IFD0: 1 entry
+    push16(1);
+    push16(0x0112); // Orientation tag
+    push16(3);      // SHORT
+    push32(1);      // count
+    push16(orientation);
+    push16(0);
+    push32(0); // next IFD
+
+    uint16_t seg_len = static_cast<uint16_t>(buf.size() - len_pos);
+    buf[len_pos] = static_cast<uint8_t>((seg_len >> 8) & 0xFF);
+    buf[len_pos + 1] = static_cast<uint8_t>(seg_len & 0xFF);
+
+    buf.push_back(0xFF); buf.push_back(0xD9); // EOI
+    return buf;
+}
+
+void test_exif_and_image_ops() {
+    auto le6 = make_synthetic_exif_jpeg(6, true);
+    auto be8 = make_synthetic_exif_jpeg(8, false);
+    CHECK(parse_jpeg_exif_orientation(le6.data(), le6.size()) == 6);
+    CHECK(parse_jpeg_exif_orientation(be8.data(), be8.size()) == 8);
+    CHECK(exif_orientation_to_transform(6).cw_rotations == 1);
+    CHECK(exif_orientation_to_transform(8).cw_rotations == 3);
+    CHECK(exif_orientation_to_transform(1).is_identity());
+
+    // Synthetic 80x40 RGBA surface (vivid red-teal half/half)
+    SurfacePtr surf(SDL_CreateRGBSurfaceWithFormat(0, 80, 40, 32, SDL_PIXELFORMAT_RGBA32));
+    CHECK(surf != nullptr);
+    auto* px = static_cast<uint8_t*>(surf->pixels);
+    for (int y = 0; y < 40; ++y) {
+        uint8_t* row = px + y * surf->pitch;
+        for (int x = 0; x < 80; ++x) {
+            row[x * 4 + 0] = (x < 40) ? 200 : 40;
+            row[x * 4 + 1] = 100;
+            row[x * 4 + 2] = (x < 40) ? 50 : 200;
+            row[x * 4 + 3] = 255;
+        }
+    }
+
+    // Downscale preserving 2:1 aspect
+    SurfacePtr ds = image_ops::downscale_box(surf.get(), 20);
+    CHECK(ds && ds->w == 20 && ds->h == 10);
+
+    // Rotate 90 CW swaps dimensions
+    SurfacePtr rot = image_ops::rotate_cw(surf.get(), 1);
+    CHECK(rot && rot->w == 40 && rot->h == 80);
+
+    // Crop half width & half height
+    SurfacePtr cropped = image_ops::crop_normalized(surf.get(), 0.25f, 0.25f, 0.75f, 0.75f);
+    CHECK(cropped && cropped->w == 40 && cropped->h == 20);
+
+    // Desaturate (-100) makes R == G == B
+    EditParams gray_p;
+    gray_p.saturation = -100.0f;
+    SurfacePtr gray = image_ops::apply_color_adjustments(surf.get(), gray_p);
+    CHECK(gray != nullptr);
+    const uint8_t* gp = static_cast<const uint8_t*>(gray->pixels);
+    CHECK(std::abs(static_cast<int>(gp[0]) - static_cast<int>(gp[1])) <= 1);
+    CHECK(std::abs(static_cast<int>(gp[1]) - static_cast<int>(gp[2])) <= 1);
+
+    // Brightness +50 increases pixel values
+    EditParams bright_p;
+    bright_p.brightness = 50.0f;
+    SurfacePtr bright = image_ops::apply_color_adjustments(surf.get(), bright_p);
+    CHECK(bright != nullptr);
+    const uint8_t* bp = static_cast<const uint8_t*>(bright->pixels);
+    CHECK(bp[0] > px[0] && bp[1] > px[1] && bp[2] > px[2]);
+
+    // Save PNG & JPG round-trip
+    fs::path tmp_png = fs::temp_directory_path() / "kujira_test_save.png";
+    fs::path tmp_jpg = fs::temp_directory_path() / "kujira_test_save.jpg";
+    CHECK(image_ops::save_surface(surf.get(), tmp_png));
+    CHECK(image_ops::save_surface(surf.get(), tmp_jpg, 90));
+    CHECK(fs::exists(tmp_png) && fs::file_size(tmp_png) > 50);
+    CHECK(fs::exists(tmp_jpg) && fs::file_size(tmp_jpg) > 50);
+
+    // Non-destructive copy naming
+    fs::path copy1 = image_ops::make_edited_copy_path(tmp_jpg);
+    CHECK(copy1.filename() == "kujira_test_save_edited.jpg");
+
+    std::error_code ec;
+    fs::remove(tmp_png, ec);
+    fs::remove(tmp_jpg, ec);
+
+    // Load synthetic fixture images (JPG, WebP, and inside CBZ!)
+    fs::path pics_dir = fixtures::library().root;
+    SurfacePtr whale = image_ops::load_media_surface(MediaKey{pics_dir / "fin-whale-1.jpg", "", 0, 0});
+    CHECK(whale && whale->w > 100 && whale->h > 100);
+
+    SurfacePtr webp = image_ops::load_media_surface(MediaKey{pics_dir / "12" / "1.webp", "", 0, 0});
+    CHECK(webp && webp->w > 100 && webp->h > 100);
+
+    SurfacePtr cbz_pg = image_ops::load_media_surface(MediaKey{pics_dir / "184.cbz", "184/1.jpeg", 0, 0});
+    CHECK(cbz_pg && cbz_pg->w > 100 && cbz_pg->h > 100);
+
+    // Whale window icon generation
+    SurfacePtr icon = vector_icons::create_whale_window_icon(64);
+    CHECK(icon && icon->w == 64 && icon->h == 64);
+
+    // Aspect-preserving fit check (16:9 inside 200x200 stays 200x113 centered)
+    Rect fit = ui_draw::fit_aspect(1920, 1080, Rect{0, 0, 200, 200});
+    CHECK(fit.w == 200 && fit.h == 113 && fit.x == 0 && fit.y > 40);
+
+    std::printf("[PASS] test_exif_and_image_ops\n");
+}
+
+void test_thumb_cache_and_lru() {
+    fs::path cache_dir = fs::temp_directory_path() / "kujira_test_cache";
+    std::error_code ec;
+    fs::remove_all(cache_dir, ec);
+
+    SDL_Window* win = SDL_CreateWindow("test", 0, 0, 64, 64, SDL_WINDOW_HIDDEN);
+    CHECK(win != nullptr);
+    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    CHECK(ren != nullptr);
+
+    {
+        ThumbCache cache(cache_dir, 16, 2);
+        fs::path pics_dir = fixtures::library().root;
+        MediaKey k1{pics_dir / "fin-whale-1.jpg", "", 1, 100};
+        MediaKey k2{pics_dir / "184.cbz", "184/1.jpeg", 1, 100};
+
+        (void)cache.request_texture(k1, 200);
+        (void)cache.request_texture(k2, 200);
+
+        // Wait up to 4 seconds for worker threads to finish decoding & disk-caching
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        while (cache.gpu_cached_count() < 2 && std::chrono::steady_clock::now() < deadline) {
+            cache.pump_uploads(ren, 20.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+
+        CHECK(cache.gpu_cached_count() == 2);
+        CHECK(fs::exists(cache.disk_thumb_path(k1)));
+        CHECK(fs::exists(cache.disk_thumb_path(k2)));
+
+        ThumbTexture t1 = cache.request_texture(k1, 200);
+        CHECK(t1.texture != nullptr && t1.width > 0 && t1.height > 0);
+        CHECK(std::max(t1.width, t1.height) <= ThumbCache::kThumbMaxDim);
+
+        // request_cached_only returns disk-cached thumbnails without touching uncached items
+        cache.clear_gpu();
+        MediaKey uncached{pics_dir / "552749.jpg", "", 1, 100};
+        CHECK(!fs::exists(cache.disk_thumb_path(uncached)));
+        (void)cache.request_cached_only(uncached, 200);
+        CHECK(!cache.has_active_work()); // Uncached item was NOT queued!
+
+        (void)cache.request_cached_only(k1, 200); // Disk thumbnail exists for k1!
+        auto deadline2 = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (cache.gpu_cached_count() < 1 && std::chrono::steady_clock::now() < deadline2) {
+            cache.pump_uploads(ren, 20.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        CHECK(cache.gpu_cached_count() == 1);
+    }
+
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+    fs::remove_all(cache_dir, ec);
+    std::printf("[PASS] test_thumb_cache_and_lru\n");
+}
+
+void test_utf8_and_cache_prune() {
+    // 1. UTF-8 path round-trip with Nordic / European characters
+    const std::string utf8_name = "Påske_Søndag_Åse_2026.jpg";
+    fs::path p = utf8_to_path("ferie_øyer/" + utf8_name);
+    CHECK(path_filename_utf8(p) == utf8_name);
+    CHECK(path_stem_utf8(p) == "Påske_Søndag_Åse_2026");
+    CHECK(path_generic_utf8(p) == "ferie_øyer/" + utf8_name);
+
+    // MediaKey WPD unique_id formatting
+    MediaKey wpd_key;
+    wpd_key.file_path = utf8_to_path("IMG_1234.JPG");
+    wpd_key.wpd_device_id = "usb#vid_04a9";
+    wpd_key.wpd_object_id = "o10023";
+    CHECK(wpd_key.is_wpd_object());
+    CHECK(wpd_key.unique_id() == "wpd://usb#vid_04a9|o10023");
+
+    // 2. Bounded disk cache pruning evicts oldest files & abandoned .tmp.jpg files
+    fs::path tmp_thumbs = fs::temp_directory_path() / "kujira_test_prune_thumbs";
+    std::error_code ec;
+    fs::remove_all(tmp_thumbs, ec);
+    fs::create_directories(tmp_thumbs, ec);
+
+    auto write_file_bytes = [](const fs::path& f, size_t nbytes, int age_offset_sec) {
+        std::ofstream out(f, std::ios::binary);
+        std::string data(nbytes, 'X');
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        out.close();
+        std::error_code sec;
+        auto now = fs::file_time_type::clock::now();
+        fs::last_write_time(f, now + std::chrono::seconds(age_offset_sec), sec);
+    };
+
+    write_file_bytes(tmp_thumbs / "old_1.jpg", 2000, -300);
+    write_file_bytes(tmp_thumbs / "old_2.jpg", 2000, -200);
+    write_file_bytes(tmp_thumbs / "mid_3.jpg", 2000, -100);
+    write_file_bytes(tmp_thumbs / "new_4.jpg", 2000, -10);
+    write_file_bytes(tmp_thumbs / "stale.tmp.jpg", 500, -50);
+
+    size_t removed = ThumbCache::prune_disk_cache(tmp_thumbs, 4500, 10);
+    CHECK(removed == 2); // old_1 & old_2 pruned so total <= 4500 bytes (mid_3 + new_4 = 4000)
+    CHECK(!fs::exists(tmp_thumbs / "old_1.jpg"));
+    CHECK(!fs::exists(tmp_thumbs / "old_2.jpg"));
+    CHECK(!fs::exists(tmp_thumbs / "stale.tmp.jpg"));
+    CHECK(fs::exists(tmp_thumbs / "mid_3.jpg"));
+    CHECK(fs::exists(tmp_thumbs / "new_4.jpg"));
+
+    // Prune by max_files cap
+    size_t removed2 = ThumbCache::prune_disk_cache(tmp_thumbs, 100000, 1);
+    CHECK(removed2 == 1);
+    CHECK(!fs::exists(tmp_thumbs / "mid_3.jpg"));
+    CHECK(fs::exists(tmp_thumbs / "new_4.jpg"));
+
+    // 3. Re-scanning a JPEG folder populates & hits persistent EXIF date cache cleanly
+    fs::path pics_dir = fixtures::library().root;
+    auto scan1 = LibraryIndex::scan_directory(pics_dir, SortMode::Date);
+    auto scan2 = LibraryIndex::scan_directory(pics_dir, SortMode::Date);
+    CHECK(scan1.size() == scan2.size());
+    CHECK(!scan1.empty());
+    CHECK(fs::exists(platform::cache_dir() / "exif_dates.cache"));
+
+    // 4. Regression test: draw_text_ellipsized on multi-byte UTF-8 labels (e.g. "Gjør om",
+    //    "Rückgängig", "Påske_Søndag_Åse") must always terminate cleanly at every width!
+    {
+        SDL_Window* win = SDL_CreateWindow("utf8_test", 0, 0, 200, 64, SDL_WINDOW_HIDDEN);
+        SDL_Renderer* ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE) : nullptr;
+        FontManager fm;
+        if (ren && fm.init()) {
+            const char* samples[] = {
+                "Gjør om", "Tilbakestill", "Rückgängig", "Påske_Søndag_Åse", "Återställ", "Rétablir",
+            };
+            for (const char* s : samples) {
+                for (int w = 9; w <= 90; w += 5) {
+                    fm.draw_text_ellipsized(ren, s, 0, 0, w, 14, Color{255, 255, 255, 255});
+                }
+            }
+        }
+        if (ren) SDL_DestroyRenderer(ren);
+        if (win) SDL_DestroyWindow(win);
+    }
+
+    // 5. Platform hooks smoke test (font discovery + WPD COM camera detection on Windows/Wine)
+    {
+        auto pics = platform::default_picture_dirs();
+        CHECK(!pics.empty());
+        CHECK(!platform::config_dir().empty());
+        CHECK(!platform::cache_dir().empty());
+        CHECK(!platform::find_ui_font_path().empty());
+        FontManager fm_check;
+        CHECK(fm_check.init());
+        // Calling detect_camera_devices() repeatedly must stay fast & never spam WPD COM errors
+        auto devs1 = platform::detect_camera_devices();
+        auto devs2 = platform::detect_camera_devices();
+        (void)devs1;
+        (void)devs2;
+        std::string sys_lang = platform::detect_system_language();
+        CHECK(sys_lang.size() == 2);
+    }
+
+    // 6. Frameless TopBar: empty middle space is draggable, window control buttons trigger callbacks
+    {
+        FontManager fm;
+        TopBar tb;
+        int min_hits = 0, max_hits = 0, close_hits = 0;
+        TopBarCallbacks tcb;
+        tcb.on_window_minimize = [&]() { ++min_hits; };
+        tcb.on_window_toggle_maximize = [&]() { ++max_hits; };
+        tcb.on_window_close = [&]() { ++close_hits; };
+        tb.set_callbacks(std::move(tcb));
+        tb.set_mode(TopBarMode::GalleryRoot);
+        tb.layout(1280, fm);
+
+        // Middle of TopBar is empty & draggable; far-right close button is NOT draggable
+        CHECK(tb.is_draggable_point(420, TopBar::kMainHeight / 2));
+        CHECK(!tb.is_draggable_point(1280 - 20, TopBar::kMainHeight / 2));
+        CHECK(!tb.is_draggable_point(420, TopBar::kMainHeight + 20));
+
+        // Click Close, Maximize, Minimize buttons on far right (10px pad, 32px wide, 4px gap)
+        auto click = [&](int x, int y) {
+            SDL_Event dn{};
+            dn.type = SDL_MOUSEBUTTONDOWN;
+            dn.button.button = SDL_BUTTON_LEFT;
+            dn.button.x = x;
+            dn.button.y = y;
+            tb.handle_event(dn);
+            SDL_Event up{};
+            up.type = SDL_MOUSEBUTTONUP;
+            up.button.button = SDL_BUTTON_LEFT;
+            up.button.x = x;
+            up.button.y = y;
+            tb.handle_event(up);
+        };
+        const int cy = TopBar::kMainHeight / 2;
+        click(1280 - 10 - 16, cy);              // Close
+        click(1280 - 10 - 32 - 4 - 16, cy);     // Maximize/Restore
+        click(1280 - 10 - 64 - 8 - 16, cy);     // Minimize
+        CHECK(close_hits == 1);
+        CHECK(max_hits == 1);
+        CHECK(min_hits == 1);
+    }
+
+    fs::remove_all(tmp_thumbs, ec);
+    std::printf("[PASS] test_utf8_and_cache_prune\n");
+}
+
+} // namespace
+
+int main(int /*argc*/, char* /*argv*/[]) {
+    if (SDL_Init(SDL_INIT_VIDEO) < 0) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG | IMG_INIT_WEBP);
+    TTF_Init();
+
+    test_natural_sort();
+    test_settings_roundtrip();
+    test_zip_and_library_index();
+    test_exif_and_image_ops();
+    test_thumb_cache_and_lru();
+    test_strip_reader_anchored_zoom();
+    test_exif_dates_and_favorites();
+    test_photo_engine_library();
+    test_camera_importer();
+    test_scale_2500_images_and_whale_loader();
+    test_i18n_and_foldable_sections();
+    test_utf8_and_cache_prune();
+
+    fixtures::cleanup();
+
+    TTF_Quit();
+    IMG_Quit();
+    SDL_Quit();
+
+    if (g_failures > 0) {
+        std::fprintf(stderr, "TOTAL FAILURES: %d\n", g_failures);
+        return 1;
+    }
+    std::printf("ALL KUJIRA UNIT TESTS PASSED!\n");
+    return 0;
+}

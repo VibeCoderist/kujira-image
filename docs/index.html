@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kujira Image — a calm photo gallery, comic reader &amp; photo studio</title>
+<meta name="description" content="Kujira Image is a fast, offline photo gallery, .cbz comic reader and lightweight photo studio for Windows and Linux. Free, open source, no account, no telemetry.">
+<meta name="theme-color" content="#0D1520" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F0F5F9" media="(prefers-color-scheme: light)">
+<link rel="icon" href="img/kujira.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Apply the saved theme (or the OS preference) before first paint.
+  try {
+    var saved = localStorage.getItem('kujira-theme');
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.dataset.theme = saved;
+    } else if (window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  } catch (e) {}
+</script>
+</head>
+<body id="top">
+
+<a class="skip-link" href="#downloads">Skip to downloads</a>
+
+<header class="site-header">
+  <a class="brand" href="#top" aria-label="Kujira Image home">
+    <img src="img/kujira.png" alt="" width="32" height="32">
+    <span>Kujira Image</span>
+  </a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="https://github.com/VibeCoderist/kujira-image">GitHub</a>
+    <a href="https://github.com/VibeCoderist/kujira-image/releases">Releases</a>
+    <button id="theme-toggle" type="button" aria-label="Switch colour theme" title="Switch colour theme">
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <circle cx="12" cy="12" r="4.2"/>
+        <path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/>
+      </svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"/>
+      </svg>
+    </button>
+  </nav>
+</header>
+
+<main>
+
+  <section class="hero">
+    <p class="eyebrow">v0.3.0 beta · Windows &amp; Linux · MIT</p>
+    <h1>A calm place for your photos and comics.</h1>
+    <p class="lede">
+      A fast, completely offline photo gallery, <code>.cbz</code> comic reader and
+      everyday photo studio. No account, no cloud, no telemetry — just your files,
+      at home on any Windows or Linux desktop.
+    </p>
+
+    <div class="downloads" id="downloads">
+      <a class="btn btn-primary" href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip">
+        <span class="btn-title">Download for Windows</span>
+        <span class="btn-meta">64-bit · portable .zip</span>
+      </a>
+      <a class="btn" href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz">
+        <span class="btn-title">Download for Linux</span>
+        <span class="btn-meta">64-bit · portable .tar.gz</span>
+      </a>
+    </div>
+
+    <p class="fineprint">
+      Portable — no installer, no admin rights.
+      <a href="https://github.com/VibeCoderist/kujira-image/releases">All releases &amp; source</a>
+      · <a href="#snap">Snap package</a>
+    </p>
+  </section>
+
+  <section class="preview" aria-label="Screenshot of Kujira Image">
+    <figure class="frame">
+      <img src="img/gallery.jpg" width="1600" height="1000"
+           alt="Kujira Image showing a photo gallery of whale pictures in the Dark Ocean theme">
+      <figcaption>Your whole library, calm and quick — date timelines, favourites, search and camera import.</figcaption>
+    </figure>
+  </section>
+
+  <section class="screens" aria-label="More screenshots">
+    <figure class="frame">
+      <img src="img/lightbox.jpg" width="1600" height="1000" loading="lazy"
+           alt="A whale photo shown full size in the Kujira lightbox">
+      <figcaption>Lightbox with zoom, EXIF info, slideshow and the non-destructive edit studio.</figcaption>
+    </figure>
+    <figure class="frame">
+      <img src="img/comic.jpg" width="1600" height="1000" loading="lazy"
+           alt="The comic reader in horizontal mode with page content blurred">
+      <figcaption>Comic &amp; manga reader — vertical, horizontal or right-to-left. <span class="muted">(Page content blurred.)</span></figcaption>
+    </figure>
+  </section>
+
+  <section class="highlights" aria-label="Highlights">
+    <article class="card">
+      <h2>Calm photo gallery</h2>
+      <p>Instant scrolling, date timelines from EXIF, favourites, live search and batch copy, favourite or trash.</p>
+    </article>
+    <article class="card">
+      <h2>Comic &amp; <code>.cbz</code> reader</h2>
+      <p>Vertical, horizontal and manga right-to-left modes, chapter navigation, page-anchored zoom and auto-resume.</p>
+    </article>
+    <article class="card">
+      <h2>Lightweight photo studio</h2>
+      <p>Non-destructive edits: auto-enhance, crop, straighten, presets, sharpen, vignette and email-sized copies.</p>
+    </article>
+    <article class="card">
+      <h2>Native &amp; private</h2>
+      <p>About 3&nbsp;MB, written in C++20 with SDL2. Six languages, camera/SD import, zero telemetry.</p>
+    </article>
+  </section>
+
+  <section class="snap-note" id="snap">
+    <h2>Prefer Snap?</h2>
+    <p>
+      On Ubuntu 22.04 or newer you can also install the snap package:
+      <a class="mono" href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.0_amd64.snap">kujira-image_0.3.0_amd64.snap</a>
+    </p>
+    <pre><code>sudo snap install --dangerous kujira-image_0.3.0_amd64.snap</code></pre>
+    <p class="muted">The snap uses classic confinement so it can open any folder, SD card or camera mount.</p>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <p>
+    <a href="https://github.com/VibeCoderist/kujira-image">Source on GitHub</a>
+    <span aria-hidden="true">·</span>
+    <a href="https://github.com/VibeCoderist/kujira-image/blob/main/LICENSE">MIT License</a>
+    <span aria-hidden="true">·</span>
+    v0.3.0
+  </p>
+  <p class="muted">Built with C++20 and SDL2. No trackers, no cookies, no CDNs on this page.</p>
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var button = document.getElementById('theme-toggle');
+    if (!button) return;
+    function current() {
+      return root.dataset.theme === 'light' ? 'light' : 'dark';
+    }
+    function sync() {
+      button.setAttribute('aria-label', current() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+    }
+    button.addEventListener('click', function () {
+      var next = current() === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      try { localStorage.setItem('kujira-theme', next); } catch (e) {}
+      sync();
+    });
+    sync();
+  }());
+</script>
+
+</body>
+</html>

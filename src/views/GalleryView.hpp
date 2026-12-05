@@ -1,0 +1,164 @@
+#pragma once
+
+#include "core/Types.hpp"
+#include "ui/ScrollBar.hpp"
+
+#include <SDL2/SDL.h>
+
+#include <functional>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace kujira {
+
+class FontManager;
+class ThumbCache;
+struct ThemePalette;
+
+class GalleryView {
+public:
+    using ActivateCallback = std::function<void(size_t index, const GalleryItem& item)>;
+    using TileSizeCallback = std::function<void(int new_tile_size)>;
+    using FavoriteCallback = std::function<void(size_t index, const GalleryItem& item)>;
+    using SelectionCallback = std::function<void(int selected_count)>;
+
+    GalleryView();
+
+    void set_items(std::vector<GalleryItem> items, bool reset_scroll = true);
+    void append_items(std::vector<GalleryItem> batch);
+    void replace_items_preserving_selection(std::vector<GalleryItem> sorted_items);
+    const std::vector<GalleryItem>& items() const noexcept { return items_; }
+    std::vector<GalleryItem>& mutable_items() noexcept { return items_; }
+    bool is_scrollbar_dragging() const noexcept { return scrollbar_.dragging(); }
+    bool is_scroll_settling() const noexcept { return scroll_settle_sec_ < kScrollSettleDelaySec; }
+
+    void set_group_by_date(bool group) noexcept {
+        if (group_by_date_ != group) {
+            group_by_date_ = group;
+            layout_dirty_ = true;
+        }
+    }
+    bool group_by_date() const noexcept { return group_by_date_; }
+
+    void set_use_item_sections(bool enabled) noexcept {
+        if (use_item_sections_ != enabled) {
+            use_item_sections_ = enabled;
+            layout_dirty_ = true;
+        }
+    }
+    bool use_item_sections() const noexcept { return use_item_sections_; }
+
+    void toggle_section_collapsed(const std::string& header);
+    bool is_section_collapsed(const std::string& header) const;
+    void clear_collapsed_sections();
+    void invalidate_layout() noexcept { layout_dirty_ = true; }
+
+    // Selection / Import & Gallery Multi-Select mode (reuses gallery grid with tick badges)
+    void set_selection_mode(bool enabled, bool auto_select_new = true);
+    bool selection_mode() const noexcept { return selection_mode_; }
+    void select_new_only();
+    void select_all();
+    void select_none();
+    void toggle_selection(size_t index);
+    const std::vector<bool>& selected_flags() const noexcept { return selected_; }
+    int selected_count() const noexcept;
+
+    void set_tile_size(int px, int viewport_w, int viewport_h, double anchor_y_in_vp = 0.0);
+    int tile_size() const noexcept { return tile_size_; }
+    void set_scroll_options(bool reverse_scroll, bool reverse_zoom) noexcept {
+        reverse_scroll_ = reverse_scroll;
+        reverse_zoom_ = reverse_zoom;
+    }
+
+    void set_on_activate(ActivateCallback cb) { on_activate_ = std::move(cb); }
+    void set_on_tile_size_changed(TileSizeCallback cb) { on_tile_size_changed_ = std::move(cb); }
+    void set_on_toggle_favorite(FavoriteCallback cb) { on_toggle_favorite_ = std::move(cb); }
+    void set_on_selection_changed(SelectionCallback cb) { on_selection_changed_ = std::move(cb); }
+
+    double scroll_y() const noexcept { return scroll_y_; }
+    void set_scroll_y(double y) noexcept;
+
+    bool handle_event(const SDL_Event& e, const Rect& viewport);
+    bool update(double dt_seconds, const Rect& viewport);
+    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 1.0; }
+    bool wants_hand_cursor() const noexcept;
+
+    void render(SDL_Renderer* r,
+                const Rect& viewport,
+                const ThemePalette& theme,
+                FontManager& fonts,
+                ThumbCache& thumbs);
+
+private:
+    struct Section {
+        std::string header; // Empty when not grouped
+        size_t start_index = 0;
+        size_t count = 0;
+        int y_header = 0;   // Document Y of header
+        int y_grid = 0;     // Document Y of first tile row
+        int rows = 0;
+        bool collapsed = false;
+    };
+
+    struct GridLayout {
+        int cols = 1;
+        int cell_w = 200;
+        int media_h = 180;
+        int caption_h = 28;
+        int cell_h = 208;
+        int gap = 14;
+        int pad_x = 18;
+        int pad_y = 16;
+        int header_h = 34;
+        int scrollbar_w = 16;
+        double content_h = 0.0;
+        std::vector<Section> sections;
+    };
+
+    const GridLayout& ensure_layout(const Rect& viewport) const;
+    Rect item_card_rect(size_t idx, const GridLayout& gl, const Rect& viewport) const noexcept;
+    Rect heart_rect_for_card(const Rect& card) const noexcept;
+    int hit_test_header(int mx, int my, const Rect& viewport) const;
+    int hit_test_item(int mx, int my, const Rect& viewport, bool* hit_heart = nullptr) const;
+    void clamp_scroll(const Rect& viewport);
+
+    std::vector<GalleryItem> items_;
+    std::vector<int32_t> item_month_keys_; // Precomputed (year*12 + month) for O(N) fast grouping
+    std::vector<bool> selected_;
+    std::unordered_set<std::string> collapsed_sections_;
+    bool group_by_date_ = false;
+    bool use_item_sections_ = false;
+    bool selection_mode_ = false;
+
+    mutable GridLayout cached_layout_{};
+    mutable int cached_layout_w_ = -1;
+    mutable bool layout_dirty_ = true;
+
+    static constexpr double kScrollSettleDelaySec = 0.30;
+    static constexpr double kFastScrollSpeedPxPerSec = 1100.0;
+    static constexpr double kFastScrollJumpPx = 96.0;
+
+    int tile_size_ = 220;
+    double scroll_y_ = 0.0;
+    double last_frame_scroll_y_ = 0.0;
+    double last_thumb_scroll_y_ = 0.0;
+    double scroll_vel_ = 0.0;
+    double scroll_settle_sec_ = kScrollSettleDelaySec;
+    bool reverse_scroll_ = false;
+    bool reverse_zoom_ = false;
+    int hovered_header_ = -1;
+    int pressed_header_ = -1;
+    int hovered_index_ = -1;
+    bool hover_heart_ = false;
+    int pressed_index_ = -1;
+    bool pressed_heart_ = false;
+    ScrollBar scrollbar_;
+
+    ActivateCallback on_activate_;
+    TileSizeCallback on_tile_size_changed_;
+    FavoriteCallback on_toggle_favorite_;
+    SelectionCallback on_selection_changed_;
+};
+
+} // namespace kujira

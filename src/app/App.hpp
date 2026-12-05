@@ -1,0 +1,233 @@
+#pragma once
+
+#include "core/Favorites.hpp"
+#include "core/ReadingProgress.hpp"
+#include "core/Settings.hpp"
+#include "core/Types.hpp"
+#include "index/DirectoryMonitor.hpp"
+#include "index/Importer.hpp"
+#include "media/ThumbCache.hpp"
+#include "platform/Platform.hpp"
+#include "ui/FontManager.hpp"
+#include "ui/TopBar.hpp"
+#include "views/GalleryView.hpp"
+#include "views/LightboxView.hpp"
+#include "views/StripReaderView.hpp"
+
+#include <SDL2/SDL.h>
+
+#include <atomic>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace kujira {
+
+class App {
+public:
+    App() = default;
+    ~App();
+
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
+
+    // cli_paths: optional directories or .cbz/image files passed on command line.
+    // import_test_source: optional folder to immediately open in Camera Import mode.
+    bool init(const std::vector<std::filesystem::path>& cli_paths,
+              const std::filesystem::path& import_test_source = {});
+    int run();
+    void shutdown();
+
+private:
+    enum class ViewState {
+        Gallery,
+        Import,
+        Lightbox,
+        StripReader,
+    };
+
+    struct NavFrame {
+        std::filesystem::path dir; // empty = root view
+        double scroll_y = 0.0;
+    };
+
+    void wire_callbacks();
+    void reload_gallery(bool reset_scroll, double restore_scroll_y = -1.0);
+    void invalidate_scan_cache();
+    void queue_background_thumbnails();
+    void sync_topbar();
+    void navigate_back();
+    void open_gallery_item(size_t index, const GalleryItem& item);
+    void open_folder_as_strip(const std::filesystem::path& dir);
+    void open_archive_as_strip(const std::filesystem::path& archive_path);
+    void save_current_reading_progress();
+    void open_sibling_chapter(int delta);
+    void toggle_filter_bar(bool open);
+    void apply_gallery_filter(bool reset_scroll, double restore_scroll_y = -1.0);
+    void enter_gallery_select_mode();
+    void exit_gallery_select_mode();
+    void batch_copy_selected();
+    void batch_favorite_selected();
+    void batch_trash_selected();
+    void open_dropped_path(const std::filesystem::path& path);
+    void open_import_session(const std::string& source_name,
+                             const std::filesystem::path& source_dir,
+                             const std::string& wpd_device_id = {});
+    void start_async_import_scan();
+    void start_async_import();
+    bool poll_devices_if_due(double dt);
+    void start_slideshow_from_gallery();
+    void trash_current_lightbox_image();
+    void toggle_fullscreen();
+    void toggle_maximize();
+    static SDL_HitTestResult SDLCALL window_hit_test(SDL_Window* win,
+                                                     const SDL_Point* area,
+                                                     void* data);
+    void mark_settings_dirty();
+    void flush_settings_if_due(double dt, bool force = false);
+    void show_toast(std::string message, double duration_sec = 3.0);
+    void update_cursor(bool hand);
+    void set_cursor_visible(bool visible);
+    std::vector<std::filesystem::path> effective_roots() const;
+    std::filesystem::path default_import_dest() const;
+    StripDirection effective_strip_direction() const noexcept {
+        if (settings_.strip_direction != StripDirection::Vertical && settings_.strip_manga_rtl) {
+            return StripDirection::HorizontalRTL;
+        }
+        return settings_.strip_direction;
+    }
+
+    Settings settings_;
+    Favorites favorites_;
+    ReadingProgress reading_progress_;
+    std::vector<std::filesystem::path> cli_roots_;
+    int cli_active_root_ = -1;
+    bool cli_override_ = false;
+
+    SDL_Window* window_ = nullptr;
+    SDL_Renderer* renderer_ = nullptr;
+    SDL_Cursor* cursor_arrow_ = nullptr;
+    SDL_Cursor* cursor_hand_ = nullptr;
+    bool using_hand_cursor_ = false;
+    bool cursor_visible_ = true;
+    bool is_fullscreen_ = false;
+    bool is_maximized_ = false;
+    bool use_manual_drag_ = false; // X11: handle TopBar drag + double-click maximize in-app
+    bool win_drag_pending_ = false;
+    bool win_dragging_ = false;
+    int win_drag_start_gx_ = 0;
+    int win_drag_start_gy_ = 0;
+    int win_drag_orig_x_ = 0;
+    int win_drag_orig_y_ = 0;
+    uint32_t topbar_last_click_ms_ = 0;
+    int topbar_last_click_gx_ = 0;
+    int topbar_last_click_gy_ = 0;
+    int normal_win_x_ = 100;
+    int normal_win_y_ = 80;
+    int normal_win_w_ = 1280;
+    int normal_win_h_ = 820;
+    double slideshow_idle_sec_ = 0.0;
+    bool slideshow_chrome_hidden_ = false;
+    bool settings_dirty_ = false;
+    double settings_save_delay_ = 0.0;
+
+    FontManager fonts_;
+    std::unique_ptr<ThumbCache> thumbs_;
+    DirectoryMonitor monitor_;
+    std::atomic<bool> monitor_dirty_{false};
+
+    TopBar topbar_;
+    GalleryView gallery_;
+    LightboxView lightbox_;
+    StripReaderView strip_reader_;
+
+    ViewState view_state_ = ViewState::Gallery;
+    std::vector<NavFrame> nav_stack_;
+    std::filesystem::path current_subdir_;
+    double saved_gallery_scroll_ = 0.0;
+
+    // Gallery live filter & batch-select state
+    std::vector<GalleryItem> gallery_all_items_;
+    bool filter_open_ = false;
+    std::string filter_query_;
+    bool gallery_select_mode_ = false;
+
+    // Comic chapter & reading progress tracking
+    std::string strip_book_id_;
+    std::vector<std::filesystem::path> strip_chapters_;
+    size_t strip_chapter_index_ = 0;
+
+    // Camera detection & async scan / import state (detached shared_ptr jobs: zero UI .join() stalls)
+    struct DevicePollJob {
+        std::atomic<bool> finished{false};
+        std::mutex mutex;
+        std::vector<platform::MediaDevice> devices;
+    };
+
+    struct ScanJob {
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> running{true};
+        std::atomic<bool> finished{false};
+        std::atomic<int> found_count{0};
+        std::mutex mutex;
+        std::string current_folder;
+        std::deque<std::vector<GalleryItem>> batches;
+        std::vector<GalleryItem> results;
+    };
+
+    struct GalleryScanJob {
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> finished{false};
+        bool reset_scroll = true;
+        double restore_scroll_y = -1.0;
+        double start_time_sec = 0.0;
+        bool use_expanded = false;
+        bool group_by_date = false;
+        std::string cache_key;
+        std::mutex mutex;
+        std::vector<GalleryItem> items;
+    };
+
+    std::unordered_map<std::string, std::vector<GalleryItem>> gallery_scan_cache_;
+
+    struct PrethumbJob {
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> finished{false};
+        std::mutex mutex;
+        std::vector<MediaKey> keys;
+    };
+
+    double app_time_sec_ = 0.0;
+    double device_poll_timer_ = 0.0;
+    std::vector<platform::MediaDevice> detected_devices_;
+    std::shared_ptr<DevicePollJob> active_device_poll_;
+    std::shared_ptr<GalleryScanJob> active_gallery_scan_;
+    std::shared_ptr<PrethumbJob> active_prethumb_;
+
+    std::string import_source_name_;
+    std::filesystem::path import_source_dir_;
+    std::string import_wpd_device_id_;
+    std::filesystem::path import_dest_dir_;
+    std::shared_ptr<ScanJob> active_scan_;
+
+    // Async file copy import
+    std::atomic<bool> import_running_{false};
+    std::atomic<bool> import_cancel_{false};
+    std::atomic<bool> import_finished_{false};
+    std::atomic<int> import_done_{0};
+    std::atomic<int> import_total_{0};
+    std::mutex import_result_mutex_;
+    ImportResult import_result_{};
+    std::thread import_thread_;
+
+    std::string toast_text_;
+    double toast_timer_ = 0.0;
+    bool running_ = false;
+};
+
+} // namespace kujira

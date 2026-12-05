@@ -1,0 +1,202 @@
+#include "core/Settings.hpp"
+#include "platform/Platform.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+namespace kujira {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string trim(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+    size_t b = s.size();
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+    return s.substr(a, b - a);
+}
+
+fs::path normalize_path(const fs::path& p) {
+    std::error_code ec;
+    fs::path abs = fs::weakly_canonical(p, ec);
+    if (ec) return p.lexically_normal();
+    return abs;
+}
+
+} // namespace
+
+void Settings::ensure_defaults() {
+    if (indexed_dirs.empty()) {
+        for (const auto& d : platform::default_picture_dirs()) {
+            add_directory(d);
+        }
+    }
+    thumb_size = std::clamp(thumb_size, 110, 400);
+    strip_zoom = std::clamp(strip_zoom, 0.4f, 2.5f);
+    strip_page_margin = std::clamp(strip_page_margin, 0, 120);
+    strip_dimmer = std::clamp(strip_dimmer, 0, 210);
+    slideshow_interval_sec = std::clamp(slideshow_interval_sec, 2, 30);
+    window_width = std::clamp(window_width, 640, 3840);
+    window_height = std::clamp(window_height, 480, 2160);
+    if (active_root_index >= static_cast<int>(indexed_dirs.size())) {
+        active_root_index = -1;
+    }
+}
+
+bool Settings::add_directory(const fs::path& dir) {
+    if (dir.empty()) return false;
+    fs::path norm = normalize_path(dir);
+    for (const auto& existing : indexed_dirs) {
+        if (normalize_path(existing) == norm) {
+            return false;
+        }
+    }
+    indexed_dirs.push_back(norm);
+    return true;
+}
+
+bool Settings::remove_directory(size_t index) {
+    if (index >= indexed_dirs.size()) return false;
+    indexed_dirs.erase(indexed_dirs.begin() + static_cast<ptrdiff_t>(index));
+    if (active_root_index == static_cast<int>(index)) {
+        active_root_index = -1;
+    } else if (active_root_index > static_cast<int>(index)) {
+        --active_root_index;
+    }
+    return true;
+}
+
+bool Settings::load(const fs::path& file_path) {
+    std::ifstream in(file_path);
+    if (!in) return false;
+
+    std::vector<fs::path> loaded_dirs;
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+
+        std::string key = trim(line.substr(0, eq));
+        std::string val = trim(line.substr(eq + 1));
+
+        if (key == "dir" && !val.empty()) {
+            loaded_dirs.push_back(utf8_to_path(val));
+        } else if (key == "theme") {
+            theme = (val == "light") ? ThemeMode::LightSeaMist : ThemeMode::DarkOcean;
+        } else if (key == "sort") {
+            sort_mode = (val == "date") ? SortMode::Date : SortMode::Name;
+        } else if (key == "language" && !val.empty()) {
+            language = val;
+        } else if (key == "expand_folders") {
+            expand_folders = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "thumb_size") {
+            try { thumb_size = std::clamp(std::stoi(val), 110, 400); } catch (...) {}
+        } else if (key == "strip_zoom") {
+            try { strip_zoom = std::clamp(std::stof(val), 0.4f, 2.5f); } catch (...) {}
+        } else if (key == "strip_direction") {
+            if (val == "horizontal_rtl") {
+                strip_direction = StripDirection::Horizontal;
+                strip_manga_rtl = true;
+            } else if (val == "horizontal") {
+                strip_direction = StripDirection::Horizontal;
+            } else {
+                strip_direction = StripDirection::Vertical;
+            }
+        } else if (key == "strip_manga_rtl") {
+            strip_manga_rtl = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "strip_page_margin") {
+            try { strip_page_margin = std::clamp(std::stoi(val), 0, 120); } catch (...) {}
+        } else if (key == "reverse_scroll") {
+            reverse_scroll = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "reverse_zoom") {
+            reverse_zoom = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "remember_light_level") {
+            remember_light_level = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "strip_dimmer") {
+            try { strip_dimmer = std::clamp(std::stoi(val), 0, 210); } catch (...) {}
+        } else if (key == "import_use_subfolders") {
+            import_use_subfolders = (val == "true" || val == "1" || val == "yes");
+        } else if (key == "import_naming") {
+            if (val == "flat") import_naming = ImportNaming::Flat;
+            else if (val == "ym") import_naming = ImportNaming::YearMonth;
+            else if (val == "y_ymd") import_naming = ImportNaming::YearSlashYMD;
+            else import_naming = ImportNaming::YearMonthDay;
+        } else if (key == "slideshow_interval") {
+            try { slideshow_interval_sec = std::clamp(std::stoi(val), 2, 30); } catch (...) {}
+        } else if (key == "window_width") {
+            try { window_width = std::clamp(std::stoi(val), 640, 3840); } catch (...) {}
+        } else if (key == "window_height") {
+            try { window_height = std::clamp(std::stoi(val), 480, 2160); } catch (...) {}
+        } else if (key == "active_root_index") {
+            try { active_root_index = std::stoi(val); } catch (...) {}
+        }
+    }
+
+    if (!loaded_dirs.empty()) {
+        indexed_dirs.clear();
+        for (const auto& d : loaded_dirs) {
+            add_directory(d);
+        }
+    }
+    if (!remember_light_level) {
+        strip_dimmer = 0;
+    }
+    ensure_defaults();
+    return true;
+}
+
+bool Settings::save(const fs::path& file_path) const {
+    std::error_code ec;
+    if (file_path.has_parent_path()) {
+        fs::create_directories(file_path.parent_path(), ec);
+    }
+
+    std::ofstream out(file_path, std::ios::trunc);
+    if (!out) return false;
+
+    out << "# Kujira Image Settings\n";
+    out << "[general]\n";
+    out << "theme = " << (theme == ThemeMode::LightSeaMist ? "light" : "dark") << "\n";
+    out << "sort = " << (sort_mode == SortMode::Date ? "date" : "name") << "\n";
+    out << "language = " << language << "\n";
+    out << "expand_folders = " << (expand_folders ? "true" : "false") << "\n";
+    out << "thumb_size = " << thumb_size << "\n";
+    out << "strip_zoom = " << strip_zoom << "\n";
+    const char* dir_str = (strip_direction == StripDirection::Vertical) ? "vertical" : "horizontal";
+    out << "strip_direction = " << dir_str << "\n";
+    out << "strip_manga_rtl = " << (strip_manga_rtl ? "true" : "false") << "\n";
+    out << "strip_page_margin = " << strip_page_margin << "\n";
+    out << "reverse_scroll = " << (reverse_scroll ? "true" : "false") << "\n";
+    out << "reverse_zoom = " << (reverse_zoom ? "true" : "false") << "\n";
+    out << "remember_light_level = " << (remember_light_level ? "true" : "false") << "\n";
+    if (remember_light_level) {
+        out << "strip_dimmer = " << strip_dimmer << "\n";
+    }
+    out << "import_use_subfolders = " << (import_use_subfolders ? "true" : "false") << "\n";
+    const char* naming_str = "ymd";
+    if (import_naming == ImportNaming::Flat) naming_str = "flat";
+    else if (import_naming == ImportNaming::YearMonth) naming_str = "ym";
+    else if (import_naming == ImportNaming::YearSlashYMD) naming_str = "y_ymd";
+    out << "import_naming = " << naming_str << "\n";
+    out << "slideshow_interval = " << slideshow_interval_sec << "\n";
+    out << "window_width = " << window_width << "\n";
+    out << "window_height = " << window_height << "\n";
+    out << "active_root_index = " << active_root_index << "\n";
+    out << "\n[directories]\n";
+    for (const auto& d : indexed_dirs) {
+        out << "dir = " << path_generic_utf8(d) << "\n";
+    }
+    return static_cast<bool>(out);
+}
+
+fs::path Settings::default_file_path() {
+    return platform::config_dir() / "settings.ini";
+}
+
+} // namespace kujira

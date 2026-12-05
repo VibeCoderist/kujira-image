@@ -1,0 +1,444 @@
+#include "platform/Platform.hpp"
+#include "core/I18n.hpp"
+#include "core/Types.hpp"
+#include "core/Utf8.hpp"
+
+#ifdef _WIN32
+
+#include <windows.h>
+#include <knownfolders.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <sys/stat.h>
+
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_syswm.h>
+
+#include <cstring>
+#include <string>
+
+namespace kujira::platform {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::optional<fs::path> known_folder(REFKNOWNFOLDERID rfid) {
+    PWSTR wpath = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(rfid, 0, nullptr, &wpath)) && wpath) {
+        fs::path result(wpath);
+        CoTaskMemFree(wpath);
+        return result;
+    }
+    return std::nullopt;
+}
+
+std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    if (len <= 0) return {};
+    std::wstring out(static_cast<size_t>(len - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), len);
+    return out;
+}
+
+std::string wide_to_utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+bool dir_has_any_media(const fs::path& dir, int max_depth = 3) {
+    std::error_code ec;
+    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return false;
+    int scanned = 0;
+    for (auto it = fs::recursive_directory_iterator(
+             dir, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (it.depth() > max_depth) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (++scanned > 400) break;
+        std::error_code eec;
+        if (it->is_regular_file(eec) && is_supported_image_extension(it->path())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<fs::path> default_picture_dirs() {
+    std::vector<fs::path> dirs;
+    if (auto pics = known_folder(FOLDERID_Pictures)) {
+        dirs.push_back(*pics);
+    }
+    if (auto saved = known_folder(FOLDERID_SavedPictures)) {
+        std::error_code ec;
+        if (fs::exists(*saved, ec) && (dirs.empty() || *saved != dirs.front())) {
+            std::string saved_str = path_generic_utf8(*saved);
+            std::string pics_str = dirs.empty() ? "" : path_generic_utf8(dirs.front());
+            if (pics_str.empty() || saved_str.rfind(pics_str, 0) != 0) {
+                dirs.push_back(*saved);
+            }
+        }
+    }
+    if (dirs.empty()) {
+        if (auto profile = known_folder(FOLDERID_Profile)) {
+            dirs.push_back(*profile / "Pictures");
+        }
+    }
+    return dirs;
+}
+
+fs::path config_dir() {
+    if (auto roaming = known_folder(FOLDERID_RoamingAppData)) {
+        return *roaming / "KujiraImage";
+    }
+    return fs::current_path() / ".kujira_config";
+}
+
+fs::path cache_dir() {
+    if (auto local = known_folder(FOLDERID_LocalAppData)) {
+        return *local / "KujiraImage" / "cache";
+    }
+    return fs::current_path() / ".kujira_cache";
+}
+
+fs::path find_ui_font_path() {
+    std::error_code ec;
+    auto is_usable_font = [&ec](const fs::path& p) {
+        ec.clear();
+        if (!fs::is_regular_file(p, ec) || ec) return false;
+        auto sz = fs::file_size(p, ec);
+        return !ec && sz > 16384;
+    };
+
+    // 1. Prefer native Windows 10/11 system UI fonts (Segoe UI / Arial / Calibri)
+    fs::path fonts_dir = "C:\\Windows\\Fonts";
+    if (auto f = known_folder(FOLDERID_Fonts)) {
+        fonts_dir = *f;
+    }
+    static const char* kPrimarySystem[] = {
+        "segoeui.ttf",
+        "arial.ttf",
+        "calibri.ttf",
+    };
+    for (const char* name : kPrimarySystem) {
+        fs::path p = fonts_dir / name;
+        if (is_usable_font(p)) return p;
+    }
+
+    // 2. Bundled open-source fallback font next to kujira.exe (checked BEFORE Wine's built-in
+    //    tahoma/marlett fonts so Wine always gets crisp Liberation Sans with full Nordic glyphs!)
+    wchar_t exe_buf[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        fs::path exe_dir = fs::path(exe_buf).parent_path();
+        static const char* kBundled[] = {
+            "fonts\\LiberationSans-Regular.ttf",
+            "fonts\\DejaVuSans.ttf",
+            "..\\assets\\fonts\\LiberationSans-Regular.ttf",
+        };
+        for (const char* rel : kBundled) {
+            fs::path p = exe_dir / rel;
+            if (is_usable_font(p)) return p;
+        }
+    }
+
+    // 3. Secondary Windows fonts (Tahoma / Verdana) or any .ttf/.otf in Windows Fonts folder
+    static const char* kSecondarySystem[] = {
+        "tahoma.ttf",
+        "verdana.ttf",
+        "LiberationSans-Regular.ttf",
+        "DejaVuSans.ttf",
+    };
+    for (const char* name : kSecondarySystem) {
+        fs::path p = fonts_dir / name;
+        if (is_usable_font(p)) return p;
+    }
+
+    // 3. Any .ttf/.otf font inside Windows Fonts folder
+    if (fs::is_directory(fonts_dir, ec)) {
+        for (const auto& entry :
+             fs::directory_iterator(fonts_dir, fs::directory_options::skip_permission_denied, ec)) {
+            std::error_code eec;
+            if (!entry.is_regular_file(eec)) continue;
+            std::string ext = path_to_utf8(entry.path().extension());
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (ext == ".ttf" || ext == ".otf") {
+                return entry.path();
+            }
+        }
+    }
+
+    // 4. Wine host fallback (Linux fonts mapped under Z:)
+    static const char* kWineFallbacks[] = {
+        "Z:\\usr\\share\\fonts\\truetype\\liberation\\LiberationSans-Regular.ttf",
+        "Z:\\usr\\share\\fonts\\truetype\\dejavu\\DejaVuSans.ttf",
+        "Z:\\usr\\share\\fonts\\truetype\\noto\\NotoSans-Regular.ttf",
+    };
+    for (const char* wf : kWineFallbacks) {
+        fs::path p(wf);
+        if (fs::exists(p, ec)) return p;
+    }
+
+    return {};
+}
+
+std::optional<fs::path> pick_folder_dialog(const std::string& title, const fs::path& initial_dir) {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool com_inited = SUCCEEDED(hr);
+
+    std::optional<fs::path> result;
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL,
+                                   IID_IFileOpenDialog, reinterpret_cast<void**>(&dialog)))) {
+        DWORD opts = 0;
+        dialog->GetOptions(&opts);
+        dialog->SetOptions(opts | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM);
+
+        std::wstring wtitle = utf8_to_wide(title);
+        if (!wtitle.empty()) dialog->SetTitle(wtitle.c_str());
+
+        if (!initial_dir.empty()) {
+            IShellItem* start_item = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(initial_dir.wstring().c_str(), nullptr,
+                                                      IID_PPV_ARGS(&start_item)))) {
+                dialog->SetFolder(start_item);
+                start_item->Release();
+            }
+        }
+
+        if (SUCCEEDED(dialog->Show(nullptr))) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+                PWSTR psz = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &psz)) && psz) {
+                    result = fs::path(psz);
+                    CoTaskMemFree(psz);
+                }
+                item->Release();
+            }
+        }
+        dialog->Release();
+    }
+
+    if (com_inited) {
+        CoUninitialize();
+    }
+    return result;
+}
+
+int64_t file_mtime_seconds(const fs::path& path) {
+    struct _stat64 st{};
+    if (_wstat64(path.wstring().c_str(), &st) == 0) {
+        return static_cast<int64_t>(st.st_mtime);
+    }
+    return 0;
+}
+
+bool move_to_trash(const fs::path& path) {
+    std::wstring wpath = path.wstring();
+    if (wpath.empty()) return false;
+    // Double null-terminated string required by SHFileOperationW
+    wpath.push_back(L'\0');
+
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = wpath.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+}
+
+bool reveal_in_file_manager(const fs::path& path) {
+    std::wstring param = L"/select,\"" + path.wstring() + L"\"";
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool copy_image_to_clipboard(const fs::path& path) {
+    std::wstring wpath = path.wstring();
+    if (wpath.empty()) return false;
+
+    if (!OpenClipboard(nullptr)) return false;
+    EmptyClipboard();
+
+    // Put CF_HDROP so Explorer, Word, WhatsApp, Paint, and Email clients accept the pasted photo
+    const size_t bytes = sizeof(DROPFILES) + (wpath.size() + 2) * sizeof(wchar_t);
+    HGLOBAL hmem = GlobalAlloc(GHND, bytes);
+    bool ok = false;
+    if (hmem) {
+        auto* df = static_cast<DROPFILES*>(GlobalLock(hmem));
+        if (df) {
+            df->pFiles = sizeof(DROPFILES);
+            df->fWide = TRUE;
+            auto* dst = reinterpret_cast<wchar_t*>(reinterpret_cast<uint8_t*>(df) + sizeof(DROPFILES));
+            std::memcpy(dst, wpath.c_str(), wpath.size() * sizeof(wchar_t));
+            dst[wpath.size()] = L'\0';
+            dst[wpath.size() + 1] = L'\0';
+            GlobalUnlock(hmem);
+            ok = (SetClipboardData(CF_HDROP, hmem) != nullptr);
+        }
+        if (!ok) GlobalFree(hmem);
+    }
+    CloseClipboard();
+    return ok;
+}
+
+bool print_image(const fs::path& path) {
+    HINSTANCE res = ShellExecuteW(nullptr, L"print", path.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+std::string detect_system_language() {
+    LANGID lid = GetUserDefaultUILanguage();
+    switch (PRIMARYLANGID(lid)) {
+        case LANG_NORWEGIAN: return "nb";
+        case LANG_SWEDISH:   return "sv";
+        case LANG_GERMAN:    return "de";
+        case LANG_FRENCH:    return "fr";
+        case LANG_SPANISH:   return "es";
+        default:             return "en";
+    }
+}
+
+bool set_desktop_wallpaper(const fs::path& path) {
+    std::error_code ec;
+    fs::path abs = fs::weakly_canonical(path, ec);
+    if (ec) abs = path;
+    if (!fs::is_regular_file(abs, ec)) return false;
+
+    std::wstring wpath = abs.wstring();
+    return SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0,
+                                 const_cast<wchar_t*>(wpath.c_str()),
+                                 SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+}
+
+bool register_file_associations() {
+    wchar_t exe_buf[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return false;
+    const std::wstring exe(exe_buf, n);
+    const std::wstring open_cmd = L"\"" + exe + L"\" \"%1\"";
+    const std::wstring icon_loc = L"\"" + exe + L"\",0";
+
+    auto set_reg_sz = [](const wchar_t* subkey, const wchar_t* value_name, const std::wstring& val) -> bool {
+        HKEY hk = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, nullptr, 0, KEY_WRITE, nullptr, &hk, nullptr) !=
+            ERROR_SUCCESS) {
+            return false;
+        }
+        DWORD bytes = static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t));
+        LONG rc = RegSetValueExW(hk, value_name, 0, REG_SZ,
+                                 reinterpret_cast<const BYTE*>(val.c_str()), bytes);
+        RegCloseKey(hk);
+        return rc == ERROR_SUCCESS;
+    };
+
+    bool ok = true;
+    ok &= set_reg_sz(L"Software\\Classes\\KujiraImage.Photo", nullptr, L"Kujira Image Photo");
+    ok &= set_reg_sz(L"Software\\Classes\\KujiraImage.Photo\\DefaultIcon", nullptr, icon_loc);
+    ok &= set_reg_sz(L"Software\\Classes\\KujiraImage.Photo\\shell\\open\\command", nullptr, open_cmd);
+
+    ok &= set_reg_sz(L"Software\\Classes\\Applications\\kujira.exe", L"FriendlyAppName", L"Kujira Image");
+    ok &= set_reg_sz(L"Software\\Classes\\Applications\\kujira.exe\\DefaultIcon", nullptr, icon_loc);
+    ok &= set_reg_sz(L"Software\\Classes\\Applications\\kujira.exe\\shell\\open\\command", nullptr, open_cmd);
+
+    // Register Capabilities & RegisteredApplications so Windows Default Apps lists Kujira Image!
+    ok &= set_reg_sz(L"Software\\KujiraImage\\Capabilities", L"ApplicationName", L"Kujira Image");
+    ok &= set_reg_sz(L"Software\\KujiraImage\\Capabilities", L"ApplicationDescription",
+                     L"Calm, fast photo gallery, comic reader, and photo editor.");
+    ok &= set_reg_sz(L"Software\\RegisteredApplications", L"KujiraImage",
+                     L"Software\\KujiraImage\\Capabilities");
+
+    static const wchar_t* kExts[] = {L".jpg", L".jpeg", L".png", L".webp", L".bmp", L".gif", L".cbz"};
+    for (const wchar_t* ext : kExts) {
+        std::wstring owp = std::wstring(L"Software\\Classes\\") + ext + L"\\OpenWithProgids";
+        set_reg_sz(owp.c_str(), L"KujiraImage.Photo", L"");
+        set_reg_sz(L"Software\\KujiraImage\\Capabilities\\FileAssociations", ext, L"KujiraImage.Photo");
+    }
+
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return ok;
+}
+
+std::vector<MediaDevice> detect_camera_devices() {
+    std::vector<MediaDevice> devices;
+    DWORD mask = GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        if (!(mask & (1U << i))) continue;
+        wchar_t root[4] = {static_cast<wchar_t>(L'A' + i), L':', L'\\', L'\0'};
+        UINT dtype = GetDriveTypeW(root);
+        if (dtype != DRIVE_REMOVABLE) continue;
+
+        fs::path drive(root);
+        std::error_code ec;
+        if (!fs::exists(drive, ec)) continue;
+
+        fs::path dcim = drive / "DCIM";
+        fs::path scan_target = fs::is_directory(dcim, ec) ? dcim : drive;
+        if (!dir_has_any_media(scan_target, 3)) continue;
+
+        wchar_t vol_name[MAX_PATH] = {};
+        GetVolumeInformationW(root, vol_name, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0);
+        std::string label = wide_to_utf8(vol_name);
+        if (label.empty()) label = tr("device.camera_sd", "Camera / SD Card");
+        label += " (" + std::string(1, static_cast<char>('A' + i)) + ":)";
+
+        MediaDevice dev;
+        dev.id = path_generic_utf8(drive);
+        dev.name = std::move(label);
+        dev.mount_path = scan_target;
+        dev.is_mtp = false;
+        dev.kind = DeviceKind::RemovableDrive;
+        devices.push_back(std::move(dev));
+    }
+
+    // Also include native Windows Portable Devices (MTP/PTP digital cameras & phones!)
+    auto wpd_devs = detect_wpd_devices();
+    for (auto& wd : wpd_devs) {
+        devices.push_back(std::move(wd));
+    }
+    return devices;
+}
+
+std::string device_display_name(const MediaDevice& dev) {
+    if (dev.kind == DeviceKind::UsbCameraPtp) {
+        return tr("device.usb_camera", "USB Camera");
+    }
+    if (dev.kind == DeviceKind::UsbPhoneMtp) {
+        return tr("device.usb_phone", "USB Phone / Camera");
+    }
+    if (!dev.name.empty()) return dev.name;
+    return tr("device.camera_sd", "Camera / SD Card");
+}
+
+void configure_frameless_window(SDL_Window* window) {
+    if (!window) return;
+    SDL_SysWMinfo wm{};
+    SDL_VERSION(&wm.version);
+    if (!SDL_GetWindowWMInfo(window, &wm) || wm.subsystem != SDL_SYSWM_WINDOWS) {
+        return;
+    }
+    HWND hwnd = wm.info.win.window;
+    if (!hwnd) return;
+
+    // Enable standard taskbar minimize & system menu without adding a titlebar or subclassing WNDPROC
+    // (avoids Wine WS_POPUP / WM_NCLBUTTONDBLCLK re-entrancy freezes while keeping native taskbar actions).
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    style |= (WS_MINIMIZEBOX | WS_SYSMENU);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+} // namespace kujira::platform
+
+#endif

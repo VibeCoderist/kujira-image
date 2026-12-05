@@ -1,0 +1,224 @@
+#pragma once
+
+#include "core/Types.hpp"
+#include "media/Exif.hpp"
+#include "media/ImageOps.hpp"
+#include "media/PhotoEngine.hpp"
+
+#include <SDL2/SDL.h>
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace kujira {
+
+class FontManager;
+class ThumbCache;
+struct ThemePalette;
+
+enum class CropAspect {
+    Free,
+    Square1x1,
+    Photo4x3,
+    Wide16x9,
+};
+
+class LightboxView {
+public:
+    using NavCallback = std::function<void()>;
+    using RevealCallback = std::function<void(const std::filesystem::path&)>;
+
+    LightboxView();
+    ~LightboxView();
+
+    LightboxView(const LightboxView&) = delete;
+    LightboxView& operator=(const LightboxView&) = delete;
+
+    void open(std::vector<MediaKey> images, size_t start_index);
+    void close();
+
+    bool next_image(bool wrap = false);
+    bool prev_image();
+    bool remove_current_image(); // Called after moving current image to Trash
+    size_t current_index() const noexcept { return index_; }
+    size_t image_count() const noexcept { return images_.size(); }
+    const MediaKey* current_media() const noexcept;
+    std::string current_title() const;
+    std::string current_subtitle() const;
+
+    void reset_zoom();
+    void rotate_cw();
+    void rotate_ccw();
+    void flip_h();
+
+    // Edit, PhotoEngine & Crop controls
+    void set_edit_mode(bool enabled);
+    bool edit_mode() const noexcept { return edit_mode_; }
+    void set_edit_params(const EditParams& params, bool push_history = false);
+    const EditParams& edit_params() const noexcept { return edit_params_; }
+    void commit_edit_history();
+    bool undo_edit();
+    bool redo_edit();
+    bool can_undo() const noexcept { return history_.can_undo(); }
+    bool can_redo() const noexcept { return history_.can_redo(); }
+    void apply_auto_enhance();
+    void set_preset(PhotoPreset preset);
+    void set_compare_original(bool compare) noexcept { compare_original_ = compare; }
+    bool compare_original() const noexcept { return compare_original_; }
+    void reset_edits();
+
+    void set_crop_mode(bool enabled);
+    bool crop_mode() const noexcept { return crop_mode_; }
+    void cycle_crop_aspect();
+    std::string crop_aspect_label() const;
+
+    // Slideshow & Photo Info
+    void set_slideshow(bool active, double interval_sec = 5.0);
+    bool slideshow_active() const noexcept { return slideshow_active_; }
+    void set_slideshow_interval(double sec) noexcept { slideshow_interval_ = sec; }
+    void toggle_info() noexcept { info_open_ = !info_open_; }
+    void set_info_open(bool open) noexcept { info_open_ = open; }
+    bool info_open() const noexcept { return info_open_; }
+
+    // Applies edits at full resolution and saves a non-destructive copy.
+    std::filesystem::path save_edited_copy();
+
+    // Saves a lightweight resized JPEG copy (default max 1920px, q=85) ready for email/sharing.
+    std::filesystem::path save_email_copy(int max_dim = 1920);
+
+    // Hides overlay chrome (prev/next edge arrows) during fullscreen slideshow auto-hide.
+    void set_chrome_hidden(bool hidden) noexcept { chrome_hidden_ = hidden; }
+    void set_scroll_options(bool reverse_scroll, bool reverse_zoom) noexcept {
+        reverse_scroll_ = reverse_scroll;
+        reverse_zoom_ = reverse_zoom;
+    }
+
+    void set_on_changed(NavCallback cb) { on_changed_ = std::move(cb); }
+    void set_on_reveal_folder(RevealCallback cb) { on_reveal_folder_ = std::move(cb); }
+
+    bool handle_event(const SDL_Event& e, const Rect& viewport);
+    bool update(double dt_seconds, SDL_Renderer* r);
+    bool is_animating() const noexcept {
+        return fade_texture_ != nullptr;
+    }
+    bool slideshow_waiting() const noexcept {
+        return slideshow_active_ && !slideshow_paused_ && images_.size() > 1;
+    }
+    bool is_loading() const noexcept { return active_load_ != nullptr; }
+    bool wants_hand_cursor() const noexcept;
+
+    void render(SDL_Renderer* r,
+                const Rect& viewport,
+                const ThemePalette& theme,
+                FontManager& fonts,
+                ThumbCache& thumbs);
+
+private:
+    enum class CropHandle {
+        None,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight,
+        Move,
+    };
+
+    void start_async_load(bool keep_crossfade = false);
+    void rebuild_preview_texture(SDL_Renderer* r);
+    void zoom_at(double new_zoom, int screen_x, int screen_y, const Rect& viewport);
+    Rect compute_image_screen_rect(const Rect& viewport) const noexcept;
+    Rect compute_crop_screen_rect(const Rect& img_rect) const noexcept;
+    CropHandle hit_test_crop(int mx, int my, const Rect& img_rect) const noexcept;
+    void enforce_crop_aspect(CropHandle anchor);
+    void destroy_textures(bool keep_fade = false);
+    void load_current_exif();
+
+    std::vector<MediaKey> images_;
+    size_t index_ = 0;
+
+    // Full-resolution image loaded asynchronously
+    SurfacePtr full_surface_;
+    SurfacePtr preview_base_; // Downscaled working copy (~1440px) for instant filter preview
+    SDL_Texture* display_texture_ = nullptr;
+    SDL_Texture* original_texture_ = nullptr; // Used for instant Compare Original
+    int tex_w_ = 0;
+    int tex_h_ = 0;
+
+    // Crossfade transition texture for Slideshow
+    SDL_Texture* fade_texture_ = nullptr;
+    int fade_w_ = 0;
+    int fade_h_ = 0;
+    double fade_alpha_ = 0.0;
+
+    // EXIF metadata for Photo Info popover
+    ExifInfo current_exif_{};
+    bool info_open_ = false;
+    Rect info_reveal_rect_{};
+    bool hover_info_reveal_ = false;
+
+    // Slideshow state (real steady_clock wall time so interval is always exact)
+    bool slideshow_active_ = false;
+    bool slideshow_paused_ = false;
+    bool chrome_hidden_ = false;
+    bool reverse_scroll_ = false;
+    bool reverse_zoom_ = false;
+    double slideshow_interval_ = 5.0;
+    std::chrono::steady_clock::time_point slideshow_slide_start_{};
+    bool slideshow_timer_armed_ = false;
+
+    // Async loader job (non-blocking: rapid navigation never stalls on .join())
+    struct LoadJob {
+        std::atomic<bool> cancelled{false};
+        std::atomic<bool> ready{false};
+        std::mutex mutex;
+        SurfacePtr surface;
+    };
+    std::shared_ptr<LoadJob> active_load_;
+
+    // Zoom & pan state
+    double zoom_ = 1.0;
+    double pan_x_ = 0.0;
+    double pan_y_ = 0.0;
+    bool panning_ = false;
+    int pan_last_x_ = 0;
+    int pan_last_y_ = 0;
+
+    // Explicit double-click state (avoids SDL2 cumulative clicks==3 single-click zoom bug)
+    uint32_t last_click_ticks_ = 0;
+    int last_click_x_ = 0;
+    int last_click_y_ = 0;
+
+    // Hover navigation chevrons
+    Rect prev_btn_rect_{};
+    Rect next_btn_rect_{};
+    bool hover_prev_ = false;
+    bool hover_next_ = false;
+
+    // Edit & crop state
+    bool edit_mode_ = false;
+    bool crop_mode_ = false;
+    bool compare_original_ = false;
+    CropAspect crop_aspect_ = CropAspect::Free;
+    EditParams edit_params_{};
+    photo_engine::EditHistory history_;
+    bool preview_dirty_ = false;
+    CropHandle active_crop_handle_ = CropHandle::None;
+    CropHandle hover_crop_handle_ = CropHandle::None;
+    int crop_drag_start_x_ = 0;
+    int crop_drag_start_y_ = 0;
+    float crop_start_x0_ = 0.0f;
+    float crop_start_y0_ = 0.0f;
+    float crop_start_x1_ = 1.0f;
+    float crop_start_y1_ = 1.0f;
+
+    NavCallback on_changed_;
+    RevealCallback on_reveal_folder_;
+};
+
+} // namespace kujira

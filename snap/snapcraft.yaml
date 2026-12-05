@@ -1,0 +1,58 @@
+name: kujira-image
+title: Kujira Image
+base: core22
+version: '0.3.0'
+summary: Calm offline photo gallery, comic reader and photo studio
+description: |
+  Kujira Image is a fast, calm, 100% offline photo gallery, .cbz comic reader and
+  lightweight photo editor for Windows and Linux.
+
+  Features:
+   - Frameless single-bar UI with Dark Ocean / Light Sea Mist themes
+   - Fast photo grid with date timelines, favorites, search and batch actions
+   - Vertical, horizontal and manga (right-to-left) comic reading with resume
+   - Non-destructive edit studio: auto-enhance, crop, straighten, presets, undo/redo
+   - Camera, phone (MTP/PTP) and SD card import with date subfolders
+   - Six languages, zero telemetry, MIT licensed
+
+  This snap uses classic confinement so it can open any photo folder, removable
+  media and camera mounts on your system.
+grade: stable
+confinement: classic
+compression: lzo
+architectures:
+  - build-on: amd64
+    build-for: amd64
+
+apps:
+  kujira:
+    command: usr/bin/kujira
+    common-id: io.github.vibecoderist.kujira-image
+
+parts:
+  kujira:
+    plugin: cmake
+    source: .
+    cmake-parameters:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DKUJIRA_BUILD_TESTS=OFF
+    build-packages:
+      - libsdl2-dev
+      - libsdl2-image-dev
+      - libsdl2-ttf-dev
+    stage-packages:
+      - libsdl2-2.0-0
+      - libsdl2-image-2.0-0
+      - libsdl2-ttf-2.0-0
+    override-build: |
+      craftctl default
+      mkdir -p "$CRAFT_PART_INSTALL/usr/bin" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image"
+      # The app discovers lang/ and fonts/ next to its executable.
+      [ -f "$CRAFT_PART_INSTALL/kujira" ] && mv "$CRAFT_PART_INSTALL/kujira" "$CRAFT_PART_INSTALL/usr/bin/"
+      [ -d "$CRAFT_PART_INSTALL/lang" ] && mv "$CRAFT_PART_INSTALL/lang" "$CRAFT_PART_INSTALL/usr/bin/lang"
+      [ -d "$CRAFT_PART_INSTALL/fonts" ] && mv "$CRAFT_PART_INSTALL/fonts" "$CRAFT_PART_INSTALL/usr/bin/fonts"
+      for f in LICENSE THIRD_PARTY_LICENSES.md README.md; do
+        [ -f "$CRAFT_PART_INSTALL/$f" ] && mv "$CRAFT_PART_INSTALL/$f" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/"
+      done
+      [ -d "$CRAFT_PART_INSTALL/LICENSES" ] && mv "$CRAFT_PART_INSTALL/LICENSES" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/LICENSES"
+      true

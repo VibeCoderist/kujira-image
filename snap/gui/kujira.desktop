@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kujira Image
+GenericName=Photo Gallery & Comic Reader
+Comment=A calm, offline photo gallery, comic reader and photo studio
+Exec=kujira %F
+Icon=${SNAP}/meta/gui/kujira.png
+Terminal=false
+Categories=Graphics;Viewer;Photography;
+MimeType=image/jpeg;image/png;image/webp;image/gif;image/bmp;application/x-cbz;application/zip;
+Keywords=photos;gallery;comic;cbz;editor;

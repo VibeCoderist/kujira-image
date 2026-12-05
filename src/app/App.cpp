@@ -1,0 +1,2294 @@
+#include "app/App.hpp"
+#include "core/I18n.hpp"
+#include "core/NaturalSort.hpp"
+#include "core/Utf8.hpp"
+#include "index/LibraryIndex.hpp"
+#include "media/Exif.hpp"
+#include "platform/Platform.hpp"
+#include "ui/Theme.hpp"
+#include "ui/VectorIcons.hpp"
+
+#include <SDL2/SDL_image.h>
+#include <SDL2/SDL_ttf.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+
+namespace kujira {
+
+namespace fs = std::filesystem;
+
+App::~App() {
+    shutdown();
+}
+
+std::vector<fs::path> App::effective_roots() const {
+    if (cli_override_) {
+        if (cli_active_root_ >= 0 &&
+            cli_active_root_ < static_cast<int>(cli_roots_.size())) {
+            return {cli_roots_[static_cast<size_t>(cli_active_root_)]};
+        }
+        return cli_roots_;
+    }
+
+    if (settings_.active_root_index >= 0 &&
+        settings_.active_root_index < static_cast<int>(settings_.indexed_dirs.size())) {
+        return {settings_.indexed_dirs[static_cast<size_t>(settings_.active_root_index)]};
+    }
+    return settings_.indexed_dirs;
+}
+
+fs::path App::default_import_dest() const {
+    if (!import_dest_dir_.empty()) return import_dest_dir_;
+    if (cli_override_ && !cli_roots_.empty()) return cli_roots_.front();
+    if (!settings_.indexed_dirs.empty()) return settings_.indexed_dirs.front();
+    auto defs = platform::default_picture_dirs();
+    return defs.empty() ? fs::current_path() : defs.front();
+}
+
+bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_test_source) {
+    if (!settings_.load(Settings::default_file_path())) {
+        // First launch: automatically greet the user in their OS language (e.g. Norsk on Norwegian Windows!)
+        settings_.language = platform::detect_system_language();
+    }
+    settings_.ensure_defaults();
+    favorites_.load(Favorites::default_file_path());
+    reading_progress_.load(ReadingProgress::default_file_path());
+
+    fs::path direct_archive;
+    fs::path direct_image;
+
+    if (!cli_paths.empty()) {
+        std::error_code ec;
+        for (const auto& p : cli_paths) {
+            if (fs::is_directory(p, ec)) {
+                cli_roots_.push_back(fs::weakly_canonical(p, ec));
+            } else if (fs::is_regular_file(p, ec)) {
+                if (is_supported_archive_extension(p) && direct_archive.empty()) {
+                    direct_archive = fs::weakly_canonical(p, ec);
+                    cli_roots_.push_back(direct_archive.parent_path());
+                } else if (is_supported_image_extension(p) && direct_image.empty()) {
+                    direct_image = fs::weakly_canonical(p, ec);
+                    cli_roots_.push_back(direct_image.parent_path());
+                }
+            }
+        }
+        if (!cli_roots_.empty()) {
+            cli_override_ = true;
+            cli_active_root_ = -1;
+        }
+    }
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) < 0) {
+        std::fprintf(stderr, "Kujira: SDL_Init failed: %s\n", SDL_GetError());
+        return false;
+    }
+
+    int img_flags = IMG_INIT_PNG | IMG_INIT_JPG | IMG_INIT_WEBP;
+    if ((IMG_Init(img_flags) & (IMG_INIT_PNG | IMG_INIT_JPG)) == 0) {
+        std::fprintf(stderr, "Kujira: IMG_Init warning: %s\n", IMG_GetError());
+    }
+
+    if (TTF_Init() < 0) {
+        std::fprintf(stderr, "Kujira: TTF_Init failed: %s\n", TTF_GetError());
+        return false;
+    }
+
+    // Discover pluggable .lang files next to executable or in assets/lang/ and apply saved language
+    {
+        fs::path exe_dir;
+        if (char* base = SDL_GetBasePath()) {
+            exe_dir = utf8_to_path(base);
+            SDL_free(base);
+        }
+        I18n::instance().discover(exe_dir);
+        I18n::instance().set_language(settings_.language);
+        topbar_.apply_language();
+    }
+
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    normal_win_w_ = settings_.window_width;
+    normal_win_h_ = settings_.window_height;
+    window_ = SDL_CreateWindow("Kujira Image",
+                               SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                               settings_.window_width, settings_.window_height,
+                               SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN |
+                                   SDL_WINDOW_ALLOW_HIGHDPI);
+    if (!window_) {
+        std::fprintf(stderr, "Kujira: Could not create window: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_SetWindowMinimumSize(window_, 640, 440);
+    SDL_GetWindowPosition(window_, &normal_win_x_, &normal_win_y_);
+    platform::configure_frameless_window(window_);
+    if (const char* drv = SDL_GetCurrentVideoDriver();
+        drv && (std::string(drv) == "x11" || std::string(drv) == "windows")) {
+        use_manual_drag_ = true;
+    }
+    SDL_SetWindowHitTest(window_, &App::window_hit_test, this);
+
+    if (SurfacePtr icon = vector_icons::create_whale_window_icon(64)) {
+        SDL_SetWindowIcon(window_, icon.get());
+    }
+
+    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!renderer_) {
+        renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
+    }
+    if (!renderer_) {
+        std::fprintf(stderr, "Kujira: Could not create renderer: %s\n", SDL_GetError());
+        return false;
+    }
+
+    SDL_EventState(SDL_FINGERMOTION, SDL_ENABLE);
+    SDL_EventState(SDL_MULTIGESTURE, SDL_ENABLE);
+
+    cursor_arrow_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+    cursor_hand_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
+
+    if (!fonts_.init()) {
+        std::fprintf(stderr, "Kujira: Warning: no system UI font found.\n");
+    }
+#ifdef _WIN32
+    {
+        SDL_RendererInfo rinfo{};
+        SDL_GetRendererInfo(renderer_, &rinfo);
+        std::fprintf(stderr, "Kujira: renderer=%s font_ok=%d font=%s\n",
+                     rinfo.name ? rinfo.name : "?",
+                     fonts_.is_ready() ? 1 : 0,
+                     path_to_utf8(fonts_.font_path()).c_str());
+        std::fflush(stderr);
+    }
+#endif
+
+    thumbs_ = std::make_unique<ThumbCache>(platform::cache_dir(), 420);
+
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(window_, &ww, &wh);
+    gallery_.set_tile_size(settings_.thumb_size, ww, std::max(1, wh - TopBar::kMainHeight));
+    gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+    lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+    strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+
+    wire_callbacks();
+
+    // Trigger initial async camera / SD device check (never blocks startup)
+    device_poll_timer_ = 3.0;
+    poll_devices_if_due(0.0);
+
+    reload_gallery(true);
+    queue_background_thumbnails();
+
+    monitor_.start(cli_override_ ? cli_roots_ : settings_.indexed_dirs, [this]() {
+        monitor_dirty_.store(true, std::memory_order_release);
+    });
+
+    if (!import_test_source.empty()) {
+        open_import_session(path_filename_utf8(import_test_source), import_test_source);
+    } else if (!direct_archive.empty()) {
+        open_archive_as_strip(direct_archive);
+    } else if (!direct_image.empty()) {
+        auto imgs = LibraryIndex::list_directory_images(direct_image.parent_path());
+        size_t idx = 0;
+        for (size_t i = 0; i < imgs.size(); ++i) {
+            if (imgs[i].file_path == direct_image) {
+                idx = i;
+                break;
+            }
+        }
+        if (!imgs.empty()) {
+            view_state_ = ViewState::Lightbox;
+            lightbox_.open(std::move(imgs), idx);
+            sync_topbar();
+        }
+    }
+
+    return true;
+}
+
+void App::wire_callbacks() {
+    TopBarCallbacks cb;
+
+    cb.on_back = [this]() { navigate_back(); };
+
+    cb.on_select_root = [this](int root_idx) {
+        if (cli_override_) {
+            cli_active_root_ = root_idx;
+        } else {
+            settings_.active_root_index = root_idx;
+            settings_.save(Settings::default_file_path());
+        }
+        current_subdir_.clear();
+        nav_stack_.clear();
+        reload_gallery(true);
+    };
+
+    cb.on_remove_root = [this](int root_idx) {
+        if (cli_override_ || root_idx < 0) return;
+        if (settings_.remove_directory(static_cast<size_t>(root_idx))) {
+            settings_.save(Settings::default_file_path());
+            monitor_.set_roots(settings_.indexed_dirs);
+            invalidate_scan_cache();
+            reload_gallery(true);
+            show_toast(tr("toast.folder_removed"));
+        }
+    };
+
+    cb.on_add_folder = [this]() {
+        fs::path start = settings_.indexed_dirs.empty() ? fs::path{} : settings_.indexed_dirs.front();
+        auto picked = platform::pick_folder_dialog("Add Photo Folder — Kujira Image", start);
+        if (!picked) {
+            show_toast(tr("toast.no_folder_selected"));
+            return;
+        }
+        std::error_code ec;
+        fs::path norm = fs::weakly_canonical(*picked, ec);
+        if (ec) norm = *picked;
+        const std::string norm_key = path_generic_utf8(norm);
+
+        auto find_root_idx = [&](const std::vector<fs::path>& list) -> int {
+            for (size_t i = 0; i < list.size(); ++i) {
+                std::error_code lec;
+                fs::path lp = fs::weakly_canonical(list[i], lec);
+                if (lec) lp = list[i];
+                if (path_generic_utf8(lp) == norm_key) {
+                    return static_cast<int>(i);
+                }
+            }
+            return -1;
+        };
+
+        if (cli_override_) {
+            int idx = find_root_idx(cli_roots_);
+            if (idx < 0) {
+                cli_roots_.push_back(norm);
+                idx = static_cast<int>(cli_roots_.size() - 1);
+            }
+            cli_active_root_ = idx;
+            monitor_.set_roots(cli_roots_);
+        }
+        settings_.add_directory(norm);
+        if (!cli_override_) {
+            int idx = find_root_idx(settings_.indexed_dirs);
+            if (idx >= 0) settings_.active_root_index = idx;
+            monitor_.set_roots(settings_.indexed_dirs);
+        }
+        settings_.save(Settings::default_file_path());
+        nav_stack_.clear();
+        current_subdir_.clear();
+        view_state_ = ViewState::Gallery;
+        invalidate_scan_cache();
+        reload_gallery(true);
+        queue_background_thumbnails();
+        show_toast(tr_fmt("toast.folder_indexed", path_filename_utf8(norm)));
+    };
+
+    cb.on_toggle_sort = [this]() {
+        settings_.sort_mode = (settings_.sort_mode == SortMode::Name) ? SortMode::Date : SortMode::Name;
+        settings_.save(Settings::default_file_path());
+        reload_gallery(false);
+    };
+
+    cb.on_toggle_expand_folders = [this]() {
+        settings_.expand_folders = !settings_.expand_folders;
+        settings_.save(Settings::default_file_path());
+        reload_gallery(true);
+        show_toast(settings_.expand_folders ? tr("toast.folders_line") : tr("toast.folders_card"),
+                   2.2);
+    };
+
+    cb.on_select_language = [this](const std::string& code) {
+        if (I18n::instance().set_language(code)) {
+            settings_.language = I18n::instance().current_code();
+            settings_.save(Settings::default_file_path());
+            topbar_.apply_language();
+            invalidate_scan_cache();
+            if (view_state_ == ViewState::Gallery) {
+                double old_y = gallery_.scroll_y();
+                reload_gallery(false, old_y);
+            } else {
+                gallery_.invalidate_layout();
+                sync_topbar();
+            }
+            show_toast(tr_fmt("toast.language_set", I18n::instance().current_name()), 2.4);
+        }
+    };
+
+    cb.on_thumb_size_changed = [this](int px) {
+        settings_.thumb_size = px;
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(window_, &ww, &wh);
+        int vh = std::max(1, wh - topbar_.total_height());
+        gallery_.set_tile_size(px, ww, vh, vh * 0.25);
+        mark_settings_dirty();
+    };
+
+    cb.on_toggle_theme = [this]() {
+        settings_.theme = (settings_.theme == ThemeMode::DarkOcean)
+                              ? ThemeMode::LightSeaMist
+                              : ThemeMode::DarkOcean;
+        topbar_.set_theme_mode(settings_.theme);
+        settings_.save(Settings::default_file_path());
+    };
+
+    cb.on_toggle_remember_light_level = [this]() {
+        settings_.remember_light_level = !settings_.remember_light_level;
+        if (settings_.remember_light_level) {
+            if (view_state_ == ViewState::StripReader) {
+                settings_.strip_dimmer = strip_reader_.dimmer_alpha();
+            }
+            show_toast(tr("toast.light_preserved"));
+        } else {
+            settings_.strip_dimmer = 0;
+            show_toast(tr("toast.light_reset"));
+        }
+        topbar_.set_remember_light_level(settings_.remember_light_level);
+        settings_.save(Settings::default_file_path());
+    };
+
+    cb.on_open_strip_reader = [this]() {
+        if (!current_subdir_.empty()) {
+            open_folder_as_strip(current_subdir_);
+            return;
+        }
+        // In root gallery view, open the currently visible images as a comic strip
+        std::vector<MediaKey> pages;
+        for (const auto& gi : gallery_.items()) {
+            if (gi.kind == ItemKind::Image && !gi.previews.empty()) {
+                pages.push_back(gi.previews[0]);
+            }
+        }
+        if (pages.empty()) {
+            show_toast(tr("toast.no_strip_images"));
+            return;
+        }
+        auto roots = effective_roots();
+        std::string title = (roots.size() == 1 && !roots[0].filename().empty())
+                                ? path_filename_utf8(roots[0])
+                                : tr("btn.strip", "Comic");
+        saved_gallery_scroll_ = gallery_.scroll_y();
+        strip_chapters_.clear();
+        strip_chapter_index_ = 0;
+        strip_book_id_ = (roots.size() == 1) ? path_generic_utf8(roots[0]) : std::string{};
+        view_state_ = ViewState::StripReader;
+        strip_reader_.open(std::move(title),
+                           std::move(pages),
+                           settings_.strip_zoom,
+                           settings_.remember_light_level ? settings_.strip_dimmer : 0,
+                           effective_strip_direction(),
+                           settings_.strip_page_margin);
+        if (!strip_book_id_.empty()) {
+            int saved_pg = reading_progress_.get_page(strip_book_id_);
+            if (saved_pg > 0 && saved_pg < static_cast<int>(strip_reader_.page_count())) {
+                strip_reader_.jump_to_page(saved_pg);
+                show_toast(tr_fmt("toast.resumed_page", std::to_string(saved_pg + 1)), 2.2);
+            }
+        }
+        sync_topbar();
+    };
+
+    cb.on_toggle_filter = [this]() { toggle_filter_bar(!filter_open_); };
+    cb.on_clear_filter = [this]() { toggle_filter_bar(false); };
+    cb.on_enter_select_mode = [this]() { enter_gallery_select_mode(); };
+    cb.on_batch_copy = [this]() { batch_copy_selected(); };
+    cb.on_batch_favorite = [this]() { batch_favorite_selected(); };
+    cb.on_batch_trash = [this]() { batch_trash_selected(); };
+    cb.on_register_default_app = [this]() {
+        bool ok = platform::register_file_associations();
+        show_toast(ok ? tr("toast.registered_app") : tr("toast.register_app_failed"), 3.8);
+    };
+
+    // Camera / Folder Import callbacks
+    cb.on_open_device_import = [this](const platform::MediaDevice& dev) {
+        open_import_session(platform::device_display_name(dev), dev.mount_path, dev.wpd_device_id);
+    };
+    cb.on_open_folder_import = [this]() {
+        auto picked = platform::pick_folder_dialog("Select Camera / SD Card / Folder to Import");
+        if (!picked) {
+            show_toast(tr("toast.no_import_source"));
+            return;
+        }
+        open_import_session(path_filename_utf8(*picked), *picked);
+    };
+    cb.on_import_select_new = [this]() {
+        gallery_.select_new_only();
+        sync_topbar();
+    };
+    cb.on_import_select_all = [this]() {
+        gallery_.select_all();
+        sync_topbar();
+    };
+    cb.on_import_select_none = [this]() {
+        gallery_.select_none();
+        sync_topbar();
+    };
+    cb.on_import_choose_dest = [this]() {
+        auto picked = platform::pick_folder_dialog("Select Import Destination Folder", default_import_dest());
+        if (!picked) return;
+        import_dest_dir_ = *picked;
+        if (view_state_ == ViewState::Import &&
+            (!import_source_dir_.empty() || !import_wpd_device_id_.empty())) {
+            start_async_import_scan();
+        }
+        sync_topbar();
+        show_toast(tr_fmt("toast.import_dest", path_filename_utf8(import_dest_dir_)));
+    };
+    cb.on_import_toggle_subfolders = [this]() {
+        settings_.import_use_subfolders = !settings_.import_use_subfolders;
+        settings_.save(Settings::default_file_path());
+        sync_topbar();
+    };
+    cb.on_import_set_naming = [this](ImportNaming naming) {
+        settings_.import_naming = naming;
+        settings_.import_use_subfolders = (naming != ImportNaming::Flat);
+        settings_.save(Settings::default_file_path());
+        sync_topbar();
+    };
+    cb.on_import_start = [this]() { start_async_import(); };
+
+    // Lightbox & Everyday actions
+    cb.on_toggle_favorite = [this]() {
+        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+            bool now_fav = favorites_.toggle(mk->file_path);
+            favorites_.save(Favorites::default_file_path());
+            topbar_.set_favorite_active(now_fav);
+            show_toast(now_fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
+        }
+    };
+    cb.on_toggle_info = [this]() {
+        lightbox_.toggle_info();
+        topbar_.set_info_active(lightbox_.info_open());
+    };
+    cb.on_toggle_slideshow = [this]() {
+        if (view_state_ == ViewState::Gallery) {
+            start_slideshow_from_gallery();
+        } else if (view_state_ == ViewState::Lightbox) {
+            bool next = !lightbox_.slideshow_active();
+            lightbox_.set_slideshow(next, static_cast<double>(settings_.slideshow_interval_sec));
+            slideshow_idle_sec_ = 0.0;
+            sync_topbar();
+            show_toast(next ? tr("toast.slideshow_started") : tr("toast.slideshow_stopped"), 2.2);
+        }
+    };
+    cb.on_cycle_slideshow_speed = [this]() {
+        if (settings_.slideshow_interval_sec <= 3) settings_.slideshow_interval_sec = 5;
+        else if (settings_.slideshow_interval_sec <= 5) settings_.slideshow_interval_sec = 8;
+        else settings_.slideshow_interval_sec = 3;
+        lightbox_.set_slideshow_interval(static_cast<double>(settings_.slideshow_interval_sec));
+        settings_.save(Settings::default_file_path());
+        topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
+    };
+    cb.on_copy_image = [this]() {
+        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+            bool ok = platform::copy_image_to_clipboard(mk->file_path);
+            show_toast(ok ? tr("toast.clipboard_copied") : tr("toast.clipboard_unavailable"));
+        }
+    };
+    cb.on_print_image = [this]() {
+        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+            platform::print_image(mk->file_path);
+            show_toast(tr("toast.sent_print"));
+        }
+    };
+    cb.on_save_email_copy = [this]() {
+        fs::path saved = lightbox_.save_email_copy(1920);
+        if (!saved.empty()) {
+            show_toast(tr_fmt("toast.saved_email_copy", path_filename_utf8(saved)), 3.6);
+            monitor_.trigger_now();
+            monitor_dirty_.store(true, std::memory_order_release);
+        } else {
+            show_toast(tr("toast.save_failed"), 3.0);
+        }
+    };
+    cb.on_set_wallpaper = [this]() {
+        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+            bool ok = platform::set_desktop_wallpaper(mk->file_path);
+            show_toast(ok ? tr("toast.wallpaper_set") : tr("toast.wallpaper_failed"), 3.0);
+        }
+    };
+    cb.on_reveal_in_folder = [this]() {
+        if (const MediaKey* mk = lightbox_.current_media()) {
+            platform::reveal_in_file_manager(mk->file_path);
+        }
+    };
+    cb.on_trash_image = [this]() { trash_current_lightbox_image(); };
+
+    // Edit & PhotoEngine callbacks
+    cb.on_rotate_ccw = [this]() { lightbox_.rotate_ccw(); };
+    cb.on_rotate_cw = [this]() { lightbox_.rotate_cw(); };
+    cb.on_toggle_edit = [this]() {
+        bool next = !lightbox_.edit_mode();
+        lightbox_.set_edit_mode(next);
+        topbar_.set_edit_open(next);
+        topbar_.sync_edit_params(lightbox_.edit_params());
+        topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
+        topbar_.set_compare_active(lightbox_.compare_original());
+    };
+    cb.on_reset_zoom = [this]() { lightbox_.reset_zoom(); };
+    cb.on_edit_params_changed = [this](const EditParams& p) { lightbox_.set_edit_params(p, false); };
+    cb.on_edit_commit_history = [this]() { lightbox_.commit_edit_history(); };
+    cb.on_auto_enhance = [this]() {
+        lightbox_.apply_auto_enhance();
+        topbar_.sync_edit_params(lightbox_.edit_params());
+        show_toast(tr("toast.auto_enhanced"), 1.8);
+    };
+    cb.on_select_preset = [this](PhotoPreset preset) {
+        lightbox_.set_preset(preset);
+    };
+    cb.on_undo_edit = [this]() {
+        if (lightbox_.undo_edit()) {
+            topbar_.sync_edit_params(lightbox_.edit_params());
+            show_toast(tr("toast.undo"), 1.2);
+        }
+    };
+    cb.on_redo_edit = [this]() {
+        if (lightbox_.redo_edit()) {
+            topbar_.sync_edit_params(lightbox_.edit_params());
+            show_toast(tr("toast.redo"), 1.2);
+        }
+    };
+    cb.on_toggle_compare = [this]() {
+        bool next = !lightbox_.compare_original();
+        lightbox_.set_compare_original(next);
+        topbar_.set_compare_active(next);
+    };
+    cb.on_toggle_crop = [this]() {
+        lightbox_.set_crop_mode(!lightbox_.crop_mode());
+        topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
+    };
+    cb.on_cycle_crop_aspect = [this]() {
+        lightbox_.cycle_crop_aspect();
+        topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
+    };
+    cb.on_flip_h = [this]() { lightbox_.flip_h(); };
+    cb.on_reset_edits = [this]() {
+        lightbox_.reset_edits();
+        topbar_.sync_edit_params(lightbox_.edit_params());
+        topbar_.set_crop_state(false, lightbox_.crop_aspect_label());
+        topbar_.set_compare_active(false);
+        show_toast(tr("toast.edits_reset"));
+    };
+    cb.on_save_copy = [this]() {
+        fs::path saved = lightbox_.save_edited_copy();
+        if (!saved.empty()) {
+            show_toast(tr_fmt("toast.saved_copy", path_filename_utf8(saved)), 3.8);
+            monitor_.trigger_now();
+            monitor_dirty_.store(true, std::memory_order_release);
+        } else {
+            show_toast(tr("toast.save_failed"), 3.0);
+        }
+    };
+
+    // Strip / comic reader callbacks
+    cb.on_reader_zoom_changed = [this](float z) {
+        strip_reader_.set_zoom(z);
+        settings_.strip_zoom = strip_reader_.zoom();
+        mark_settings_dirty();
+    };
+    cb.on_reader_dim_delta = [this](int delta) { strip_reader_.adjust_dimmer(delta); };
+    cb.on_toggle_reader_direction = [this]() {
+        settings_.strip_direction = (settings_.strip_direction == StripDirection::Vertical)
+                                        ? StripDirection::Horizontal
+                                        : StripDirection::Vertical;
+        const StripDirection eff = effective_strip_direction();
+        strip_reader_.set_direction(eff);
+        settings_.save(Settings::default_file_path());
+        topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
+        const std::string msg =
+            (eff == StripDirection::HorizontalRTL)
+                ? tr("toast.comic_rtl")
+                : (eff == StripDirection::Horizontal
+                       ? tr("toast.comic_horizontal")
+                       : tr("toast.comic_vertical"));
+        show_toast(msg, 2.0);
+    };
+    cb.on_toggle_manga_rtl = [this]() {
+        settings_.strip_manga_rtl = !settings_.strip_manga_rtl;
+        if (view_state_ == ViewState::StripReader &&
+            settings_.strip_direction != StripDirection::Vertical) {
+            strip_reader_.set_direction(effective_strip_direction());
+        }
+        settings_.save(Settings::default_file_path());
+        topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
+                                   settings_.reverse_zoom);
+        show_toast(settings_.strip_manga_rtl ? tr("toast.manga_rtl_on")
+                                             : tr("toast.manga_rtl_off"),
+                   2.2);
+    };
+    cb.on_toggle_reverse_scroll = [this]() {
+        settings_.reverse_scroll = !settings_.reverse_scroll;
+        gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        settings_.save(Settings::default_file_path());
+        topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
+                                   settings_.reverse_zoom);
+        show_toast(settings_.reverse_scroll ? tr("toast.reverse_scroll_on")
+                                            : tr("toast.reverse_scroll_off"),
+                   2.2);
+    };
+    cb.on_toggle_reverse_zoom = [this]() {
+        settings_.reverse_zoom = !settings_.reverse_zoom;
+        gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
+        settings_.save(Settings::default_file_path());
+        topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
+                                   settings_.reverse_zoom);
+        show_toast(settings_.reverse_zoom ? tr("toast.reverse_zoom_on")
+                                          : tr("toast.reverse_zoom_off"),
+                   2.2);
+    };
+    cb.on_prev_chapter = [this]() { open_sibling_chapter(-1); };
+    cb.on_next_chapter = [this]() { open_sibling_chapter(1); };
+    cb.on_cycle_reader_margin = [this]() {
+        static constexpr int kMargins[] = {0, 4, 12, 24, 40};
+        int next = kMargins[0];
+        for (int m : kMargins) {
+            if (m > settings_.strip_page_margin) {
+                next = m;
+                break;
+            }
+        }
+        settings_.strip_page_margin = next;
+        strip_reader_.set_page_margin(next);
+        settings_.save(Settings::default_file_path());
+        topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
+        show_toast(tr_fmt("toast.comic_margin", std::to_string(next)), 2.0);
+    };
+    cb.on_toggle_fullscreen = [this]() { toggle_fullscreen(); };
+    cb.on_window_minimize = [this]() {
+        if (window_) SDL_MinimizeWindow(window_);
+    };
+    cb.on_window_toggle_maximize = [this]() { toggle_maximize(); };
+    cb.on_window_close = [this]() { running_ = false; };
+
+    topbar_.set_callbacks(std::move(cb));
+
+    gallery_.set_on_activate([this](size_t index, const GalleryItem& item) {
+        open_gallery_item(index, item);
+    });
+    gallery_.set_on_tile_size_changed([this](int px) {
+        settings_.thumb_size = px;
+        topbar_.set_thumb_size(px);
+        mark_settings_dirty();
+    });
+    gallery_.set_on_toggle_favorite([this](size_t index, const GalleryItem& item) {
+        bool now_fav = favorites_.toggle(item.path);
+        favorites_.save(Favorites::default_file_path());
+        if (index < gallery_.mutable_items().size()) {
+            gallery_.mutable_items()[index].favorite = now_fav;
+        }
+        int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
+        if (active_root == -3 && !now_fav) {
+            invalidate_scan_cache();
+            reload_gallery(false);
+        } else {
+            sync_topbar();
+        }
+        show_toast(now_fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
+    });
+    gallery_.set_on_selection_changed([this](int /*count*/) {
+        sync_topbar();
+    });
+
+    strip_reader_.set_on_zoom_changed([this](float z) {
+        settings_.strip_zoom = z;
+        topbar_.set_reader_zoom(z);
+        mark_settings_dirty();
+    });
+    strip_reader_.set_on_dimmer_changed([this](int alpha) {
+        if (settings_.remember_light_level) {
+            settings_.strip_dimmer = alpha;
+            mark_settings_dirty();
+        }
+    });
+
+    lightbox_.set_on_changed([this]() {
+        topbar_.set_title(lightbox_.current_title(), lightbox_.current_subtitle());
+        topbar_.sync_edit_params(lightbox_.edit_params());
+        topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
+        topbar_.set_compare_active(lightbox_.compare_original());
+        topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
+        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+            topbar_.set_favorite_active(favorites_.is_favorite(mk->file_path));
+        } else {
+            topbar_.set_favorite_active(false);
+        }
+    });
+    lightbox_.set_on_reveal_folder([](const fs::path& p) {
+        platform::reveal_in_file_manager(p);
+    });
+}
+
+void App::invalidate_scan_cache() {
+    gallery_scan_cache_.clear();
+    LibraryIndex::clear_inspect_cache();
+}
+
+void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
+    if (active_gallery_scan_) {
+        active_gallery_scan_->cancel.store(true, std::memory_order_release);
+        active_gallery_scan_.reset();
+    }
+    if (thumbs_) thumbs_->cancel_pending_view_jobs();
+
+    gallery_select_mode_ = false;
+    gallery_.set_selection_mode(false);
+
+    const int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
+    const bool use_expanded =
+        settings_.expand_folders && !(current_subdir_.empty() && active_root == -3);
+    const bool group_by_date = (!use_expanded && settings_.sort_mode == SortMode::Date);
+    const SortMode sort_mode = settings_.sort_mode;
+    const fs::path subdir = current_subdir_;
+    const std::vector<fs::path> roots = effective_roots();
+    const bool is_favorites = (subdir.empty() && active_root == -3);
+
+    // Cache recent scans so toggling Cards <-> Lines, Name <-> Date, or going Back is instant!
+    std::string cache_key;
+    if (!is_favorites) {
+        cache_key = (use_expanded ? "E|" : "C|");
+        cache_key += (sort_mode == SortMode::Date ? "D|" : "N|");
+        if (!subdir.empty()) {
+            cache_key += "S:" + path_generic_utf8(subdir);
+        } else {
+            for (const auto& r : roots) {
+                cache_key += "R:" + path_generic_utf8(r) + "|";
+            }
+        }
+        auto it = gallery_scan_cache_.find(cache_key);
+        if (it != gallery_scan_cache_.end()) {
+            std::vector<GalleryItem> cached = it->second;
+            for (auto& gi : cached) {
+                if (gi.kind == ItemKind::Image) {
+                    gi.favorite = favorites_.is_favorite(gi.path);
+                }
+            }
+            gallery_.set_use_item_sections(use_expanded);
+            gallery_.set_group_by_date(group_by_date);
+            gallery_all_items_ = std::move(cached);
+            apply_gallery_filter(reset_scroll, restore_scroll_y);
+            sync_topbar();
+            return;
+        }
+    }
+
+    std::vector<fs::path> fav_files;
+    if (is_favorites) {
+        fav_files = favorites_.all_existing();
+    }
+
+    auto job = std::make_shared<GalleryScanJob>();
+    job->reset_scroll = reset_scroll;
+    job->restore_scroll_y = restore_scroll_y;
+    job->start_time_sec = app_time_sec_;
+    job->use_expanded = use_expanded;
+    job->group_by_date = group_by_date;
+    job->cache_key = std::move(cache_key);
+    active_gallery_scan_ = job;
+    sync_topbar();
+
+    std::thread([job, subdir, roots, fav_files = std::move(fav_files),
+                 is_favorites, use_expanded, sort_mode]() {
+        std::vector<GalleryItem> items;
+        if (subdir.empty()) {
+            if (is_favorites) {
+                items = LibraryIndex::scan_file_list(fav_files, sort_mode);
+            } else if (use_expanded) {
+                items = LibraryIndex::scan_roots_expanded(roots, sort_mode);
+            } else {
+                items = LibraryIndex::scan_roots(roots, sort_mode);
+            }
+        } else if (use_expanded) {
+            items = LibraryIndex::scan_directory_expanded(subdir, sort_mode);
+        } else {
+            items = LibraryIndex::scan_directory(subdir, sort_mode);
+        }
+
+        if (!job->cancel.load(std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->items = std::move(items);
+        }
+        job->finished.store(true, std::memory_order_release);
+    }).detach();
+}
+
+void App::queue_background_thumbnails() {
+    if (!thumbs_) return;
+    if (active_prethumb_) {
+        active_prethumb_->cancel.store(true, std::memory_order_release);
+        active_prethumb_.reset();
+    }
+    auto job = std::make_shared<PrethumbJob>();
+    active_prethumb_ = job;
+    auto roots = cli_override_ ? cli_roots_ : settings_.indexed_dirs;
+    std::thread([job, roots = std::move(roots)]() {
+        auto keys = LibraryIndex::collect_background_thumb_keys(roots);
+        if (!job->cancel.load(std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->keys = std::move(keys);
+        }
+        job->finished.store(true, std::memory_order_release);
+    }).detach();
+}
+
+void App::sync_topbar() {
+    topbar_.set_theme_mode(settings_.theme);
+    topbar_.set_sort_mode(settings_.sort_mode);
+    topbar_.set_expand_folders(settings_.expand_folders);
+    topbar_.set_thumb_size(settings_.thumb_size);
+    topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
+    topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
+                               settings_.reverse_zoom);
+    topbar_.set_remember_light_level(settings_.remember_light_level);
+    bool has_imgs = false;
+    for (const auto& gi : gallery_.items()) {
+        if (gi.kind == ItemKind::Image) {
+            has_imgs = true;
+            break;
+        }
+    }
+    topbar_.set_gallery_has_images(has_imgs);
+    topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
+    topbar_.set_roots(cli_override_ ? cli_roots_ : settings_.indexed_dirs,
+                      cli_override_ ? cli_active_root_ : settings_.active_root_index,
+                      cli_override_,
+                      favorites_.count());
+
+    if (view_state_ == ViewState::Gallery) {
+        topbar_.set_edit_open(false);
+        topbar_.set_filter_state(filter_open_, filter_query_, gallery_.items().size(),
+                                 gallery_all_items_.size());
+        if (gallery_select_mode_) {
+            topbar_.set_mode(TopBarMode::GallerySelect);
+            int sel = gallery_.selected_count();
+            topbar_.set_select_count(sel);
+            topbar_.set_title(tr_fmt("select.title", std::to_string(sel)),
+                              tr_fmt("gallery.items_count",
+                                     std::to_string(gallery_.items().size())));
+        } else if (current_subdir_.empty()) {
+            topbar_.set_mode(TopBarMode::GalleryRoot);
+            std::string count_txt = tr_fmt("gallery.items_count",
+                                           std::to_string(gallery_.items().size()));
+            topbar_.set_title("Kujira", count_txt);
+        } else {
+            topbar_.set_mode(TopBarMode::GallerySubdir);
+            std::string sub = tr_fmt("gallery.items_count",
+                                     std::to_string(gallery_.items().size()));
+            topbar_.set_title(path_filename_utf8(current_subdir_), sub);
+        }
+    } else if (view_state_ == ViewState::Import) {
+        topbar_.set_mode(TopBarMode::Import);
+        const bool scanning = active_scan_ && active_scan_->running.load(std::memory_order_acquire);
+        int sel = gallery_.selected_count();
+        int total = static_cast<int>(gallery_.items().size());
+        if (scanning) {
+            int found = std::max(total, active_scan_->found_count.load(std::memory_order_acquire));
+            topbar_.set_title(tr_fmt("menu.import_device", import_source_name_),
+                              tr_fmt("import.scanning_sub", std::to_string(found)));
+            topbar_.set_import_state(sel, default_import_dest(), settings_.import_use_subfolders,
+                                     settings_.import_naming, false, 0, 0, true, app_time_sec_);
+        } else {
+            topbar_.set_title(tr_fmt("menu.import_device", import_source_name_),
+                              tr_fmt("import.selected_sub", std::to_string(sel), std::to_string(total)));
+            topbar_.set_import_state(sel, default_import_dest(), settings_.import_use_subfolders,
+                                     settings_.import_naming, import_running_.load(),
+                                     import_done_.load(), import_total_.load(), false, app_time_sec_);
+        }
+    } else if (view_state_ == ViewState::Lightbox) {
+        topbar_.set_mode(TopBarMode::Lightbox);
+        topbar_.set_title(lightbox_.current_title(), lightbox_.current_subtitle());
+        topbar_.set_edit_open(lightbox_.edit_mode());
+        topbar_.sync_edit_params(lightbox_.edit_params());
+        topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
+        topbar_.set_compare_active(lightbox_.compare_original());
+        topbar_.set_info_active(lightbox_.info_open());
+        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+            topbar_.set_favorite_active(favorites_.is_favorite(mk->file_path));
+        } else {
+            topbar_.set_favorite_active(false);
+        }
+    } else if (view_state_ == ViewState::StripReader) {
+        topbar_.set_mode(TopBarMode::StripReader);
+        topbar_.set_title(strip_reader_.title(), strip_reader_.page_subtitle());
+        topbar_.set_reader_zoom(strip_reader_.zoom());
+        topbar_.set_chapter_nav(strip_chapters_.size() > 1 && strip_chapter_index_ > 0,
+                                strip_chapters_.size() > 1 &&
+                                    strip_chapter_index_ + 1 < strip_chapters_.size());
+    }
+}
+
+void App::open_import_session(const std::string& source_name,
+                              const fs::path& source_dir,
+                              const std::string& wpd_device_id) {
+    if (import_running_.load()) return;
+    saved_gallery_scroll_ = gallery_.scroll_y();
+    import_source_name_ = source_name.empty() ? "Device" : source_name;
+    import_source_dir_ = source_dir;
+    import_wpd_device_id_ = wpd_device_id;
+    import_dest_dir_ = default_import_dest();
+
+    view_state_ = ViewState::Import;
+    gallery_.set_use_item_sections(false);
+    gallery_.set_group_by_date(true);
+    gallery_.set_selection_mode(true);
+    gallery_.set_items({}, true);
+    start_async_import_scan();
+    sync_topbar();
+}
+
+void App::start_async_import_scan() {
+    // Cancel any previous scan without EVER calling .join() on the UI thread!
+    if (active_scan_) {
+        active_scan_->cancel.store(true, std::memory_order_release);
+        active_scan_.reset();
+    }
+    if (thumbs_) thumbs_->cancel_pending_view_jobs();
+
+    auto job = std::make_shared<ScanJob>();
+    active_scan_ = job;
+
+    fs::path src = import_source_dir_;
+    std::string wpd_id = import_wpd_device_id_;
+    fs::path dst = default_import_dest();
+    std::thread([job, src, wpd_id, dst]() {
+        auto progress_cb = [job](int found, const std::string& folder) {
+            job->found_count.store(found, std::memory_order_release);
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->current_folder = folder;
+        };
+        auto batch_cb = [job](std::vector<GalleryItem>&& batch) {
+            if (job->cancel.load(std::memory_order_acquire)) return;
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->batches.push_back(std::move(batch));
+        };
+
+        std::vector<GalleryItem> items;
+        if (!wpd_id.empty()) {
+            items = Importer::scan_wpd_device(wpd_id, dst, progress_cb, &job->cancel, batch_cb);
+        } else {
+            items = Importer::scan_source(src, dst, progress_cb, &job->cancel, batch_cb);
+        }
+        if (!job->cancel.load(std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->results = std::move(items);
+        }
+        job->running.store(false, std::memory_order_release);
+        job->finished.store(true, std::memory_order_release);
+    }).detach();
+}
+
+void App::start_async_import() {
+    if (import_running_.load()) return;
+    int total = gallery_.selected_count();
+    if (total <= 0) return;
+
+    if (import_thread_.joinable()) import_thread_.join();
+
+    auto items_copy = gallery_.items();
+    auto sel_copy = gallery_.selected_flags();
+    fs::path dest = default_import_dest();
+    ImportNaming naming = settings_.import_use_subfolders ? settings_.import_naming : ImportNaming::Flat;
+
+    import_cancel_.store(false, std::memory_order_release);
+    import_finished_.store(false, std::memory_order_release);
+    import_done_.store(0, std::memory_order_release);
+    import_total_.store(total, std::memory_order_release);
+    import_running_.store(true, std::memory_order_release);
+    sync_topbar();
+
+    import_thread_ = std::thread([this, items_copy = std::move(items_copy),
+                                  sel_copy = std::move(sel_copy), dest, naming]() {
+        ImportResult res = Importer::run_import(
+            items_copy, sel_copy, dest, naming,
+            [this](int done, int /*tot*/) {
+                import_done_.store(done, std::memory_order_release);
+            },
+            &import_cancel_);
+        {
+            std::lock_guard<std::mutex> lock(import_result_mutex_);
+            import_result_ = std::move(res);
+        }
+        import_running_.store(false, std::memory_order_release);
+        import_finished_.store(true, std::memory_order_release);
+    });
+}
+
+bool App::poll_devices_if_due(double dt) {
+    bool changed = false;
+    // Pick up results from completed background poll (zero UI blocking)
+    if (active_device_poll_ && active_device_poll_->finished.load(std::memory_order_acquire)) {
+        std::vector<platform::MediaDevice> next;
+        {
+            std::lock_guard<std::mutex> lock(active_device_poll_->mutex);
+            next = std::move(active_device_poll_->devices);
+        }
+        active_device_poll_.reset();
+
+        bool newly_added = false;
+        std::string new_name;
+        for (const auto& d : next) {
+            auto it = std::find_if(detected_devices_.begin(), detected_devices_.end(),
+                                   [&](const platform::MediaDevice& old) { return old.id == d.id; });
+            if (it == detected_devices_.end()) {
+                newly_added = true;
+                new_name = platform::device_display_name(d);
+                break;
+            }
+        }
+
+        if (next.size() != detected_devices_.size() || newly_added) {
+            detected_devices_ = std::move(next);
+            topbar_.set_detected_devices(detected_devices_);
+            changed = true;
+            if (newly_added && app_time_sec_ > 1.5) {
+                show_toast(tr_fmt("toast.camera_detected", new_name), 4.0);
+            }
+        }
+    }
+
+    device_poll_timer_ += dt;
+    if (device_poll_timer_ < 3.5 || active_device_poll_) return changed;
+    if ((active_scan_ && active_scan_->running.load(std::memory_order_acquire)) ||
+        import_running_.load()) {
+        return changed;
+    }
+
+    device_poll_timer_ = 0.0;
+    auto job = std::make_shared<DevicePollJob>();
+    active_device_poll_ = job;
+    std::thread([job]() {
+        auto found = platform::detect_camera_devices();
+        {
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->devices = std::move(found);
+        }
+        job->finished.store(true, std::memory_order_release);
+    }).detach();
+    return changed;
+}
+
+void App::start_slideshow_from_gallery() {
+    std::vector<MediaKey> imgs;
+    for (const auto& gi : gallery_.items()) {
+        if (gi.kind == ItemKind::Image && !gi.previews.empty()) {
+            imgs.push_back(gi.previews[0]);
+        }
+    }
+    if (imgs.empty()) {
+        show_toast(tr("toast.no_slideshow_images"));
+        return;
+    }
+    saved_gallery_scroll_ = gallery_.scroll_y();
+    view_state_ = ViewState::Lightbox;
+    slideshow_idle_sec_ = 0.0;
+    lightbox_.open(std::move(imgs), 0);
+    lightbox_.set_slideshow(true, static_cast<double>(settings_.slideshow_interval_sec));
+    sync_topbar();
+    show_toast(tr("toast.slideshow_started"), 2.8);
+}
+
+void App::trash_current_lightbox_image() {
+    const MediaKey* mk = lightbox_.current_media();
+    if (!mk || mk->is_archive_member()) {
+        show_toast(tr("toast.trash_archive_err"));
+        return;
+    }
+
+    fs::path target = mk->file_path;
+    std::string fname = path_filename_utf8(target);
+    if (!platform::move_to_trash(target)) {
+        show_toast(tr("toast.trash_failed"));
+        return;
+    }
+
+    favorites_.remove(target);
+    favorites_.save(Favorites::default_file_path());
+    if (thumbs_) thumbs_->invalidate(*mk);
+    monitor_.trigger_now();
+    monitor_dirty_.store(true, std::memory_order_release);
+    invalidate_scan_cache();
+
+    if (!lightbox_.remove_current_image()) {
+        view_state_ = ViewState::Gallery;
+        reload_gallery(false, saved_gallery_scroll_);
+    }
+    sync_topbar();
+    show_toast(tr_fmt("toast.trash_moved", fname), 3.0);
+}
+
+void App::open_gallery_item(size_t /*index*/, const GalleryItem& item) {
+    if (item.kind == ItemKind::Image) {
+        std::vector<MediaKey> imgs;
+        size_t start_idx = 0;
+        for (const auto& gi : gallery_.items()) {
+            if (gi.kind == ItemKind::Image && !gi.previews.empty()) {
+                if (gi.path == item.path) start_idx = imgs.size();
+                imgs.push_back(gi.previews[0]);
+            }
+        }
+        if (imgs.empty()) return;
+
+        saved_gallery_scroll_ = gallery_.scroll_y();
+        view_state_ = ViewState::Lightbox;
+        lightbox_.open(std::move(imgs), start_idx);
+        sync_topbar();
+    } else if (item.kind == ItemKind::Directory) {
+        nav_stack_.push_back(NavFrame{current_subdir_, gallery_.scroll_y()});
+        current_subdir_ = item.path;
+        reload_gallery(true);
+    } else if (item.kind == ItemKind::Archive) {
+        open_archive_as_strip(item.path);
+    }
+}
+
+void App::open_folder_as_strip(const fs::path& dir) {
+    auto pages = LibraryIndex::list_directory_images(dir);
+    if (pages.empty()) {
+        show_toast(tr("toast.no_strip_images"));
+        return;
+    }
+    saved_gallery_scroll_ = gallery_.scroll_y();
+    strip_chapters_.clear();
+    strip_chapter_index_ = 0;
+    strip_book_id_ = path_generic_utf8(dir);
+    view_state_ = ViewState::StripReader;
+    strip_reader_.open(path_filename_utf8(dir),
+                       std::move(pages),
+                       settings_.strip_zoom,
+                       settings_.remember_light_level ? settings_.strip_dimmer : 0,
+                       effective_strip_direction(),
+                       settings_.strip_page_margin);
+    int saved_pg = reading_progress_.get_page(strip_book_id_);
+    if (saved_pg > 0 && saved_pg < static_cast<int>(strip_reader_.page_count())) {
+        strip_reader_.jump_to_page(saved_pg);
+        show_toast(tr_fmt("toast.resumed_page", std::to_string(saved_pg + 1)), 2.2);
+    }
+    sync_topbar();
+}
+
+void App::open_archive_as_strip(const fs::path& archive_path_ref) {
+    // Copy by value so clearing strip_chapters_ below never aliases/invalidates the path!
+    const fs::path archive_path = archive_path_ref;
+    auto pages = LibraryIndex::list_archive_images(archive_path);
+    if (pages.empty()) {
+        show_toast(tr("toast.no_archive_images"));
+        return;
+    }
+    if (view_state_ != ViewState::StripReader) {
+        saved_gallery_scroll_ = gallery_.scroll_y();
+    }
+
+    // Discover naturally-sorted sibling comic archives in the same folder for Next/Prev Chapter!
+    strip_chapters_.clear();
+    strip_chapter_index_ = 0;
+    std::error_code ec;
+    fs::path parent = archive_path.parent_path();
+    if (!parent.empty() && fs::is_directory(parent, ec)) {
+        for (const auto& entry :
+             fs::directory_iterator(parent, fs::directory_options::skip_permission_denied, ec)) {
+            std::error_code eec;
+            if (entry.is_regular_file(eec) && is_supported_archive_extension(entry.path())) {
+                strip_chapters_.push_back(entry.path());
+            }
+        }
+        std::sort(strip_chapters_.begin(), strip_chapters_.end(),
+                  [](const fs::path& a, const fs::path& b) {
+                      return natural_less(path_filename_utf8(a), path_filename_utf8(b));
+                  });
+        const std::string target_name = path_filename_utf8(archive_path);
+        for (size_t i = 0; i < strip_chapters_.size(); ++i) {
+            if (path_filename_utf8(strip_chapters_[i]) == target_name) {
+                strip_chapter_index_ = i;
+                break;
+            }
+        }
+    }
+
+    strip_book_id_ = path_generic_utf8(archive_path);
+    view_state_ = ViewState::StripReader;
+    strip_reader_.open(path_stem_utf8(archive_path),
+                       std::move(pages),
+                       settings_.strip_zoom,
+                       settings_.remember_light_level ? settings_.strip_dimmer : 0,
+                       effective_strip_direction(),
+                       settings_.strip_page_margin);
+    int saved_pg = reading_progress_.get_page(strip_book_id_);
+    if (saved_pg > 0 && saved_pg < static_cast<int>(strip_reader_.page_count())) {
+        strip_reader_.jump_to_page(saved_pg);
+        show_toast(tr_fmt("toast.resumed_page", std::to_string(saved_pg + 1)), 2.2);
+    }
+    sync_topbar();
+}
+
+void App::save_current_reading_progress() {
+    if (view_state_ != ViewState::StripReader || strip_book_id_.empty()) return;
+    int page_zero = std::max(0, strip_reader_.current_page_one_based() - 1);
+    // If on the very last page of a multi-page book, reset progress so next read starts fresh
+    if (strip_reader_.page_count() > 2 &&
+        page_zero + 1 >= static_cast<int>(strip_reader_.page_count())) {
+        reading_progress_.clear_book(strip_book_id_);
+    } else {
+        reading_progress_.set_page(strip_book_id_, page_zero);
+    }
+    reading_progress_.save(ReadingProgress::default_file_path());
+}
+
+void App::open_sibling_chapter(int delta) {
+    if (view_state_ != ViewState::StripReader || strip_chapters_.size() <= 1) return;
+    int next_idx = static_cast<int>(strip_chapter_index_) + delta;
+    if (next_idx < 0 || next_idx >= static_cast<int>(strip_chapters_.size())) return;
+    fs::path next_archive = strip_chapters_[static_cast<size_t>(next_idx)];
+    save_current_reading_progress();
+    open_archive_as_strip(next_archive);
+}
+
+void App::toggle_filter_bar(bool open) {
+    filter_open_ = open;
+    if (filter_open_) {
+        SDL_StartTextInput();
+    } else {
+        SDL_StopTextInput();
+        if (!filter_query_.empty()) {
+            filter_query_.clear();
+            apply_gallery_filter(true);
+        }
+    }
+    sync_topbar();
+}
+
+void App::apply_gallery_filter(bool reset_scroll, double restore_scroll_y) {
+    if (filter_query_.empty()) {
+        gallery_.set_items(gallery_all_items_, reset_scroll);
+    } else {
+        std::string needle = filter_query_;
+        std::transform(needle.begin(), needle.end(), needle.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        auto contains_ci = [&needle](const std::string& hay) {
+            if (hay.empty()) return false;
+            std::string low = hay;
+            std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            return low.find(needle) != std::string::npos;
+        };
+        std::vector<GalleryItem> filtered;
+        filtered.reserve(gallery_all_items_.size());
+        for (const auto& it : gallery_all_items_) {
+            if (contains_ci(it.name) || contains_ci(it.section_header)) {
+                filtered.push_back(it);
+                continue;
+            }
+            int64_t ts = it.date_taken > 0 ? it.date_taken : it.mtime;
+            if (ts > 0 && contains_ci(format_month_year(ts))) {
+                filtered.push_back(it);
+            }
+        }
+        gallery_.set_items(std::move(filtered), reset_scroll);
+    }
+    if (gallery_select_mode_) {
+        gallery_.set_selection_mode(true, false);
+    }
+    if (restore_scroll_y >= 0.0) {
+        gallery_.set_scroll_y(restore_scroll_y);
+    }
+    sync_topbar();
+}
+
+void App::enter_gallery_select_mode() {
+    if (view_state_ != ViewState::Gallery) return;
+    gallery_select_mode_ = true;
+    gallery_.set_selection_mode(true, false);
+    sync_topbar();
+}
+
+void App::exit_gallery_select_mode() {
+    gallery_select_mode_ = false;
+    gallery_select_mode_ = false;
+    gallery_.set_selection_mode(false);
+    sync_topbar();
+}
+
+void App::batch_copy_selected() {
+    std::vector<fs::path> chosen;
+    const auto& items = gallery_.items();
+    const auto& flags = gallery_.selected_flags();
+    for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
+        if (flags[i] && items[i].kind == ItemKind::Image) {
+            chosen.push_back(items[i].path);
+        }
+    }
+    if (chosen.empty()) return;
+
+    auto dest = platform::pick_folder_dialog(tr("btn.copy_to", "Copy to..."), default_import_dest());
+    if (!dest) return;
+
+    int copied = 0;
+    std::error_code ec;
+    fs::create_directories(*dest, ec);
+    for (const auto& src : chosen) {
+        std::string fname = path_filename_utf8(src);
+        fs::path out = *dest / utf8_to_path(fname);
+        if (fs::exists(out, ec)) {
+            std::string stem = path_stem_utf8(src);
+            std::string ext = path_to_utf8(src.extension());
+            int n = 2;
+            while (fs::exists(out, ec)) {
+                out = *dest / utf8_to_path(stem + "_" + std::to_string(n++) + ext);
+            }
+        }
+        ec.clear();
+        if (fs::copy_file(src, out, fs::copy_options::none, ec) && !ec) {
+            ++copied;
+        }
+    }
+    exit_gallery_select_mode();
+    monitor_.trigger_now();
+    show_toast(tr_fmt("toast.batch_copied", std::to_string(copied), path_filename_utf8(*dest)), 3.5);
+}
+
+void App::batch_favorite_selected() {
+    const auto& items = gallery_.items();
+    const auto& flags = gallery_.selected_flags();
+    int toggled = 0;
+    for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
+        if (flags[i] && items[i].kind == ItemKind::Image) {
+            if (!favorites_.is_favorite(items[i].path)) {
+                favorites_.toggle(items[i].path);
+            }
+            ++toggled;
+        }
+    }
+    if (toggled > 0) {
+        favorites_.save(Favorites::default_file_path());
+        for (auto& it : gallery_all_items_) {
+            if (it.kind == ItemKind::Image) it.favorite = favorites_.is_favorite(it.path);
+        }
+        for (auto& it : gallery_.mutable_items()) {
+            if (it.kind == ItemKind::Image) it.favorite = favorites_.is_favorite(it.path);
+        }
+        exit_gallery_select_mode();
+        show_toast(tr_fmt("toast.batch_favorited", std::to_string(toggled)), 2.5);
+    }
+}
+
+void App::batch_trash_selected() {
+    const auto& items = gallery_.items();
+    const auto& flags = gallery_.selected_flags();
+    std::vector<GalleryItem> targets;
+    for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
+        if (flags[i] && items[i].kind == ItemKind::Image) {
+            targets.push_back(items[i]);
+        }
+    }
+    if (targets.empty()) return;
+
+    int moved = 0;
+    for (const auto& t : targets) {
+        if (platform::move_to_trash(t.path)) {
+            favorites_.remove(t.path);
+            if (thumbs_ && !t.previews.empty()) thumbs_->invalidate(t.previews[0]);
+            ++moved;
+        }
+    }
+    if (moved > 0) {
+        favorites_.save(Favorites::default_file_path());
+        monitor_.trigger_now();
+        invalidate_scan_cache();
+        double old_y = gallery_.scroll_y();
+        exit_gallery_select_mode();
+        reload_gallery(false, old_y);
+        show_toast(tr_fmt("toast.batch_trashed", std::to_string(moved)), 3.2);
+    } else {
+        show_toast(tr("toast.trash_failed"), 3.0);
+    }
+}
+
+void App::open_dropped_path(const fs::path& raw_path) {
+    std::error_code ec;
+    fs::path p = fs::weakly_canonical(raw_path, ec);
+    if (ec) p = raw_path;
+
+    if (fs::is_directory(p, ec)) {
+        if (view_state_ == ViewState::Lightbox) lightbox_.close();
+        if (view_state_ == ViewState::StripReader) strip_reader_.close();
+        if (view_state_ == ViewState::Import) {
+            if (active_scan_) {
+                active_scan_->cancel.store(true, std::memory_order_release);
+                active_scan_.reset();
+            }
+        }
+        nav_stack_.push_back(NavFrame{current_subdir_, gallery_.scroll_y()});
+        current_subdir_ = p;
+        view_state_ = ViewState::Gallery;
+        reload_gallery(true);
+        return;
+    }
+
+    if (fs::is_regular_file(p, ec)) {
+        if (is_supported_archive_extension(p)) {
+            if (view_state_ == ViewState::Lightbox) lightbox_.close();
+            open_archive_as_strip(p);
+            return;
+        }
+        if (is_supported_image_extension(p)) {
+            if (view_state_ == ViewState::StripReader) strip_reader_.close();
+            auto imgs = LibraryIndex::list_directory_images(p.parent_path());
+            size_t idx = 0;
+            for (size_t i = 0; i < imgs.size(); ++i) {
+                if (imgs[i].file_path == p) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (!imgs.empty()) {
+                saved_gallery_scroll_ = gallery_.scroll_y();
+                view_state_ = ViewState::Lightbox;
+                lightbox_.open(std::move(imgs), idx);
+                sync_topbar();
+            }
+        }
+    }
+}
+
+void App::navigate_back() {
+    if (view_state_ == ViewState::Import) {
+        if (active_scan_) {
+            active_scan_->cancel.store(true, std::memory_order_release);
+            active_scan_.reset();
+        }
+        if (import_running_.load()) {
+            import_cancel_.store(true, std::memory_order_release);
+            show_toast(tr("toast.cancelling_import"));
+            return;
+        }
+        view_state_ = ViewState::Gallery;
+        reload_gallery(false, saved_gallery_scroll_);
+        return;
+    }
+
+    if (view_state_ == ViewState::Lightbox) {
+        if (lightbox_.slideshow_active()) {
+            lightbox_.set_slideshow(false);
+            sync_topbar();
+            return;
+        }
+        if (lightbox_.crop_mode()) {
+            lightbox_.set_crop_mode(false);
+            topbar_.set_crop_state(false, lightbox_.crop_aspect_label());
+            return;
+        }
+        if (lightbox_.edit_mode()) {
+            lightbox_.set_edit_mode(false);
+            topbar_.set_edit_open(false);
+            return;
+        }
+        lightbox_.close();
+        view_state_ = ViewState::Gallery;
+        // Return instantly to the already-loaded gallery (only update favorite badges in-memory;
+        // any saved copy or trashed photo already triggered monitor_dirty_ for an async refresh).
+        for (auto& it : gallery_.mutable_items()) {
+            if (it.kind == ItemKind::Image) {
+                it.favorite = favorites_.is_favorite(it.path);
+            }
+        }
+        gallery_.set_scroll_y(saved_gallery_scroll_);
+        sync_topbar();
+    } else if (view_state_ == ViewState::StripReader) {
+        save_current_reading_progress();
+        strip_reader_.close();
+        strip_chapters_.clear();
+        strip_book_id_.clear();
+        view_state_ = ViewState::Gallery;
+        gallery_.set_scroll_y(saved_gallery_scroll_);
+        sync_topbar();
+    } else if (view_state_ == ViewState::Gallery && gallery_select_mode_) {
+        exit_gallery_select_mode();
+    } else if (!nav_stack_.empty()) {
+        NavFrame prev = nav_stack_.back();
+        nav_stack_.pop_back();
+        current_subdir_ = prev.dir;
+        reload_gallery(true, prev.scroll_y);
+    }
+}
+
+void App::toggle_fullscreen() {
+    is_fullscreen_ = !is_fullscreen_;
+    SDL_SetWindowFullscreen(window_, is_fullscreen_ ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    topbar_.set_fullscreen(is_fullscreen_);
+    slideshow_idle_sec_ = 0.0;
+    if (!is_fullscreen_) {
+        set_cursor_visible(true);
+        slideshow_chrome_hidden_ = false;
+        is_maximized_ = (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0;
+        topbar_.set_maximized(is_maximized_);
+    }
+}
+
+void App::toggle_maximize() {
+    if (!window_) return;
+    if (is_fullscreen_) {
+        toggle_fullscreen();
+    }
+#ifdef _WIN32
+    // On Windows (and Wine), size borderless windows directly to the monitor's usable work area
+    // so maximizing respects the taskbar and never hits Wine WS_POPUP/ShowWindow deadlocks.
+    if (is_maximized_) {
+        is_maximized_ = false;
+        SDL_SetWindowSize(window_, normal_win_w_, normal_win_h_);
+        SDL_SetWindowPosition(window_, normal_win_x_, normal_win_y_);
+    } else {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        SDL_GetWindowPosition(window_, &wx, &wy);
+        SDL_GetWindowSize(window_, &ww, &wh);
+        if (ww >= 640 && wh >= 440) {
+            normal_win_x_ = wx;
+            normal_win_y_ = wy;
+            normal_win_w_ = ww;
+            normal_win_h_ = wh;
+        }
+        int disp = std::max(0, SDL_GetWindowDisplayIndex(window_));
+        SDL_Rect usable{};
+        if (SDL_GetDisplayUsableBounds(disp, &usable) == 0 && usable.w > 0 && usable.h > 0) {
+            is_maximized_ = true;
+            SDL_SetWindowPosition(window_, usable.x, usable.y);
+            SDL_SetWindowSize(window_, usable.w, usable.h);
+        } else {
+            is_maximized_ = true;
+            SDL_MaximizeWindow(window_);
+        }
+    }
+#else
+    if (is_maximized_) {
+        SDL_RestoreWindow(window_);
+        is_maximized_ = false;
+    } else {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        SDL_GetWindowPosition(window_, &wx, &wy);
+        SDL_GetWindowSize(window_, &ww, &wh);
+        if (ww >= 640 && wh >= 440) {
+            normal_win_x_ = wx;
+            normal_win_y_ = wy;
+            normal_win_w_ = ww;
+            normal_win_h_ = wh;
+        }
+        SDL_MaximizeWindow(window_);
+        is_maximized_ = true;
+    }
+#endif
+    topbar_.set_maximized(is_maximized_);
+}
+
+SDL_HitTestResult SDLCALL App::window_hit_test(SDL_Window* win,
+                                               const SDL_Point* area,
+                                               void* data) {
+    auto* self = static_cast<App*>(data);
+    if (!self || !win || !area) return SDL_HITTEST_NORMAL;
+    if (self->is_fullscreen_ || self->topbar_.dropdown_open()) {
+        return SDL_HITTEST_NORMAL;
+    }
+
+    int w = 0, h = 0;
+    SDL_GetWindowSize(win, &w, &h);
+    const int x = area->x;
+    const int y = area->y;
+
+    if (!self->is_maximized_) {
+        constexpr int kEdge = 6;
+        constexpr int kTopEdge = 4;
+        constexpr int kCorner = 10;
+
+        const bool left = (x < kEdge);
+        const bool right = (x >= w - kEdge);
+        const bool top = (y < kTopEdge);
+        const bool bottom = (y >= h - kEdge);
+
+        const bool c_left = (x < kCorner);
+        const bool c_right = (x >= w - kCorner);
+        const bool c_top = (y < kCorner);
+        const bool c_bottom = (y >= h - kCorner);
+
+        if ((top && c_left) || (left && c_top)) return SDL_HITTEST_RESIZE_TOPLEFT;
+        if ((top && c_right) || (right && c_top)) return SDL_HITTEST_RESIZE_TOPRIGHT;
+        if ((bottom && c_left) || (left && c_bottom)) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+        if ((bottom && c_right) || (right && c_bottom)) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+        if (top) return SDL_HITTEST_RESIZE_TOP;
+        if (bottom) return SDL_HITTEST_RESIZE_BOTTOM;
+        if (left) return SDL_HITTEST_RESIZE_LEFT;
+        if (right) return SDL_HITTEST_RESIZE_RIGHT;
+    }
+
+    // Empty TopBar middle space drags the window (on Windows & Wayland via native OS hit-test;
+    // on X11 we handle drag + double-click maximize in-app so double-click is never swallowed)
+    if (!self->use_manual_drag_ && !self->slideshow_chrome_hidden_ &&
+        self->topbar_.is_draggable_point(x, y)) {
+        return SDL_HITTEST_DRAGGABLE;
+    }
+
+    return SDL_HITTEST_NORMAL;
+}
+
+void App::mark_settings_dirty() {
+    settings_dirty_ = true;
+    settings_save_delay_ = 0.4;
+}
+
+void App::flush_settings_if_due(double dt, bool force) {
+    if (!settings_dirty_) return;
+    settings_save_delay_ -= dt;
+    if (force || settings_save_delay_ <= 0.0) {
+        settings_.save(Settings::default_file_path());
+        settings_dirty_ = false;
+        settings_save_delay_ = 0.0;
+    }
+}
+
+void App::show_toast(std::string message, double duration_sec) {
+    toast_text_ = std::move(message);
+    toast_timer_ = duration_sec;
+}
+
+void App::update_cursor(bool hand) {
+    if (hand == using_hand_cursor_) return;
+    using_hand_cursor_ = hand;
+    SDL_SetCursor(hand ? cursor_hand_ : cursor_arrow_);
+}
+
+void App::set_cursor_visible(bool visible) {
+    if (visible == cursor_visible_) return;
+    cursor_visible_ = visible;
+    SDL_ShowCursor(visible ? SDL_ENABLE : SDL_DISABLE);
+}
+
+int App::run() {
+    running_ = true;
+    using clock = std::chrono::steady_clock;
+    auto prev_time = clock::now();
+    bool needs_redraw = true;
+
+    while (running_) {
+        const bool scan_active =
+            (view_state_ == ViewState::Import && active_scan_ &&
+             active_scan_->running.load(std::memory_order_acquire));
+        const bool gallery_scan_active = (view_state_ == ViewState::Gallery && active_gallery_scan_ != nullptr);
+        const bool gallery_whale_visible =
+            gallery_scan_active && (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14);
+        const bool copy_active = import_running_.load(std::memory_order_acquire);
+
+        bool animating = scan_active || gallery_whale_visible || copy_active || (toast_timer_ > 0.0);
+        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+            animating = animating || gallery_.is_animating();
+        } else if (view_state_ == ViewState::Lightbox) {
+            animating = animating || lightbox_.is_animating();
+        } else if (view_state_ == ViewState::StripReader) {
+            animating = animating || strip_reader_.is_animating();
+        }
+
+        bool waiting_io = (thumbs_ && thumbs_->has_active_work()) ||
+                          gallery_scan_active ||
+                          (active_prethumb_ != nullptr) ||
+                          ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+                           gallery_.is_scroll_settling()) ||
+                          (view_state_ == ViewState::Lightbox &&
+                           (lightbox_.is_loading() || lightbox_.slideshow_waiting())) ||
+                          (view_state_ == ViewState::StripReader && strip_reader_.has_pending_pages());
+
+        // Event-driven sleep when idle: drops CPU usage to ~0% instead of spinning every frame!
+        SDL_Event first_event{};
+        bool have_first_event = false;
+        if (!needs_redraw && !animating) {
+            int wait_ms = waiting_io ? 50 : 250;
+            if (SDL_WaitEventTimeout(&first_event, wait_ms) != 0) {
+                have_first_event = true;
+                needs_redraw = true;
+            }
+        }
+
+        auto now = clock::now();
+        double raw_dt = std::chrono::duration<double>(now - prev_time).count();
+        prev_time = now;
+        // Never inflate tiny raw_dt upward; clamp only upper bound for animation stability
+        double dt = std::clamp(raw_dt, 0.0, 0.05);
+        app_time_sec_ += std::clamp(raw_dt, 0.0, 0.5);
+
+        int win_w = 0, win_h = 0;
+        SDL_GetWindowSize(window_, &win_w, &win_h);
+        int out_w = 0, out_h = 0;
+        SDL_GetRendererOutputSize(renderer_, &out_w, &out_h);
+        if (win_w > 0 && win_h > 0 && out_w > 0 && out_h > 0) {
+            SDL_RenderSetScale(renderer_,
+                               static_cast<float>(out_w) / static_cast<float>(win_w),
+                               static_cast<float>(out_h) / static_cast<float>(win_h));
+        }
+        topbar_.layout(win_w, fonts_);
+        const int top_bar_h = slideshow_chrome_hidden_ ? 0 : topbar_.total_height();
+        Rect content_vp{0, top_bar_h, win_w, std::max(1, win_h - top_bar_h)};
+
+        auto process_event = [&](const SDL_Event& e) {
+            needs_redraw = true;
+            if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_KEYDOWN) {
+                slideshow_idle_sec_ = 0.0;
+                if (slideshow_chrome_hidden_) {
+                    slideshow_chrome_hidden_ = false;
+                    set_cursor_visible(true);
+                    content_vp = Rect{0, topbar_.total_height(), win_w,
+                                      std::max(1, win_h - topbar_.total_height())};
+                }
+            }
+            if (e.type == SDL_DROPFILE) {
+                if (e.drop.file) {
+                    fs::path dropped = utf8_to_path(e.drop.file);
+                    SDL_free(e.drop.file);
+                    open_dropped_path(dropped);
+                }
+                return;
+            }
+            if (e.type == SDL_QUIT) {
+                running_ = false;
+                return;
+            }
+            if (e.type == SDL_WINDOWEVENT) {
+                if (e.window.event == SDL_WINDOWEVENT_MAXIMIZED) {
+                    is_maximized_ = true;
+                    topbar_.set_maximized(true);
+                    return;
+                }
+                if (e.window.event == SDL_WINDOWEVENT_RESTORED) {
+                    is_maximized_ = false;
+                    topbar_.set_maximized(false);
+                    return;
+                }
+                if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                    if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
+                    win_drag_pending_ = false;
+                    win_dragging_ = false;
+                    return;
+                }
+                if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                    if (!is_fullscreen_ && !is_maximized_) {
+                        normal_win_w_ = e.window.data1;
+                        normal_win_h_ = e.window.data2;
+                        settings_.window_width = e.window.data1;
+                        settings_.window_height = e.window.data2;
+                    }
+                    topbar_.layout(e.window.data1, fonts_);
+                    int tbh = slideshow_chrome_hidden_ ? 0 : topbar_.total_height();
+                    content_vp = Rect{0, tbh, e.window.data1,
+                                      std::max(1, e.window.data2 - tbh)};
+                    return;
+                }
+            }
+
+            if (e.type == SDL_TEXTINPUT && view_state_ == ViewState::Gallery && filter_open_) {
+                if (e.text.text[0] != '\0') {
+                    filter_query_.append(e.text.text);
+                    apply_gallery_filter(true);
+                }
+                return;
+            }
+            if (e.type == SDL_KEYDOWN) {
+                const bool ctrl = (e.key.keysym.mod & KMOD_CTRL) != 0;
+                if (view_state_ == ViewState::Gallery && ctrl && e.key.keysym.sym == SDLK_f) {
+                    toggle_filter_bar(!filter_open_);
+                    return;
+                }
+                if (view_state_ == ViewState::Gallery && filter_open_) {
+                    if (e.key.keysym.sym == SDLK_ESCAPE) {
+                        toggle_filter_bar(false);
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_BACKSPACE) {
+                        if (!filter_query_.empty()) {
+                            // Erase full UTF-8 codepoint cleanly
+                            while (!filter_query_.empty() &&
+                                   (static_cast<unsigned char>(filter_query_.back()) & 0xC0) == 0x80) {
+                                filter_query_.pop_back();
+                            }
+                            if (!filter_query_.empty()) filter_query_.pop_back();
+                            apply_gallery_filter(true);
+                        }
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) {
+                        return;
+                    }
+                    // Consume unmodified letter keys while typing in filter bar (so F/S don't trigger shortcuts)
+                    if (!ctrl && e.key.keysym.sym >= SDLK_SPACE && e.key.keysym.sym <= SDLK_z) {
+                        return;
+                    }
+                }
+                if (e.key.keysym.sym == SDLK_f || e.key.keysym.sym == SDLK_F11) {
+                    toggle_fullscreen();
+                    return;
+                }
+                if (view_state_ == ViewState::StripReader && !ctrl) {
+                    if (e.key.keysym.sym == SDLK_LEFTBRACKET) {
+                        open_sibling_chapter(-1);
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_RIGHTBRACKET) {
+                        open_sibling_chapter(1);
+                        return;
+                    }
+                }
+                if (e.key.keysym.sym == SDLK_t && ctrl) {
+                    settings_.theme = (settings_.theme == ThemeMode::DarkOcean)
+                                          ? ThemeMode::LightSeaMist
+                                          : ThemeMode::DarkOcean;
+                    topbar_.set_theme_mode(settings_.theme);
+                    settings_.save(Settings::default_file_path());
+                    return;
+                }
+                if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_BACKSPACE) {
+                    if (topbar_.dropdown_open()) {
+                        topbar_.close_dropdown();
+                    } else if (view_state_ != ViewState::Gallery || gallery_select_mode_ ||
+                               !nav_stack_.empty()) {
+                        navigate_back();
+                    } else if (is_fullscreen_) {
+                        toggle_fullscreen();
+                    }
+                    return;
+                }
+                if (view_state_ == ViewState::Gallery && e.key.keysym.sym == SDLK_s && !ctrl) {
+                    start_slideshow_from_gallery();
+                    return;
+                }
+                if (view_state_ == ViewState::Lightbox) {
+                    if (e.key.keysym.sym == SDLK_e && !ctrl) {
+                        bool next = !lightbox_.edit_mode();
+                        lightbox_.set_edit_mode(next);
+                        topbar_.set_edit_open(next);
+                        topbar_.sync_edit_params(lightbox_.edit_params());
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_r && !ctrl) {
+                        lightbox_.rotate_cw();
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_i && !ctrl) {
+                        lightbox_.toggle_info();
+                        topbar_.set_info_active(lightbox_.info_open());
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_s && !ctrl && !lightbox_.edit_mode()) {
+                        bool next = !lightbox_.slideshow_active();
+                        lightbox_.set_slideshow(next, static_cast<double>(settings_.slideshow_interval_sec));
+                        sync_topbar();
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_h && !ctrl) {
+                        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+                            bool fav = favorites_.toggle(mk->file_path);
+                            favorites_.save(Favorites::default_file_path());
+                            topbar_.set_favorite_active(fav);
+                            show_toast(fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
+                        }
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_DELETE && !lightbox_.edit_mode()) {
+                        trash_current_lightbox_image();
+                        return;
+                    }
+                    if (ctrl && e.key.keysym.sym == SDLK_c) {
+                        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+                            bool ok = platform::copy_image_to_clipboard(mk->file_path);
+                            show_toast(ok ? tr("toast.clipboard_copied")
+                                          : tr("toast.clipboard_unavailable"));
+                        }
+                        return;
+                    }
+                    if (ctrl && e.key.keysym.sym == SDLK_p) {
+                        if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+                            platform::print_image(mk->file_path);
+                            show_toast(tr("toast.sent_print"));
+                        }
+                        return;
+                    }
+                }
+            }
+
+            // In-app TopBar window drag & double-click maximize/restore (X11 + Windows/Wine)
+            if (use_manual_drag_ && !slideshow_chrome_hidden_) {
+                if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
+                    topbar_.is_draggable_point(e.button.x, e.button.y)) {
+                    const uint32_t now_ms = SDL_GetTicks();
+                    int gx = 0, gy = 0;
+                    SDL_GetGlobalMouseState(&gx, &gy);
+                    const bool is_dbl =
+                        (topbar_last_click_ms_ != 0 &&
+                         (now_ms - topbar_last_click_ms_) <= 450 &&
+                         std::abs(gx - topbar_last_click_gx_) <= 6 &&
+                         std::abs(gy - topbar_last_click_gy_) <= 6);
+                    if (is_dbl) {
+                        topbar_last_click_ms_ = 0; // Reset immediately so next double-click in same spot works!
+                        if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
+                        win_drag_pending_ = false;
+                        win_dragging_ = false;
+                        toggle_maximize();
+                        return;
+                    }
+                    topbar_last_click_ms_ = now_ms;
+                    topbar_last_click_gx_ = gx;
+                    topbar_last_click_gy_ = gy;
+
+                    // When maximized, single clicks never unmaximize or drag — always require double-click!
+                    if (is_maximized_) {
+                        return;
+                    }
+                    win_drag_pending_ = true;
+                    win_dragging_ = false;
+                    win_drag_start_gx_ = gx;
+                    win_drag_start_gy_ = gy;
+                    SDL_GetWindowPosition(window_, &win_drag_orig_x_, &win_drag_orig_y_);
+                    return;
+                }
+                if (e.type == SDL_MOUSEMOTION && (win_drag_pending_ || win_dragging_)) {
+                    int gx = 0, gy = 0;
+                    SDL_GetGlobalMouseState(&gx, &gy);
+                    int dx = gx - win_drag_start_gx_;
+                    int dy = gy - win_drag_start_gy_;
+                    if (!win_dragging_ && (std::abs(dx) > 4 || std::abs(dy) > 4)) {
+                        win_dragging_ = true;
+                        topbar_last_click_ms_ = 0; // Drag cancels pending double-click
+                        SDL_CaptureMouse(SDL_TRUE);
+                    }
+                    if (win_dragging_) {
+                        SDL_SetWindowPosition(window_, win_drag_orig_x_ + dx, win_drag_orig_y_ + dy);
+                        return;
+                    }
+                }
+                if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
+                    (win_drag_pending_ || win_dragging_)) {
+                    if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
+                    win_drag_pending_ = false;
+                    win_dragging_ = false;
+                    return;
+                }
+            }
+
+            if (!slideshow_chrome_hidden_ && topbar_.handle_event(e)) {
+                return;
+            }
+
+            if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+                gallery_.handle_event(e, content_vp);
+            } else if (view_state_ == ViewState::Lightbox) {
+                lightbox_.handle_event(e, content_vp);
+            } else if (view_state_ == ViewState::StripReader) {
+                strip_reader_.handle_event(e, content_vp);
+            }
+        };
+
+        if (have_first_event) {
+            process_event(first_event);
+        }
+        SDL_Event e;
+        while (running_ && SDL_PollEvent(&e)) {
+            process_event(e);
+        }
+        if (!running_) break;
+
+        // Poll connected cameras / SD cards periodically (non-blocking)
+        if (poll_devices_if_due(std::clamp(raw_dt, 0.001, 0.5))) {
+            needs_redraw = true;
+        }
+
+        // Stream incoming import batches live into GalleryView (deferring only during active scrollbar scrub)
+        if (view_state_ == ViewState::Import && active_scan_ && !gallery_.is_scrollbar_dragging()) {
+            std::deque<std::vector<GalleryItem>> arrived;
+            {
+                std::lock_guard<std::mutex> lock(active_scan_->mutex);
+                arrived.swap(active_scan_->batches);
+            }
+            bool got_any = !arrived.empty();
+            while (!arrived.empty()) {
+                gallery_.append_items(std::move(arrived.front()));
+                arrived.pop_front();
+            }
+            if (got_any || active_scan_->running.load(std::memory_order_acquire)) {
+                sync_topbar();
+                needs_redraw = true;
+            }
+
+            if (active_scan_->finished.load(std::memory_order_acquire)) {
+                std::vector<GalleryItem> scanned;
+                {
+                    std::lock_guard<std::mutex> lock(active_scan_->mutex);
+                    scanned = std::move(active_scan_->results);
+                }
+                active_scan_.reset();
+                gallery_.replace_items_preserving_selection(std::move(scanned));
+                sync_topbar();
+                needs_redraw = true;
+                show_toast(tr_fmt("toast.found_photos",
+                                  std::to_string(gallery_.items().size()),
+                                  std::to_string(gallery_.selected_count())),
+                           3.2);
+            }
+        }
+
+        // Update async import progress & handle completion
+        if (view_state_ == ViewState::Import && import_running_.load()) {
+            sync_topbar();
+            needs_redraw = true;
+        }
+        if (import_finished_.exchange(false, std::memory_order_acq_rel)) {
+            if (import_thread_.joinable()) import_thread_.join();
+            ImportResult res;
+            {
+                std::lock_guard<std::mutex> lock(import_result_mutex_);
+                res = import_result_;
+            }
+            monitor_.trigger_now();
+            invalidate_scan_cache();
+            view_state_ = ViewState::Gallery;
+            if (!res.last_dest_dir.empty() && res.last_dest_dir != default_import_dest()) {
+                nav_stack_.push_back(NavFrame{current_subdir_, saved_gallery_scroll_});
+                current_subdir_ = res.last_dest_dir;
+                reload_gallery(true);
+            } else {
+                reload_gallery(false);
+            }
+            queue_background_thumbnails();
+            std::string msg = tr_fmt("toast.imported_done", std::to_string(res.imported_count));
+            if (res.failed_count > 0) {
+                msg += " (" + std::to_string(res.failed_count) + " failed)";
+            }
+            show_toast(msg, 4.0);
+            needs_redraw = true;
+        }
+
+        // Complete async gallery folder scan (zero UI thread blocking when switching folders!)
+        if (active_gallery_scan_ && active_gallery_scan_->finished.load(std::memory_order_acquire)) {
+            auto done_job = std::move(active_gallery_scan_);
+            std::vector<GalleryItem> scanned;
+            {
+                std::lock_guard<std::mutex> lock(done_job->mutex);
+                scanned = std::move(done_job->items);
+            }
+            if (!done_job->cache_key.empty()) {
+                if (gallery_scan_cache_.size() >= 16) {
+                    gallery_scan_cache_.clear();
+                }
+                gallery_scan_cache_[done_job->cache_key] = scanned;
+            }
+            for (auto& it : scanned) {
+                if (it.kind == ItemKind::Image) {
+                    it.favorite = favorites_.is_favorite(it.path);
+                }
+            }
+            if (view_state_ == ViewState::Gallery) {
+                gallery_.set_use_item_sections(done_job->use_expanded);
+                gallery_.set_group_by_date(done_job->group_by_date);
+                gallery_all_items_ = std::move(scanned);
+                apply_gallery_filter(done_job->reset_scroll, done_job->restore_scroll_y);
+                needs_redraw = true;
+            }
+        }
+
+        // Complete async background pre-thumbnail key collection
+        if (active_prethumb_ && active_prethumb_->finished.load(std::memory_order_acquire)) {
+            auto done_pre = std::move(active_prethumb_);
+            if (thumbs_) {
+                std::vector<MediaKey> keys;
+                {
+                    std::lock_guard<std::mutex> lock(done_pre->mutex);
+                    keys = std::move(done_pre->keys);
+                }
+                thumbs_->queue_background_prethumb(keys);
+            }
+        }
+
+        // Background directory monitor refresh
+        if (view_state_ == ViewState::Gallery &&
+            monitor_dirty_.exchange(false, std::memory_order_acq_rel)) {
+            double old_y = gallery_.scroll_y();
+            invalidate_scan_cache();
+            reload_gallery(false, old_y);
+            queue_background_thumbnails();
+            needs_redraw = true;
+        }
+
+        if (thumbs_ && thumbs_->pump_uploads(renderer_, 4.5) > 0) {
+            needs_redraw = true;
+        }
+
+        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+            if (gallery_.update(dt, content_vp)) needs_redraw = true;
+        } else if (view_state_ == ViewState::Lightbox) {
+            if (lightbox_.update(dt, renderer_)) needs_redraw = true;
+        } else if (view_state_ == ViewState::StripReader) {
+            if (strip_reader_.update(dt, content_vp, renderer_)) {
+                topbar_.set_title(strip_reader_.title(), strip_reader_.page_subtitle());
+                needs_redraw = true;
+            }
+        }
+
+        // Fullscreen slideshow auto-hide: fade out TopBar & cursor after 2.5s idle
+        const bool in_fs_slideshow =
+            (view_state_ == ViewState::Lightbox && lightbox_.slideshow_active() && is_fullscreen_);
+        if (in_fs_slideshow && !topbar_.dropdown_open()) {
+            slideshow_idle_sec_ += std::clamp(raw_dt, 0.0, 0.5);
+            if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= 2.5) {
+                slideshow_chrome_hidden_ = true;
+                set_cursor_visible(false);
+                needs_redraw = true;
+            }
+        } else {
+            slideshow_idle_sec_ = 0.0;
+            if (slideshow_chrome_hidden_) {
+                slideshow_chrome_hidden_ = false;
+                set_cursor_visible(true);
+                needs_redraw = true;
+            }
+        }
+        lightbox_.set_chrome_hidden(slideshow_chrome_hidden_);
+
+        // Flush debounced slider/zoom settings writes after brief idle
+        flush_settings_if_due(std::clamp(raw_dt, 0.0, 0.5), false);
+
+        if (toast_timer_ > 0.0) {
+            toast_timer_ = std::max(0.0, toast_timer_ - dt);
+            needs_redraw = true;
+        }
+
+        // Skip rendering completely when idle — keeps idle CPU at ~0%!
+        if (!needs_redraw) {
+            continue;
+        }
+
+        const int render_top_h = slideshow_chrome_hidden_ ? 0 : topbar_.total_height();
+        content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
+
+        bool hand = !slideshow_chrome_hidden_ && topbar_.wants_hand_cursor();
+        if (!hand) {
+            if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+                hand = gallery_.wants_hand_cursor();
+            } else if (view_state_ == ViewState::Lightbox) {
+                hand = lightbox_.wants_hand_cursor();
+            } else if (view_state_ == ViewState::StripReader) {
+                hand = strip_reader_.wants_hand_cursor();
+            }
+        }
+        update_cursor(hand);
+
+        const ThemePalette& theme = theme_palette(settings_.theme);
+        ui_draw::set_color(renderer_, theme.bg);
+        SDL_RenderClear(renderer_);
+
+        if (view_state_ == ViewState::Gallery && active_gallery_scan_ &&
+            (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14)) {
+            int cx = content_vp.x + content_vp.w / 2;
+            int cy = content_vp.y + content_vp.h / 2 - 20;
+            vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
+                                              theme.accent, theme.text_muted);
+        } else if (view_state_ == ViewState::Import && active_scan_ &&
+            active_scan_->running.load(std::memory_order_acquire) &&
+            gallery_.items().size() < 3) {
+            int cx = content_vp.x + content_vp.w / 2;
+            int cy = content_vp.y + content_vp.h / 2 - 20;
+            vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
+                                              theme.accent, theme.text_muted);
+
+            std::string cur_dir;
+            {
+                std::lock_guard<std::mutex> lock(active_scan_->mutex);
+                cur_dir = active_scan_->current_folder;
+            }
+            std::string line1 = tr_fmt("import.scanning_title", import_source_name_);
+            std::string line2 = tr_fmt("import.scanning_found",
+                                       std::to_string(active_scan_->found_count.load()));
+            if (!cur_dir.empty()) line2 += "  -  " + cur_dir;
+
+            int w1 = 0, h1 = 0, w2 = 0, h2 = 0;
+            fonts_.measure(line1, 17, w1, h1);
+            fonts_.measure(line2, 13, w2, h2);
+            fonts_.draw_text(renderer_, line1, cx - w1 / 2, cy + 62, 17, theme.text);
+            fonts_.draw_text(renderer_, line2, cx - w2 / 2, cy + 88, 13, theme.text_muted);
+        } else if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+            gallery_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
+        } else if (view_state_ == ViewState::Lightbox) {
+            lightbox_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
+        } else if (view_state_ == ViewState::StripReader) {
+            strip_reader_.render(renderer_, content_vp, theme, fonts_);
+        }
+
+        if (!slideshow_chrome_hidden_) {
+            topbar_.layout(win_w, fonts_);
+            topbar_.render(renderer_, theme, fonts_);
+        }
+
+        if (toast_timer_ > 0.0 && !toast_text_.empty()) {
+            int tw = 0, th = 0;
+            fonts_.measure(toast_text_, 14, tw, th);
+            int pw = tw + 28;
+            int ph = th + 14;
+            Rect pill{(win_w - pw) / 2, win_h - ph - 22, pw, ph};
+            uint8_t alpha = static_cast<uint8_t>(std::clamp(toast_timer_ * 1.5, 0.0, 1.0) * 230.0);
+            ui_draw::fill_rounded_rect(renderer_, pill, 9, theme.badge_bg.with_alpha(alpha));
+            ui_draw::draw_rounded_rect(renderer_, pill, 9, theme.accent.with_alpha(alpha));
+            fonts_.draw_text(renderer_, toast_text_, pill.x + 14, pill.y + 7, 14,
+                             theme.badge_text.with_alpha(alpha));
+        }
+
+        if (!is_maximized_ && !is_fullscreen_) {
+            ui_draw::set_color(renderer_, theme.topbar_border);
+            SDL_Rect border{0, 0, win_w, win_h};
+            SDL_RenderDrawRect(renderer_, &border);
+        }
+
+        SDL_RenderPresent(renderer_);
+        needs_redraw = false;
+
+        if (animating) {
+            SDL_Delay(6);
+        }
+    }
+
+    save_current_reading_progress();
+    set_cursor_visible(true);
+    flush_settings_if_due(0.0, true);
+    settings_.save(Settings::default_file_path());
+    return 0;
+}
+
+void App::shutdown() {
+    if (active_scan_) {
+        active_scan_->cancel.store(true, std::memory_order_release);
+        active_scan_.reset();
+    }
+    if (active_gallery_scan_) {
+        active_gallery_scan_->cancel.store(true, std::memory_order_release);
+        active_gallery_scan_.reset();
+    }
+    if (active_prethumb_) {
+        active_prethumb_->cancel.store(true, std::memory_order_release);
+        active_prethumb_.reset();
+    }
+    active_device_poll_.reset();
+    import_cancel_.store(true, std::memory_order_release);
+    if (import_thread_.joinable()) import_thread_.join();
+    monitor_.stop();
+    lightbox_.close();
+    strip_reader_.close();
+    if (thumbs_) {
+        thumbs_->clear_gpu();
+        thumbs_.reset();
+    }
+    fonts_.shutdown();
+
+    if (cursor_arrow_) { SDL_FreeCursor(cursor_arrow_); cursor_arrow_ = nullptr; }
+    if (cursor_hand_)  { SDL_FreeCursor(cursor_hand_);  cursor_hand_ = nullptr; }
+    if (renderer_)     { SDL_DestroyRenderer(renderer_); renderer_ = nullptr; }
+    if (window_)       { SDL_DestroyWindow(window_);     window_ = nullptr; }
+
+    TTF_Quit();
+    IMG_Quit();
+    SDL_Quit();
+}
+
+} // namespace kujira

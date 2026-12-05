@@ -1,0 +1,145 @@
+#pragma once
+
+#include "core/ThreadPool.hpp"
+#include "core/Types.hpp"
+#include "media/ImageOps.hpp"
+#include "ui/ScrollBar.hpp"
+
+#include <SDL2/SDL.h>
+
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace kujira {
+
+class FontManager;
+struct ThemePalette;
+
+// Continuous vertical comic / manga reader preserving gimage.c's ergonomics
+// (natural ordering, smooth wheel & touch scrolling, zoom, dimmer overlay)
+// upgraded with windowed asynchronous page decoding and viewport-anchored zooming.
+class StripReaderView {
+public:
+    using ZoomCallback = std::function<void(float new_zoom)>;
+    using DimmerCallback = std::function<void(int new_dimmer)>;
+
+    StripReaderView();
+    ~StripReaderView();
+
+    StripReaderView(const StripReaderView&) = delete;
+    StripReaderView& operator=(const StripReaderView&) = delete;
+
+    void open(std::string title,
+              std::vector<MediaKey> pages,
+              float initial_zoom = 1.0f,
+              int initial_dimmer = 0,
+              StripDirection initial_direction = StripDirection::Vertical,
+              int initial_page_margin = 4);
+    void close();
+
+    const std::string& title() const noexcept { return title_; }
+    size_t page_count() const noexcept { return pages_.size(); }
+    int current_page_one_based() const noexcept { return current_page_ + 1; }
+    std::string page_subtitle() const;
+
+    void set_direction(StripDirection dir);
+    StripDirection direction() const noexcept { return direction_; }
+    bool is_horizontal() const noexcept {
+        return direction_ == StripDirection::Horizontal ||
+               direction_ == StripDirection::HorizontalRTL;
+    }
+
+    void set_page_margin(int margin_px);
+    int page_margin() const noexcept { return page_margin_; }
+    void set_scroll_options(bool reverse_scroll, bool reverse_zoom) noexcept {
+        reverse_scroll_ = reverse_scroll;
+        reverse_zoom_ = reverse_zoom;
+    }
+    void jump_to_page(int zero_based_page);
+
+    // Anchored zoom: keeps the current image/panel pinned at anchor_pos_in_vp
+    // (Y in Vertical mode, X in Horizontal mode; viewport center if < 0).
+    void set_zoom(float z, const Rect& viewport, double anchor_pos_in_vp = -1.0, bool notify = false);
+    void set_zoom(float z);
+    float zoom() const noexcept { return static_cast<float>(zoom_); }
+
+    void set_dimmer(int alpha, bool notify = false) noexcept;
+    void adjust_dimmer(int delta) noexcept;
+    int dimmer_alpha() const noexcept { return dimmer_alpha_; }
+
+    void set_on_zoom_changed(ZoomCallback cb) { on_zoom_changed_ = std::move(cb); }
+    void set_on_dimmer_changed(DimmerCallback cb) { on_dimmer_changed_ = std::move(cb); }
+
+    bool handle_event(const SDL_Event& e, const Rect& viewport);
+    bool update(double dt_seconds, const Rect& viewport, SDL_Renderer* r);
+    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 1.0; }
+    bool has_pending_pages() const;
+    bool wants_hand_cursor() const noexcept;
+
+    void render(SDL_Renderer* r,
+                const Rect& viewport,
+                const ThemePalette& theme,
+                FontManager& fonts);
+
+private:
+    struct PageSlot {
+        MediaKey key;
+        SDL_Texture* texture = nullptr;
+        int w = 900;
+        int h = 1350;
+        bool has_real_dims = false;
+        bool queued = false;
+        bool failed = false;
+    };
+
+    struct DecodedPage {
+        size_t index = 0;
+        uint64_t session = 0;
+        SurfacePtr surface;
+    };
+
+    double base_page_width(const Rect& viewport) const noexcept;
+    double base_page_height(const Rect& viewport) const noexcept;
+    double page_height_at(size_t index, const Rect& viewport, double z) const noexcept;
+    double page_width_at(size_t index, const Rect& viewport, double z) const noexcept;
+    double page_top_at(size_t index, const Rect& viewport, double z) const noexcept;
+    double page_left_at(size_t index, const Rect& viewport, double z) const noexcept;
+    double compute_total_height(const Rect& viewport) const noexcept;
+    double compute_total_width(const Rect& viewport) const noexcept;
+    void clamp_scroll(const Rect& viewport) noexcept;
+    int pump_decoded_pages(SDL_Renderer* r, const Rect& viewport);
+
+    std::string title_;
+    std::vector<PageSlot> pages_;
+
+    mutable std::mutex mutex_;
+    std::deque<DecodedPage> ready_;
+    uint64_t session_id_ = 1;
+
+    StripDirection direction_ = StripDirection::Vertical;
+    int page_margin_ = 4;
+    double scroll_x_ = 0.0;
+    double scroll_y_ = 0.0;
+    double scroll_vel_ = 0.0;
+    double zoom_ = 1.0;
+    int dimmer_alpha_ = 0; // 0 = bright (no dimming), up to 210
+    int current_page_ = 0;
+    bool reverse_scroll_ = false;
+    bool reverse_zoom_ = false;
+    bool pan_dragging_ = false;
+    int pan_last_x_ = 0;
+    int pan_last_y_ = 0;
+    Rect last_viewport_{0, 54, 1280, 786};
+    ScrollBar scrollbar_;
+
+    ZoomCallback on_zoom_changed_;
+    DimmerCallback on_dimmer_changed_;
+
+    // Declared LAST so worker threads always stop & join before mutex_/ready_ destroy!
+    ThreadPool pool_;
+};
+
+} // namespace kujira

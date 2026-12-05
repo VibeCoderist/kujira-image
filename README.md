@@ -1,0 +1,220 @@
+# Kujira Image
+
+**A calm, fast photo gallery, comic (`.cbz`) reader, and everyday photo studio for Windows and Linux.**
+Completely offline, lightweight, open source (MIT), and written in C++20 with SDL2 — with a subtle
+ocean / whale theme.
+
+**[Website](https://vibecoderist.github.io/kujira-image/)** · **[Download latest release](https://github.com/VibeCoderist/kujira-image/releases/latest)**
+
+| Platform | Download |
+|---|---|
+| Windows (64-bit, portable `.zip`) | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
+| Linux (64-bit, portable `.tar.gz`) | [`KujiraImage-linux-x86_64.tar.gz`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz) |
+| Linux (Snap, Ubuntu 22.04+) | [`kujira-image_0.3.0_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.0_amd64.snap) |
+
+No installer, no account, no telemetry. Unzip/untar and run.
+
+## Contents
+
+- [Features](#features)
+- [Running](#running)
+- [Building on Linux](#building-on-linux)
+- [Building on Windows](#building-on-windows)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Project layout](#project-layout)
+- [License](#license)
+
+## Features
+
+### Frameless, single-bar interface
+- Custom borderless window on Linux and Windows with integrated minimize / maximize-restore / close
+  controls, 8-way edge and corner resizing, drag-to-move on empty top-bar space, and double-click to
+  maximize/restore.
+- **Dark Ocean** and **Light Sea Mist** themes (`Ctrl+T`), remembered between runs.
+
+### Fast photo & comic gallery
+- Aspect-preserving photo grid with smooth momentum scrolling and `Ctrl + Scroll` zooming.
+- **Card mode** shows folders and `.cbz` archives as 2×2 preview collages with item counts.
+- **Expanded / Split mode** unfolds folders inline under clean date / folder headers, including
+  nested `.cbz` series folders and folders-of-folders.
+- Date timelines from EXIF `DateTimeOriginal` (fast header parsing + persistent cache), a floating
+  timeline date pill while scrubbing the scrollbar, and a persistent LRU-pruned disk thumbnail cache.
+- Favorites (`♥`), live inline search (`Ctrl+F`), and multi-select batch mode
+  (copy to / favorite / trash).
+- Native folder pickers: Windows `IFileOpenDialog`; Linux GTK3 `GtkFileChooserDialog`,
+  `portable-file-dialogs` (`zenity` / `kdialog` / `matedialog` / `qarma` / `yad`), and `tkinter`
+  fallback.
+
+### Comic / strip reader (`.cbz`, `.zip` & folder mode)
+- Folders open in the gallery by default with an always-available **Comic** button; `.cbz`/`.zip`
+  files open straight in the reader.
+- Vertical and horizontal reading modes, configurable page margin (`0–40 px`), page-anchored zoom,
+  `Light-` / `Light+` dimmer overlay, and automatic reading-progress resume.
+- `< Ch` / `Ch >` (`[` / `]`) sibling chapter navigation.
+- Specialist settings live in `≡ → < Comic & Scroll`: page margin, manga mode (right-to-left),
+  reverse scroll direction, and an independent reverse-zoom direction.
+
+### Lightbox & Kujira PhotoEngine
+- Smooth zoom/pan, EXIF info popover (`I`), fullscreen crossfade slideshow (`S`), copy to clipboard
+  (`Ctrl+C`), print (`Ctrl+P`), save an email-sized copy (1920 px), set desktop wallpaper, and safe
+  move to trash (`Del`).
+- Non-destructive **Edit Studio**: brightness, contrast, saturation, warmth, auto-enhance, crop,
+  compare original (hold `Space`), plus `More v` exposure / shadows / highlights / sharpen /
+  vignette / horizon straighten, 6 presets, rotate/flip, and undo/redo.
+
+### Camera, phone & SD card import
+- Auto-detects removable SD drives, native Windows Portable Devices (WPD / MTP / PTP) on Windows,
+  and GVFS mounts on Linux.
+- Streams photos into the gallery grid as they are found, auto-excludes already-imported items, and
+  can organize imports into date subfolders (`YYYY-MM-DD`, `YYYY-MM`, `YYYY/YYYY-MM-DD`).
+
+### Six languages, first-launch auto-detect
+English (`en`), Norsk bokmål (`nb`), Svenska (`sv`), Deutsch (`de`), Français (`fr`) and Español
+(`es`) in `assets/lang/*.lang`, plus one-click, user-level Windows “Open With” / Default Apps
+registration (no administrator rights required).
+
+## Running
+
+Point Kujira at a folder, a `.cbz` archive, or an image:
+
+```bash
+kujira /path/to/photos
+kujira /path/to/comic.cbz
+kujira /path/to/photo.jpg
+```
+
+With no arguments it opens your configured / default Pictures folder. On Windows, drop a folder or
+file onto `kujira.exe`, or use “Open With”.
+
+### Linux release archive
+
+```bash
+tar xzf KujiraImage-linux-x86_64.tar.gz
+cd KujiraImage-linux-x86_64
+./kujira            # or ./install-desktop.sh for a menu entry
+```
+
+The portable archive is built on Ubuntu 22.04 and bundles its runtime libraries, so it runs on
+Ubuntu 22.04+ and other current distributions without installing SDL2.
+
+### Snap
+
+```bash
+sudo snap install --dangerous kujira-image_0.3.0_amd64.snap
+```
+
+The snap uses classic confinement so it can open any photo folder and removable media.
+
+## Building on Linux
+
+Dependencies: CMake ≥ 3.20, Ninja, a C++20 compiler, and SDL2 development packages.
+
+```bash
+sudo apt install cmake ninja-build g++ libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+./build/kujira
+```
+
+`miniz` is vendored in `third_party/miniz/`; no external zip library is required.
+
+### Tests
+
+The unit tests are fully self-contained: `tests/test_fixtures.cpp` generates a small synthetic media
+library (JPEGs with EXIF dates, WebP folders and `.cbz` archives) in the OS temp directory, so
+`ctest` passes on a fresh clone without any sample photos.
+
+### Packaging
+
+```bash
+./packaging/package-linux.sh build          # KujiraImage-linux-x86_64.tar.gz in dist/
+./packaging/package-windows.sh build-win64  # KujiraImage-win64.zip in dist/
+```
+
+## Building on Windows
+
+### Option A: MSVC + vcpkg (recommended)
+
+```powershell
+vcpkg install sdl2 sdl2-image[libjpeg-turbo,libwebp] sdl2-ttf
+cmake -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DKUJIRA_WIN32_GUI=ON
+cmake --build build --config Release
+```
+
+vcpkg copies the required DLLs next to `kujira.exe`; add `lang\` and `fonts\` from the build output
+when distributing.
+
+### Option B: MSYS2 (MinGW-w64)
+
+```bash
+pacman -S mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gcc \
+          mingw-w64-x86_64-SDL2 mingw-w64-x86_64-SDL2_image mingw-w64-x86_64-SDL2_ttf
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKUJIRA_WIN32_GUI=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+### Option C: cross-compile from Linux (MinGW-w64 + Wine)
+
+1. Install `mingw-w64` and Wine.
+2. Download the official `SDL2-devel-*-mingw.tar.gz`, `SDL2_image-devel-*-mingw.tar.gz` and
+   `SDL2_ttf-devel-*-mingw.tar.gz` archives from the SDL GitHub releases and extract their
+   `x86_64-w64-mingw32/` trees into one prefix, e.g. `third_party/win64-deps/prefix/`
+   (git-ignored).
+3. Configure and build:
+
+   ```bash
+   cmake -B build-win64 -G Ninja \
+     -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake \
+     -DCMAKE_PREFIX_PATH=$(pwd)/third_party/win64-deps/prefix \
+     -DCMAKE_BUILD_TYPE=Release -DKUJIRA_WIN32_GUI=ON
+   cmake --build build-win64
+   WINEPREFIX=~/.wine SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+     /usr/lib/wine/wine64 build-win64/tests/kujira_tests.exe
+   ./packaging/package-windows.sh build-win64
+   ```
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| Wheel / `↑` `↓` / `Space` | Scroll gallery or comic strip |
+| `Ctrl` + Wheel | Zoom gallery tiles or comic strip (anchored) |
+| Wheel *(Lightbox)* | Zoom toward the cursor |
+| `←` `→` *(Lightbox)* | Previous / next photo |
+| `E` / `R` / `I` / `H` *(Lightbox)* | Edit / Rotate / Info / Favorite |
+| `S` *(Lightbox)* | Start / stop slideshow |
+| `Ctrl+Z` / `Ctrl+Y` *(Edit)* | Undo / redo |
+| Hold `Space` *(Edit)* | Compare with original |
+| `Ctrl+C` / `Ctrl+P` / `Del` | Copy / print / move to trash |
+| `+` / `-` *(Reader)* | Night-reading dimmer |
+| `[` / `]` *(Reader)* | Previous / next chapter |
+| `Ctrl+F` | Search / filter the gallery |
+| `F` / `F11` | Fullscreen |
+| `Ctrl+T` | Dark Ocean / Light Sea Mist |
+| `Esc` / `Backspace` | Back / close edit or crop mode |
+
+## Project layout
+
+```
+src/
+  app/          application loop & state
+  core/         settings, i18n, favorites, reading progress, natural sort, threads
+  index/        library scanning, zip archives, importer, directory monitor
+  media/        EXIF, image ops, photo engine, thumbnail cache
+  platform/     Linux / Windows native integration (pickers, WPD, trash, wallpaper)
+  ui/           theme, fonts, vector icons, widgets, top bar
+  views/        gallery, lightbox, strip/comic reader
+assets/         language files, Liberation Sans fallback font, Windows icon/manifest
+tests/          self-contained unit tests + synthetic fixture generator
+packaging/      release packaging scripts
+snap/           snapcraft recipe
+docs/           static website (GitHub Pages)
+```
+
+## License
+
+Kujira Image is released under the [MIT License](LICENSE).
+Bundled and linked third-party components are documented in
+[`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).

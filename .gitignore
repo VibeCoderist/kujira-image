@@ -1,0 +1,38 @@
+# Build outputs
+build/
+build-*/
+dist/
+out/
+cmake-build-*/
+
+# Local packaging / release staging
+release/
+package/
+*.tar.gz
+*.zip
+*.snap
+*.AppImage
+parts/
+prime/
+stage/
+snap/.snapcraft/
+
+# Vendored prebuilt Windows dependency blobs (fetch/build them locally, see README)
+third_party/win64-deps/
+
+# Local sample media & notes (copyrighted / personal — never publish)
+pics/
+Screenshot_*.png
+PUBLISH_AND_WEBSITE_PROMPT.md
+
+# Tooling & OS noise
+.cache/
+.cache*/
+compile_commands.json
+*.user
+*.log
+.env
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

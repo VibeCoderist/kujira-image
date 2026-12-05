@@ -1,0 +1,797 @@
+#include "views/StripReaderView.hpp"
+#include "core/I18n.hpp"
+#include "ui/FontManager.hpp"
+#include "ui/Theme.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace kujira {
+
+StripReaderView::StripReaderView() : pool_(2) {
+    scrollbar_.set_on_scroll([this](double pos) {
+        if (direction_ == StripDirection::HorizontalRTL) {
+            double max_x = std::max(0.0, compute_total_width(last_viewport_) - last_viewport_.w);
+            scroll_x_ = std::clamp(max_x - pos, 0.0, max_x);
+        } else if (direction_ == StripDirection::Horizontal) {
+            scroll_x_ = pos;
+        } else {
+            scroll_y_ = pos;
+        }
+        scroll_vel_ = 0.0;
+    });
+}
+
+StripReaderView::~StripReaderView() {
+    pool_.shutdown();
+    close();
+}
+
+void StripReaderView::open(std::string title,
+                           std::vector<MediaKey> pages,
+                           float initial_zoom,
+                           int initial_dimmer,
+                           StripDirection initial_direction,
+                           int initial_page_margin) {
+    close();
+    title_ = std::move(title);
+    pages_.reserve(pages.size());
+    for (auto& mk : pages) {
+        PageSlot slot;
+        slot.key = std::move(mk);
+        pages_.push_back(std::move(slot));
+    }
+    direction_ = initial_direction;
+    page_margin_ = std::clamp(initial_page_margin, 0, 120);
+    scrollbar_.set_horizontal(is_horizontal());
+    scroll_x_ = 0.0;
+    scroll_y_ = 0.0;
+    scroll_vel_ = 0.0;
+    pan_dragging_ = false;
+    zoom_ = std::clamp(static_cast<double>(initial_zoom), 0.4, 2.5);
+    dimmer_alpha_ = std::clamp(initial_dimmer, 0, 210);
+    current_page_ = 0;
+}
+
+void StripReaderView::close() {
+    ++session_id_;
+    pool_.bump_generation();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ready_.clear();
+    }
+    for (auto& p : pages_) {
+        if (p.texture) {
+            SDL_DestroyTexture(p.texture);
+            p.texture = nullptr;
+        }
+    }
+    pages_.clear();
+    title_.clear();
+    current_page_ = 0;
+    pan_dragging_ = false;
+}
+
+void StripReaderView::set_direction(StripDirection dir) {
+    if (direction_ == dir) return;
+    int keep_page = std::clamp(current_page_, 0, std::max(0, static_cast<int>(pages_.size()) - 1));
+    direction_ = dir;
+    scrollbar_.set_horizontal(is_horizontal());
+    scroll_vel_ = 0.0;
+    pan_dragging_ = false;
+    jump_to_page(keep_page);
+}
+
+void StripReaderView::jump_to_page(int zero_based_page) {
+    if (pages_.empty()) {
+        scroll_x_ = 0.0;
+        scroll_y_ = 0.0;
+        current_page_ = 0;
+        return;
+    }
+    int idx_i = std::clamp(zero_based_page, 0, static_cast<int>(pages_.size()) - 1);
+    size_t idx = static_cast<size_t>(idx_i);
+    current_page_ = idx_i;
+    scroll_vel_ = 0.0;
+
+    if (is_horizontal()) {
+        scroll_y_ = 0.0;
+        double dist = page_left_at(idx, last_viewport_, zoom_);
+        double pw = page_width_at(idx, last_viewport_, zoom_);
+        scroll_x_ = dist + pw * 0.5 - last_viewport_.w * 0.35;
+    } else {
+        scroll_x_ = 0.0;
+        double top = page_top_at(idx, last_viewport_, zoom_);
+        double ph = page_height_at(idx, last_viewport_, zoom_);
+        scroll_y_ = top + ph * 0.5 - last_viewport_.h * 0.35;
+    }
+    clamp_scroll(last_viewport_);
+}
+
+void StripReaderView::set_page_margin(int margin_px) {
+    int clamped = std::clamp(margin_px, 0, 120);
+    if (clamped == page_margin_) return;
+    int keep_page = std::clamp(current_page_, 0, std::max(0, static_cast<int>(pages_.size()) - 1));
+    double old_start = 0.0;
+    if (!pages_.empty()) {
+        old_start = is_horizontal()
+                        ? page_left_at(static_cast<size_t>(keep_page), last_viewport_, zoom_)
+                        : page_top_at(static_cast<size_t>(keep_page), last_viewport_, zoom_);
+    }
+    page_margin_ = clamped;
+    if (!pages_.empty()) {
+        double new_start = is_horizontal()
+                               ? page_left_at(static_cast<size_t>(keep_page), last_viewport_, zoom_)
+                               : page_top_at(static_cast<size_t>(keep_page), last_viewport_, zoom_);
+        if (is_horizontal()) {
+            scroll_x_ += (new_start - old_start);
+        } else {
+            scroll_y_ += (new_start - old_start);
+        }
+        clamp_scroll(last_viewport_);
+    }
+}
+
+std::string StripReaderView::page_subtitle() const {
+    if (pages_.empty()) return "0 / 0";
+    return tr_fmt("strip.page", std::to_string(current_page_ + 1), std::to_string(pages_.size()));
+}
+
+double StripReaderView::base_page_width(const Rect& viewport) const noexcept {
+    return std::min(static_cast<double>(std::max(320, viewport.w - 32)), 980.0);
+}
+
+double StripReaderView::base_page_height(const Rect& viewport) const noexcept {
+    return static_cast<double>(std::max(240, viewport.h - 28));
+}
+
+double StripReaderView::page_height_at(size_t index, const Rect& viewport, double z) const noexcept {
+    if (index >= pages_.size()) return 0.0;
+    const auto& p = pages_[index];
+    const double bw = base_page_width(viewport) * z;
+    return bw * (static_cast<double>(p.h) / static_cast<double>(std::max(1, p.w)));
+}
+
+double StripReaderView::page_width_at(size_t index, const Rect& viewport, double z) const noexcept {
+    if (index >= pages_.size()) return 0.0;
+    const auto& p = pages_[index];
+    const double bh = base_page_height(viewport) * z;
+    return bh * (static_cast<double>(p.w) / static_cast<double>(std::max(1, p.h)));
+}
+
+double StripReaderView::page_top_at(size_t index, const Rect& viewport, double z) const noexcept {
+    double cur_y = 12.0;
+    const double gap = static_cast<double>(page_margin_);
+    const size_t lim = std::min(index, pages_.size());
+    for (size_t i = 0; i < lim; ++i) {
+        cur_y += page_height_at(i, viewport, z) + gap;
+    }
+    return cur_y;
+}
+
+double StripReaderView::page_left_at(size_t index, const Rect& viewport, double z) const noexcept {
+    double cur_x = 12.0;
+    const double gap = static_cast<double>(page_margin_);
+    const size_t lim = std::min(index, pages_.size());
+    for (size_t i = 0; i < lim; ++i) {
+        cur_x += page_width_at(i, viewport, z) + gap;
+    }
+    return cur_x;
+}
+
+void StripReaderView::set_zoom(float z) {
+    set_zoom(z, last_viewport_, -1.0, false);
+}
+
+void StripReaderView::set_zoom(float z, const Rect& viewport, double anchor_pos_in_vp, bool notify) {
+    const double new_zoom = std::clamp(static_cast<double>(z), 0.4, 2.5);
+    const double old_zoom = zoom_;
+    if (std::abs(new_zoom - old_zoom) < 1e-5) return;
+
+    if (pages_.empty()) {
+        zoom_ = new_zoom;
+        if (notify && on_zoom_changed_) on_zoom_changed_(static_cast<float>(zoom_));
+        return;
+    }
+
+    const double gap = static_cast<double>(page_margin_);
+
+    if (is_horizontal()) {
+        const double raw_ax = (anchor_pos_in_vp >= 0.0)
+                                  ? std::clamp(anchor_pos_in_vp, 0.0, static_cast<double>(std::max(1, viewport.w)))
+                                  : static_cast<double>(viewport.w) * 0.5;
+        const double ax = (direction_ == StripDirection::HorizontalRTL)
+                              ? (static_cast<double>(viewport.w) - raw_ax)
+                              : raw_ax;
+        const double doc_x = scroll_x_ + ax;
+
+        size_t anchor_idx = pages_.size() - 1;
+        double anchor_frac = 1.0;
+        double cur_x = 12.0;
+        for (size_t i = 0; i < pages_.size(); ++i) {
+            double pw = page_width_at(i, viewport, old_zoom);
+            if (doc_x < cur_x + pw + gap || i + 1 == pages_.size()) {
+                anchor_idx = i;
+                anchor_frac = (doc_x - cur_x) / std::max(1.0, pw);
+                break;
+            }
+            cur_x += pw + gap;
+        }
+
+        zoom_ = new_zoom;
+        const double new_left = page_left_at(anchor_idx, viewport, new_zoom);
+        const double new_pw = page_width_at(anchor_idx, viewport, new_zoom);
+        scroll_x_ = new_left + anchor_frac * new_pw - ax;
+        scroll_y_ *= (new_zoom / old_zoom);
+        scroll_vel_ = 0.0;
+        clamp_scroll(viewport);
+    } else {
+        const double ay = (anchor_pos_in_vp >= 0.0)
+                              ? std::clamp(anchor_pos_in_vp, 0.0, static_cast<double>(std::max(1, viewport.h)))
+                              : static_cast<double>(viewport.h) * 0.5;
+        const double doc_y = scroll_y_ + ay;
+
+        size_t anchor_idx = pages_.size() - 1;
+        double anchor_frac = 1.0;
+        double cur_y = 12.0;
+        for (size_t i = 0; i < pages_.size(); ++i) {
+            double ph = page_height_at(i, viewport, old_zoom);
+            if (doc_y < cur_y + ph + gap || i + 1 == pages_.size()) {
+                anchor_idx = i;
+                anchor_frac = (doc_y - cur_y) / std::max(1.0, ph);
+                break;
+            }
+            cur_y += ph + gap;
+        }
+
+        zoom_ = new_zoom;
+        const double new_top = page_top_at(anchor_idx, viewport, new_zoom);
+        const double new_ph = page_height_at(anchor_idx, viewport, new_zoom);
+        scroll_y_ = new_top + anchor_frac * new_ph - ay;
+        scroll_x_ *= (new_zoom / old_zoom);
+        scroll_vel_ = 0.0;
+        clamp_scroll(viewport);
+    }
+
+    if (notify && on_zoom_changed_) {
+        on_zoom_changed_(static_cast<float>(zoom_));
+    }
+}
+
+void StripReaderView::set_dimmer(int alpha, bool notify) noexcept {
+    int clamped = std::clamp(alpha, 0, 210);
+    if (clamped != dimmer_alpha_) {
+        dimmer_alpha_ = clamped;
+        if (notify && on_dimmer_changed_) on_dimmer_changed_(dimmer_alpha_);
+    }
+}
+
+void StripReaderView::adjust_dimmer(int delta) noexcept {
+    set_dimmer(dimmer_alpha_ + delta, true);
+}
+
+double StripReaderView::compute_total_height(const Rect& viewport) const noexcept {
+    const double bw = base_page_width(viewport) * zoom_;
+    const double gap = static_cast<double>(page_margin_);
+    double total = 12.0;
+    for (size_t i = 0; i < pages_.size(); ++i) {
+        const auto& p = pages_[i];
+        double aspect = static_cast<double>(p.h) / static_cast<double>(std::max(1, p.w));
+        total += bw * aspect;
+        if (i + 1 < pages_.size()) total += gap;
+    }
+    return total + 12.0;
+}
+
+double StripReaderView::compute_total_width(const Rect& viewport) const noexcept {
+    const double bh = base_page_height(viewport) * zoom_;
+    const double gap = static_cast<double>(page_margin_);
+    double total = 12.0;
+    for (size_t i = 0; i < pages_.size(); ++i) {
+        const auto& p = pages_[i];
+        double aspect = static_cast<double>(p.w) / static_cast<double>(std::max(1, p.h));
+        total += bh * aspect;
+        if (i + 1 < pages_.size()) total += gap;
+    }
+    return total + 12.0;
+}
+
+void StripReaderView::clamp_scroll(const Rect& viewport) noexcept {
+    if (is_horizontal()) {
+        double total_w = compute_total_width(viewport);
+        double max_x = std::max(0.0, total_w - viewport.w);
+        scroll_x_ = std::clamp(scroll_x_, 0.0, max_x);
+
+        double content_h = base_page_height(viewport) * zoom_;
+        double usable_h = std::max(1.0, static_cast<double>(viewport.h - 14));
+        if (content_h <= usable_h) {
+            scroll_y_ = 0.0;
+        } else {
+            double max_y = (content_h - usable_h) * 0.5;
+            scroll_y_ = std::clamp(scroll_y_, -max_y, max_y);
+        }
+        return;
+    }
+
+    double total_h = compute_total_height(viewport);
+    double max_y = std::max(0.0, total_h - viewport.h);
+    scroll_y_ = std::clamp(scroll_y_, 0.0, max_y);
+
+    double content_w = base_page_width(viewport) * zoom_;
+    double usable_w = std::max(1.0, static_cast<double>(viewport.w - 14));
+    if (content_w <= usable_w) {
+        scroll_x_ = 0.0;
+    } else {
+        double max_x = (content_w - usable_w) * 0.5;
+        scroll_x_ = std::clamp(scroll_x_, -max_x, max_x);
+    }
+}
+
+int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
+    if (!r) return 0;
+    int uploaded = 0;
+    while (uploaded < 3) {
+        DecodedPage dp;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (ready_.empty()) break;
+            dp = std::move(ready_.front());
+            ready_.pop_front();
+        }
+        if (dp.session != session_id_ || dp.index >= pages_.size()) continue;
+        auto& slot = pages_[dp.index];
+        slot.queued = false;
+        if (!dp.surface) {
+            slot.failed = true;
+            continue;
+        }
+
+        const bool horiz = is_horizontal();
+        const double old_pos = horiz ? page_left_at(dp.index, viewport, zoom_)
+                                     : page_top_at(dp.index, viewport, zoom_);
+        const double old_span = horiz ? page_width_at(dp.index, viewport, zoom_)
+                                      : page_height_at(dp.index, viewport, zoom_);
+
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+        SDL_Texture* tex = SDL_CreateTextureFromSurface(r, dp.surface.get());
+        if (tex) {
+            if (slot.texture) SDL_DestroyTexture(slot.texture);
+            slot.texture = tex;
+            slot.w = dp.surface->w;
+            slot.h = dp.surface->h;
+            slot.has_real_dims = true;
+
+            // Keep viewport steady if a page before the current view changed size on load
+            const double new_span = horiz ? page_width_at(dp.index, viewport, zoom_)
+                                          : page_height_at(dp.index, viewport, zoom_);
+            if (horiz) {
+                if (old_pos + old_span <= scroll_x_ + viewport.w * 0.35 &&
+                    std::abs(new_span - old_span) > 0.5) {
+                    scroll_x_ += (new_span - old_span);
+                    clamp_scroll(viewport);
+                }
+            } else {
+                if (old_pos + old_span <= scroll_y_ + viewport.h * 0.35 &&
+                    std::abs(new_span - old_span) > 0.5) {
+                    scroll_y_ += (new_span - old_span);
+                    clamp_scroll(viewport);
+                }
+            }
+            ++uploaded;
+        } else {
+            slot.failed = true;
+        }
+    }
+    return uploaded;
+}
+
+bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
+    last_viewport_ = viewport;
+    const bool horiz = is_horizontal();
+    const bool rtl = (direction_ == StripDirection::HorizontalRTL);
+    const int sb_size = 14;
+    scrollbar_.set_horizontal(horiz);
+    if (horiz) {
+        double total_w = compute_total_width(viewport);
+        double max_x = std::max(0.0, total_w - viewport.w);
+        double sb_pos = rtl ? (max_x - scroll_x_) : scroll_x_;
+        scrollbar_.set_bounds(Rect{viewport.x, viewport.y + viewport.h - sb_size, viewport.w, sb_size});
+        scrollbar_.set_metrics(sb_pos, viewport.w, total_w);
+    } else {
+        double total_h = compute_total_height(viewport);
+        scrollbar_.set_bounds(Rect{viewport.x + viewport.w - sb_size, viewport.y, sb_size, viewport.h});
+        scrollbar_.set_metrics(scroll_y_, viewport.h, total_h);
+    }
+
+    if (scrollbar_.handle_event(e)) {
+        return true;
+    }
+
+    if (e.type == SDL_MOUSEWHEEL) {
+        if ((SDL_GetModState() & KMOD_CTRL) != 0) {
+            if (e.wheel.y != 0) {
+                int mx = 0, my = 0;
+                SDL_GetMouseState(&mx, &my);
+                int wy = reverse_zoom_ ? -e.wheel.y : e.wheel.y;
+                double factor = (wy > 0) ? 1.14 : (1.0 / 1.14);
+                double anchor = horiz ? static_cast<double>(mx - viewport.x)
+                                      : static_cast<double>(my - viewport.y);
+                set_zoom(static_cast<float>(zoom_ * factor), viewport, anchor, true);
+            }
+            return true;
+        }
+        // Normal vertical wheel advances smoothly along the reading direction (down / right / left-for-RTL)
+        double delta = 0.0;
+        if (rtl) {
+            delta = -static_cast<double>(e.wheel.x) - static_cast<double>(e.wheel.y);
+        } else if (horiz) {
+            delta = static_cast<double>(e.wheel.x) - static_cast<double>(e.wheel.y);
+        } else {
+            delta = -static_cast<double>(e.wheel.y);
+        }
+        if (reverse_scroll_) delta = -delta;
+        scroll_vel_ += delta * 960.0;
+        scroll_vel_ = std::clamp(scroll_vel_, -7200.0, 7200.0);
+        return true;
+    }
+
+    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
+        viewport.contains(e.button.x, e.button.y)) {
+        pan_dragging_ = true;
+        pan_last_x_ = e.button.x;
+        pan_last_y_ = e.button.y;
+        scroll_vel_ = 0.0;
+        return true;
+    }
+
+    if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+        if (pan_dragging_) {
+            pan_dragging_ = false;
+            return true;
+        }
+    }
+
+    if (e.type == SDL_MOUSEMOTION && pan_dragging_) {
+        int dx = e.motion.x - pan_last_x_;
+        int dy = e.motion.y - pan_last_y_;
+        pan_last_x_ = e.motion.x;
+        pan_last_y_ = e.motion.y;
+        scroll_x_ += rtl ? dx : -dx;
+        scroll_y_ -= dy;
+        clamp_scroll(viewport);
+        return true;
+    }
+
+    if (e.type == SDL_FINGERMOTION) {
+        scroll_x_ += rtl ? (e.tfinger.dx * viewport.w) : (-e.tfinger.dx * viewport.w);
+        scroll_y_ -= e.tfinger.dy * viewport.h;
+        double primary = horiz ? (e.tfinger.dx * viewport.w) : (e.tfinger.dy * viewport.h);
+        if (std::abs(primary) > 2.0) {
+            scroll_vel_ = (rtl ? primary : -primary) * 28.0;
+        }
+        clamp_scroll(viewport);
+        return true;
+    }
+
+    if (e.type == SDL_MULTIGESTURE) {
+        double anchor = horiz ? (static_cast<double>(e.mgesture.x) * viewport.w)
+                              : (static_cast<double>(e.mgesture.y) * viewport.h);
+        double next_zoom = zoom_ + e.mgesture.dDist * zoom_ * 4.5;
+        set_zoom(static_cast<float>(next_zoom), viewport, anchor, true);
+        return true;
+    }
+
+    if (e.type == SDL_KEYDOWN) {
+        SDL_Keycode sym = e.key.keysym.sym;
+        if ((e.key.keysym.mod & KMOD_NUM) == 0) {
+            switch (sym) {
+                case SDLK_KP_8: sym = SDLK_UP; break;
+                case SDLK_KP_2: sym = SDLK_DOWN; break;
+                case SDLK_KP_4: sym = SDLK_LEFT; break;
+                case SDLK_KP_6: sym = SDLK_RIGHT; break;
+                case SDLK_KP_9: sym = SDLK_PAGEUP; break;
+                case SDLK_KP_3: sym = SDLK_PAGEDOWN; break;
+                case SDLK_KP_7: sym = SDLK_HOME; break;
+                case SDLK_KP_1: sym = SDLK_END; break;
+                default: break;
+            }
+        }
+        switch (sym) {
+            case SDLK_DOWN:
+                if (horiz) {
+                    scroll_y_ += 80.0;
+                    clamp_scroll(viewport);
+                } else {
+                    scroll_vel_ += 1120.0;
+                }
+                return true;
+            case SDLK_UP:
+                if (horiz) {
+                    scroll_y_ -= 80.0;
+                    clamp_scroll(viewport);
+                } else {
+                    scroll_vel_ -= 1120.0;
+                }
+                return true;
+            case SDLK_LEFT:
+                if (rtl) {
+                    scroll_vel_ += 1120.0; // Advance forward in manga RTL
+                } else if (horiz) {
+                    scroll_vel_ -= 1120.0;
+                } else {
+                    scroll_x_ -= 80.0;
+                    clamp_scroll(viewport);
+                }
+                return true;
+            case SDLK_RIGHT:
+                if (rtl) {
+                    scroll_vel_ -= 1120.0; // Step backward in manga RTL
+                } else if (horiz) {
+                    scroll_vel_ += 1120.0;
+                } else {
+                    scroll_x_ += 80.0;
+                    clamp_scroll(viewport);
+                }
+                return true;
+            case SDLK_SPACE:
+            case SDLK_PAGEDOWN:
+                if (horiz) scroll_x_ += viewport.w * 0.85;
+                else scroll_y_ += viewport.h * 0.85;
+                scroll_vel_ = 0.0;
+                clamp_scroll(viewport);
+                return true;
+            case SDLK_PAGEUP:
+                if (horiz) scroll_x_ -= viewport.w * 0.85;
+                else scroll_y_ -= viewport.h * 0.85;
+                scroll_vel_ = 0.0;
+                clamp_scroll(viewport);
+                return true;
+            case SDLK_HOME:
+                if (horiz) scroll_x_ = 0.0;
+                else scroll_y_ = 0.0;
+                scroll_vel_ = 0.0;
+                clamp_scroll(viewport);
+                return true;
+            case SDLK_END:
+                if (horiz) scroll_x_ = std::max(0.0, compute_total_width(viewport) - viewport.w);
+                else scroll_y_ = std::max(0.0, compute_total_height(viewport) - viewport.h);
+                scroll_vel_ = 0.0;
+                clamp_scroll(viewport);
+                return true;
+            case SDLK_PLUS:
+            case SDLK_EQUALS:
+            case SDLK_KP_PLUS:
+                adjust_dimmer(-15); // Light+: brighter (less dark overlay)
+                return true;
+            case SDLK_MINUS:
+            case SDLK_KP_MINUS:
+                adjust_dimmer(15); // Light-: dimmer (more dark overlay)
+                return true;
+            default:
+                break;
+        }
+    }
+
+    return false;
+}
+
+bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Renderer* r) {
+    last_viewport_ = viewport;
+    int uploaded = pump_decoded_pages(r, viewport);
+
+    bool animating = (uploaded > 0);
+    if (std::abs(scroll_vel_) > 1.0) {
+        if (is_horizontal()) {
+            scroll_x_ += scroll_vel_ * dt_seconds;
+        } else {
+            scroll_y_ += scroll_vel_ * dt_seconds;
+        }
+        scroll_vel_ *= std::exp(-9.5 * dt_seconds);
+        if (std::abs(scroll_vel_) < 4.0) scroll_vel_ = 0.0;
+        animating = true;
+    }
+    clamp_scroll(viewport);
+    return animating;
+}
+
+bool StripReaderView::has_pending_pages() const {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!ready_.empty()) return true;
+    }
+    for (const auto& p : pages_) {
+        if (p.queued) return true;
+    }
+    return false;
+}
+
+bool StripReaderView::wants_hand_cursor() const noexcept {
+    return scrollbar_.wants_hand_cursor() || pan_dragging_;
+}
+
+void StripReaderView::render(SDL_Renderer* r,
+                             const Rect& viewport,
+                             const ThemePalette& theme,
+                             FontManager& fonts) {
+    last_viewport_ = viewport;
+    SDL_Rect clip = viewport.to_sdl();
+    SDL_RenderSetClipRect(r, &clip);
+
+    if (pages_.empty()) {
+        const std::string msg = tr("strip.empty");
+        int mw = 0, mh = 0;
+        fonts.measure(msg, 16, mw, mh);
+        fonts.draw_text(r, msg, viewport.x + (viewport.w - mw) / 2,
+                        viewport.y + (viewport.h - mh) / 2, 16, theme.text_muted);
+        SDL_RenderSetClipRect(r, nullptr);
+        return;
+    }
+
+    const bool horiz = is_horizontal();
+    const bool rtl = (direction_ == StripDirection::HorizontalRTL);
+    const int sb_size = 14;
+    const double gap = static_cast<double>(page_margin_);
+    int first_vis = -1;
+    int last_vis = -1;
+    double total_span = 12.0;
+
+    if (horiz) {
+        const double usable_h = std::max(1.0, static_cast<double>(viewport.h - sb_size));
+        const double bh = base_page_height(viewport) * zoom_;
+        const double draw_y = viewport.y + (usable_h - bh) * 0.5 - scroll_y_;
+
+        double cur_x = 12.0;
+        double view_mid = scroll_x_ + viewport.w * 0.35;
+
+        for (size_t i = 0; i < pages_.size(); ++i) {
+            auto& p = pages_[i];
+            double aspect = static_cast<double>(p.w) / static_cast<double>(std::max(1, p.h));
+            double pw = bh * aspect;
+            double screen_x = rtl ? (viewport.x + viewport.w - cur_x - pw + scroll_x_)
+                                  : (viewport.x + cur_x - scroll_x_);
+
+            if (cur_x <= view_mid && cur_x + pw >= view_mid) {
+                current_page_ = static_cast<int>(i);
+            }
+
+            const bool visible =
+                (screen_x + pw >= viewport.x - 60 && screen_x <= viewport.x + viewport.w + 60);
+            if (visible) {
+                if (first_vis < 0) first_vis = static_cast<int>(i);
+                last_vis = static_cast<int>(i);
+
+                SDL_FRect dst{
+                    static_cast<float>(screen_x),
+                    static_cast<float>(draw_y),
+                    static_cast<float>(pw),
+                    static_cast<float>(bh),
+                };
+
+                if (p.texture) {
+                    SDL_RenderCopyF(r, p.texture, nullptr, &dst);
+                } else {
+                    Rect box{static_cast<int>(dst.x), static_cast<int>(dst.y),
+                             static_cast<int>(dst.w), static_cast<int>(dst.h)};
+                    ui_draw::fill_rounded_rect(r, box, 6, theme.placeholder_bg);
+                    std::string label = tr_fmt("strip.loading_page", std::to_string(i + 1));
+                    int lw = 0, lh = 0;
+                    fonts.measure(label, 14, lw, lh);
+                    fonts.draw_text(r, label, box.x + (box.w - lw) / 2, box.y + (box.h - lh) / 2,
+                                    14, theme.text_muted);
+                }
+            }
+
+            cur_x += pw;
+            if (i + 1 < pages_.size()) cur_x += gap;
+        }
+        total_span = cur_x + 12.0;
+    } else {
+        const double usable_w = std::max(1.0, static_cast<double>(viewport.w - sb_size));
+        const double bw = base_page_width(viewport) * zoom_;
+        const double draw_x = viewport.x + (usable_w - bw) * 0.5 - scroll_x_;
+
+        double cur_y = 12.0;
+        double view_mid = scroll_y_ + viewport.h * 0.35;
+
+        for (size_t i = 0; i < pages_.size(); ++i) {
+            auto& p = pages_[i];
+            double aspect = static_cast<double>(p.h) / static_cast<double>(std::max(1, p.w));
+            double ph = bw * aspect;
+            double screen_y = viewport.y + cur_y - scroll_y_;
+
+            if (cur_y <= view_mid && cur_y + ph >= view_mid) {
+                current_page_ = static_cast<int>(i);
+            }
+
+            const bool visible =
+                (screen_y + ph >= viewport.y - 60 && screen_y <= viewport.y + viewport.h + 60);
+            if (visible) {
+                if (first_vis < 0) first_vis = static_cast<int>(i);
+                last_vis = static_cast<int>(i);
+
+                SDL_FRect dst{
+                    static_cast<float>(draw_x),
+                    static_cast<float>(screen_y),
+                    static_cast<float>(bw),
+                    static_cast<float>(ph),
+                };
+
+                if (p.texture) {
+                    SDL_RenderCopyF(r, p.texture, nullptr, &dst);
+                } else {
+                    Rect box{static_cast<int>(dst.x), static_cast<int>(dst.y),
+                             static_cast<int>(dst.w), static_cast<int>(dst.h)};
+                    ui_draw::fill_rounded_rect(r, box, 6, theme.placeholder_bg);
+                    std::string label = tr_fmt("strip.loading_page", std::to_string(i + 1));
+                    int lw = 0, lh = 0;
+                    fonts.measure(label, 14, lw, lh);
+                    fonts.draw_text(r, label, box.x + (box.w - lw) / 2, box.y + (box.h - lh) / 2,
+                                    14, theme.text_muted);
+                }
+            }
+
+            cur_y += ph;
+            if (i + 1 < pages_.size()) cur_y += gap;
+        }
+        total_span = cur_y + 12.0;
+    }
+
+    // Windowed loading & unloading around visible pages
+    if (first_vis < 0) {
+        first_vis = current_page_;
+        last_vis = current_page_;
+    }
+
+    int load_lo = std::max(0, first_vis - 2);
+    int load_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 4);
+    int keep_lo = std::max(0, first_vis - 8);
+    int keep_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 10);
+
+    const uint64_t gen = pool_.current_generation();
+    const uint64_t sess = session_id_;
+
+    for (size_t i = 0; i < pages_.size(); ++i) {
+        int ii = static_cast<int>(i);
+        auto& slot = pages_[i];
+
+        if (ii >= load_lo && ii <= load_hi) {
+            if (!slot.texture && !slot.queued && !slot.failed) {
+                slot.queued = true;
+                MediaKey mk = slot.key;
+                int prio = (ii >= first_vis && ii <= last_vis) ? 200 : 100;
+                pool_.enqueue(prio, gen, [this, mk, i, sess]() {
+                    SurfacePtr surf = image_ops::load_media_surface(mk);
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    ready_.push_back(DecodedPage{i, sess, std::move(surf)});
+                });
+            }
+        } else if (ii < keep_lo || ii > keep_hi) {
+            if (slot.texture) {
+                SDL_DestroyTexture(slot.texture);
+                slot.texture = nullptr;
+            }
+        }
+    }
+
+    // Optional night-reading dimming overlay
+    if (dimmer_alpha_ > 0) {
+        ui_draw::fill_rect(r, viewport, Color{0, 0, 0, static_cast<uint8_t>(dimmer_alpha_)});
+    }
+
+    // Scrollbar (bottom horizontal in Horizontal/RTL mode, right vertical in Vertical mode)
+    scrollbar_.set_horizontal(horiz);
+    if (horiz) {
+        double max_x = std::max(0.0, total_span - viewport.w);
+        double sb_pos = rtl ? (max_x - scroll_x_) : scroll_x_;
+        scrollbar_.set_bounds(Rect{viewport.x, viewport.y + viewport.h - sb_size, viewport.w, sb_size});
+        scrollbar_.set_metrics(sb_pos, viewport.w, total_span);
+    } else {
+        scrollbar_.set_bounds(Rect{viewport.x + viewport.w - sb_size, viewport.y, sb_size, viewport.h});
+        scrollbar_.set_metrics(scroll_y_, viewport.h, total_span);
+    }
+    scrollbar_.render(r, theme, fonts);
+
+    SDL_RenderSetClipRect(r, nullptr);
+}
+
+} // namespace kujira

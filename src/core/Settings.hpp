@@ -1,0 +1,50 @@
+#pragma once
+
+#include "core/Types.hpp"
+
+#include <filesystem>
+#include <vector>
+
+namespace kujira {
+
+struct Settings {
+    std::vector<std::filesystem::path> indexed_dirs;
+    ThemeMode theme = ThemeMode::DarkOcean;
+    SortMode sort_mode = SortMode::Name;
+    std::string language = "en"; // Language code matching lang/<code>.lang
+    bool expand_folders = false; // Show subfolders expanded inline with date/folder line separators
+    int thumb_size = 220; // Pixels per tile cell width/height (preserved)
+    float strip_zoom = 1.0f; // Strip/comic reader zoom level (preserved)
+    StripDirection strip_direction = StripDirection::Vertical; // Vertical or Horizontal comic flow
+    bool strip_manga_rtl = false; // When horizontal, read Right-to-Left (manga)
+    int strip_page_margin = 4; // Pixels of gap/margin between comic pages (0..120)
+    bool reverse_scroll = false; // Invert mouse-wheel scroll direction (vertical & horizontal)
+    bool reverse_zoom = false; // Invert mouse-wheel zoom direction
+    bool remember_light_level = false; // If true, preserve dimmer/light level across sessions/books
+    int strip_dimmer = 0; // 0..210 night-reading dimmer overlay alpha
+    bool import_use_subfolders = true; // Organize camera imports into date subfolders
+    ImportNaming import_naming = ImportNaming::YearMonthDay;
+    int slideshow_interval_sec = 5; // 3, 5, or 8 seconds
+    int window_width = 1280;
+    int window_height = 840;
+    int active_root_index = -1; // -1 = All roots, >= 0 = specific indexed_dirs[i]
+
+    // Populates indexed_dirs with platform defaults if empty.
+    void ensure_defaults();
+
+    // Adds a directory if not already present. Returns true if added.
+    bool add_directory(const std::filesystem::path& dir);
+
+    // Removes a directory by index.
+    bool remove_directory(size_t index);
+
+    // Load from INI file. Returns true if file existed and was parsed.
+    bool load(const std::filesystem::path& file_path);
+
+    // Save to INI file (creating parent directories if needed).
+    bool save(const std::filesystem::path& file_path) const;
+
+    static std::filesystem::path default_file_path();
+};
+
+} // namespace kujira
