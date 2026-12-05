@@ -113,5 +113,14 @@ mkdir -p "${DIST}"
 rm -rf "${DIST:?}/${NAME}"
 mv "${STAGE}" "${DIST}/${NAME}"
 tar -C "${DIST}" -czf "${DIST}/${NAME}.tar.gz" "${NAME}"
-
 echo "OK: ${DIST}/${NAME}.tar.gz ($(du -h "${DIST}/${NAME}.tar.gz" | cut -f1))"
+
+# A .zip is friendlier for users who extract with a file manager; symlinks are
+# dereferenced so every extractor produces a working folder.
+if command -v zip >/dev/null 2>&1; then
+    rm -f "${DIST}/${NAME}.zip"
+    (cd "${DIST}" && zip -qr -9 "${NAME}.zip" "${NAME}")
+    echo "OK: ${DIST}/${NAME}.zip ($(du -h "${DIST}/${NAME}.zip" | cut -f1))"
+else
+    echo "warning: zip not installed; skipping ${NAME}.zip" >&2
+fi

@@ -11,10 +11,13 @@ It bundles or links the following third-party components. Full license texts are
 | **miniz** (zip/`miniz.c`) | `third_party/miniz/` | MIT | © 2013-2014 RAD Game Tools & Valve Software; © 2010-2014 Rich Geldreich & Tenacious Software LLC |
 | **Portable File Dialogs** | `third_party/pfd/portable-file-dialogs.h` | WTFPL v2 | © 2018–2022 Sam Hocevar |
 | **Liberation Sans** | `assets/fonts/LiberationSans-Regular.ttf` | SIL Open Font License 1.1 | © 2010 Google Corporation (Arimo/Tinos/Cousine); © 2012 Red Hat, Inc. (Liberation) |
+| **gsetup** (Windows installer builder) | `third_party/gsetup/` | MIT | © 2026 gsetup contributors |
 
 - miniz license: same text as the MIT license, see `third_party/miniz/LICENSE`.
 - Portable File Dialogs: [`LICENSES/WTFPL-2.txt`](LICENSES/WTFPL-2.txt).
 - Liberation Sans: [`LICENSES/OFL-1.1.txt`](LICENSES/OFL-1.1.txt).
+- gsetup: [`LICENSES/gsetup-MIT.txt`](LICENSES/gsetup-MIT.txt) (the installer stub compiled
+  from it is embedded in `KujiraImage-setup.exe`).
 
 ## Linked / redistributed binaries
 

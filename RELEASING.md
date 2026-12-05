@@ -19,8 +19,9 @@ Update these together so the website, snap and build metadata agree:
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
-./packaging/package-linux.sh build      # optional local smoke test
-./packaging/package-windows.sh build-win64
+./packaging/package-linux.sh build                   # optional local smoke test
+./packaging/package-windows.sh build-win64           # portable zip
+./packaging/package-windows-installer.sh build-win64 # .exe installer (Wine locally)
 ```
 
 The repository must stay free of `pics/`, `dist/`, `build*/`, `third_party/win64-deps/`
@@ -38,10 +39,14 @@ The tag starts the release workflow:
 
 | Artifact | Built on |
 |---|---|
+| `KujiraImage-setup.exe` | `windows-latest` (gsetup, per-user installer) |
 | `KujiraImage-win64.zip` | `windows-latest` (MSYS2 / MinGW-w64) |
+| `KujiraImage-linux-x86_64.zip` | `ubuntu-22.04` (bundled SDL2 runtime) |
 | `KujiraImage-linux-x86_64.tar.gz` | `ubuntu-22.04` (bundled SDL2 runtime) |
 | `kujira-image_0.3.0_amd64.snap` | `ubuntu-22.04` (snapcraft) |
 | `SHA256SUMS.txt` | checksums of the above |
+
+The Windows job also silently installs and uninstalls the freshly built `.exe` as a smoke test.
 
 Watch progress under **Actions → Release**. If a job fails, fix it and re-run the job;
 to retry after changing code, delete and re-push the tag:

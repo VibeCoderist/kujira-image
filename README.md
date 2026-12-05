@@ -8,11 +8,15 @@ ocean / whale theme.
 
 | Platform | Download |
 |---|---|
-| Windows (64-bit, portable `.zip`) | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
-| Linux (64-bit, portable `.tar.gz`) | [`KujiraImage-linux-x86_64.tar.gz`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz) |
+| Windows 64-bit installer | [`KujiraImage-setup.exe`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-setup.exe) |
+| Windows 64-bit portable | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
+| Linux 64-bit portable `.zip` | [`KujiraImage-linux-x86_64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.zip) |
+| Linux 64-bit portable `.tar.gz` | [`KujiraImage-linux-x86_64.tar.gz`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz) |
 | Linux (Snap, Ubuntu 22.04+) | [`kujira-image_0.3.0_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.0_amd64.snap) |
 
-No installer, no account, no telemetry. Unzip/untar and run.
+The Windows installer is per-user (no administrator rights, easy uninstall from
+“Apps & features”). The portable builds need no installation at all, and nothing ever needs
+an account or sends telemetry.
 
 ![Kujira Image gallery screenshot](docs/img/gallery.jpg)
 
@@ -88,12 +92,24 @@ kujira /path/to/photo.jpg
 With no arguments it opens your configured / default Pictures folder. On Windows, drop a folder or
 file onto `kujira.exe`, or use “Open With”.
 
+### Windows
+
+Run `KujiraImage-setup.exe` for a normal per-user installation with Start Menu and optional
+desktop shortcuts, or unzip `KujiraImage-win64.zip` anywhere and run `kujira.exe` directly.
+The installer also supports silent use:
+
+```bat
+KujiraImage-setup.exe /S /DIR="D:\Apps\Kujira Image" /NOLAUNCH /NODESKTOP
+```
+
+Uninstall through Windows “Apps & features” or `uninstall.exe` in the install folder.
+
 ### Linux release archive
 
 ```bash
-tar xzf KujiraImage-linux-x86_64.tar.gz
+unzip KujiraImage-linux-x86_64.zip       # or: tar xzf KujiraImage-linux-x86_64.tar.gz
 cd KujiraImage-linux-x86_64
-./kujira            # or ./install-desktop.sh for a menu entry
+./kujira                                  # or ./install-desktop.sh for a menu entry
 ```
 
 The portable archive is built on Ubuntu 22.04 and bundles its runtime libraries, so it runs on
@@ -130,9 +146,14 @@ library (JPEGs with EXIF dates, WebP folders and `.cbz` archives) in the OS temp
 ### Packaging
 
 ```bash
-./packaging/package-linux.sh build          # KujiraImage-linux-x86_64.tar.gz in dist/
-./packaging/package-windows.sh build-win64  # KujiraImage-win64.zip in dist/
+./packaging/package-linux.sh build                   # .tar.gz + .zip in dist/
+./packaging/package-windows.sh build-win64           # portable .zip in dist/
+./packaging/package-windows-installer.sh build-win64 # KujiraImage-setup.exe in dist/ (Wine)
 ```
+
+The installer is built with the vendored [gsetup](https://github.com/steveriemannx/GenesisSetup)
+packager. On Linux it runs under Wine with an uncompressed payload (Wine lacks the Cabinet
+compression API); CI builds it natively on Windows with MSZIP compression.
 
 ## Building on Windows
 

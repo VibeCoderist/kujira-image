@@ -29,8 +29,10 @@ jobs:
         run: ./packaging/package-linux.sh build
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-tarball
-          path: dist/KujiraImage-linux-x86_64.tar.gz
+          name: linux-packages
+          path: |
+            dist/KujiraImage-linux-x86_64.tar.gz
+            dist/KujiraImage-linux-x86_64.zip
           if-no-files-found: error
 
   windows:
@@ -60,13 +62,29 @@ jobs:
         run: |
           export PATH="/mingw64/bin:$PATH"
           ctest --test-dir build --output-on-failure
-      - name: Package
+      - name: Package portable zip
         shell: msys2 {0}
         run: ./packaging/package-windows.sh build
+      - name: Build installer
+        shell: msys2 {0}
+        run: ./packaging/package-windows-installer.sh build
+      - name: Smoke-test installer
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'kujira-smoke'
+          $setup = (Resolve-Path 'dist/KujiraImage-setup.exe').Path
+          $p = Start-Process -FilePath $setup -ArgumentList '/S', "/DIR=$target", '/NOLAUNCH', '/NODESKTOP' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $target 'kujira.exe'))) { throw 'kujira.exe missing after install' }
+          if (-not (Test-Path (Join-Path $target 'lang\en.lang'))) { throw 'language files missing after install' }
+          $u = Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstaller exited $($u.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-zip
-          path: dist/KujiraImage-win64.zip
+          name: windows-packages
+          path: |
+            dist/KujiraImage-win64.zip
+            dist/KujiraImage-setup.exe
           if-no-files-found: error
 
   snap:
