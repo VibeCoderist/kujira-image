@@ -7,13 +7,15 @@
 #include <windows.h>
 #include <objbase.h>
 #include <oleauto.h>
-#if defined(__has_include) && __has_include(<portabledeviceapi.h>) && __has_include(<portabledevice.h>)
+#if defined(_MSC_VER) && defined(__has_include) && \
+    __has_include(<portabledeviceapi.h>) && __has_include(<portabledevice.h>)
 #include <portabledevice.h>
 #include <portabledeviceapi.h>
 #else
-// MinGW-w64 ships portabledevicetypes.h (IPortableDeviceValues / IPortableDeviceKeyCollection)
-// but omits portabledeviceapi.h & portabledevice.h. Provide the exact Windows SDK COM vtables,
-// CLSIDs, IIDs, and PROPERTYKEYs verified against Microsoft's Win32 metadata.
+// MinGW-w64 variants differ: some omit portabledeviceapi.h & portabledevice.h entirely and
+// others ship the headers without the GUID symbols (portabledeviceguids). Use the exact
+// Windows SDK COM vtables, CLSIDs, IIDs, and PROPERTYKEYs verified against Microsoft's Win32
+// metadata so every MinGW build is self-contained.
 #include <portabledevicetypes.h>
 #include <propidl.h>
 #include <propkeydef.h>
