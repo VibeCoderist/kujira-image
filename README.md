@@ -12,7 +12,7 @@ ocean / whale theme.
 | Windows 64-bit portable | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
 | Linux 64-bit portable `.zip` | [`KujiraImage-linux-x86_64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.zip) |
 | Linux 64-bit portable `.tar.gz` | [`KujiraImage-linux-x86_64.tar.gz`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz) |
-| Linux (Snap, Ubuntu 24.04+) | [`kujira-image_0.3.0_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.0_amd64.snap) |
+| Linux (Snap, Ubuntu 24.04+) | [`kujira-image_0.3.1_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.1_amd64.snap) |
 
 The Windows installer is per-user (no administrator rights, easy uninstall from
 “Apps & features”). The portable builds need no installation at all, and nothing ever needs
@@ -39,8 +39,9 @@ an account or sends telemetry.
 - **Dark Ocean** and **Light Sea Mist** themes (`Ctrl+T`), remembered between runs.
 
 ### Fast photo & comic gallery
-- Aspect-preserving photo grid with smooth momentum scrolling, **touch drag/flick inertia**, and
-  `Ctrl + Scroll` / **touch pinch-to-zoom** tile scaling.
+- Aspect-preserving photo grid with smooth momentum scrolling, **touch drag/flick inertia**,
+  **middle-click autoscroll**, and `Ctrl + Scroll` / **touch pinch-to-zoom** tile scaling.
+- Optional **Borderless gallery tiles** toggle (`≡`) for clean frameless photos with tighter spacing.
 - **Card mode** shows folders and `.cbz` archives as 2×2 preview collages with item counts.
 - **Expanded / Split mode** unfolds folders inline under clean date / folder headers, including
   nested `.cbz` series folders and folders-of-folders.
@@ -56,8 +57,8 @@ an account or sends telemetry.
 - Folders open in the gallery by default with an always-available **Comic** button; `.cbz`/`.zip`
   files open straight in the reader.
 - Vertical and horizontal reading modes, configurable page margin (`0–40 px`), page-anchored wheel
-  and **touch pinch-to-zoom** (with touch momentum scrolling), `Light-` / `Light+` dimmer overlay,
-  and automatic reading-progress resume.
+  and **touch pinch-to-zoom** (with touch momentum scrolling and **middle-click autoscroll**),
+  `Light-` / `Light+` dimmer overlay, and automatic reading-progress resume.
 - `< Ch` / `Ch >` (`[` / `]`) sibling chapter navigation.
 - Specialist settings live in `≡ → < Comic & Scroll`: page margin, **touch flick momentum**
   (`Off` / `0.8x` / `1.5x` / `2.2x` / `3.0x`), manga mode (right-to-left), reverse scroll direction,
@@ -122,7 +123,7 @@ Ubuntu 22.04+ and other current distributions without installing SDL2.
 ### Snap
 
 ```bash
-sudo snap install --dangerous kujira-image_0.3.0_amd64.snap
+sudo snap install --dangerous kujira-image_0.3.1_amd64.snap
 ```
 
 The snap targets Ubuntu 24.04+ and uses classic confinement so it can open any photo folder and removable media.

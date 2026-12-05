@@ -1938,7 +1938,7 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
 
     // Whale icon hover version info bubble
     if (whale_hovered_ && !dropdown_open() && whale_rect_.w > 0) {
-        const std::string ver_label = "Kujira Image v0.3.0";
+        const std::string ver_label = "Kujira Image v0.3.1";
         int vw = 0, vh = 0;
         fonts.measure(ver_label, 13, vw, vh);
         const int pad_x = 12;

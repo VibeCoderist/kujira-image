@@ -273,7 +273,7 @@ IPortableDeviceValues* create_client_info() {
     info->SetStringValue(WPD_CLIENT_NAME, L"Kujira Image");
     info->SetUnsignedIntegerValue(WPD_CLIENT_MAJOR_VERSION, 0);
     info->SetUnsignedIntegerValue(WPD_CLIENT_MINOR_VERSION, 3);
-    info->SetUnsignedIntegerValue(WPD_CLIENT_REVISION, 0);
+    info->SetUnsignedIntegerValue(WPD_CLIENT_REVISION, 1);
     info->SetUnsignedIntegerValue(WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE, SECURITY_IMPERSONATION);
     return info;
 }
