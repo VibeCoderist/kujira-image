@@ -140,6 +140,12 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
         std::fprintf(stderr, "Kujira: Could not create renderer: %s\n", SDL_GetError());
         return false;
     }
+    {
+        SDL_RendererInfo rinfo{};
+        if (SDL_GetRendererInfo(renderer_, &rinfo) == 0) {
+            has_vsync_ = (rinfo.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
+        }
+    }
 
     SDL_EventState(SDL_FINGERDOWN, SDL_ENABLE);
     SDL_EventState(SDL_FINGERUP, SDL_ENABLE);
@@ -2160,7 +2166,8 @@ int App::run() {
             needs_redraw = true;
         }
 
-        if (thumbs_ && thumbs_->pump_uploads(renderer_, 4.5) > 0) {
+        // Keep GPU texture upload budget tight while scrolling/animating so VSync never drops a frame
+        if (thumbs_ && thumbs_->pump_uploads(renderer_, animating ? 1.8 : 5.0) > 0) {
             needs_redraw = true;
         }
 
@@ -2291,8 +2298,10 @@ int App::run() {
         SDL_RenderPresent(renderer_);
         needs_redraw = false;
 
-        if (animating) {
-            SDL_Delay(6);
+        // Only throttle manually when running without VSync (software renderer);
+        // sleeping after a VSync present wastes frame time and causes 60->30fps stutter!
+        if (animating && !has_vsync_) {
+            SDL_Delay(8);
         }
     }
 

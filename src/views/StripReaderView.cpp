@@ -329,8 +329,9 @@ void StripReaderView::clamp_scroll(const Rect& viewport) noexcept {
 
 int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
     if (!r) return 0;
+    const int max_uploads = (std::abs(scroll_vel_) > 30.0) ? 1 : 3;
     int uploaded = 0;
-    while (uploaded < 3) {
+    while (uploaded < max_uploads) {
         DecodedPage dp;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -626,14 +627,16 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
 
     bool animating = (uploaded > 0);
     if (std::abs(scroll_vel_) > 1.0) {
-        if (is_horizontal()) {
-            scroll_x_ += scroll_vel_ * dt_seconds;
-        } else {
-            scroll_y_ += scroll_vel_ * dt_seconds;
-        }
         const double damping = touch_coasting_ ? 2.8 : 9.5;
-        scroll_vel_ *= std::exp(-damping * dt_seconds);
-        if (std::abs(scroll_vel_) < 4.0) {
+        const double decay = std::exp(-damping * dt_seconds);
+        const double step = scroll_vel_ * ((1.0 - decay) / damping);
+        if (is_horizontal()) {
+            scroll_x_ += step;
+        } else {
+            scroll_y_ += step;
+        }
+        scroll_vel_ *= decay;
+        if (std::abs(scroll_vel_) < 18.0) {
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
         }

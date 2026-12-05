@@ -117,6 +117,7 @@ private:
     bool cursor_visible_ = true;
     bool is_fullscreen_ = false;
     bool is_maximized_ = false;
+    bool has_vsync_ = false;
     bool use_manual_drag_ = false; // X11: handle TopBar drag + double-click maximize in-app
     bool win_drag_pending_ = false;
     bool win_dragging_ = false;

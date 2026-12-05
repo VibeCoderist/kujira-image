@@ -707,10 +707,12 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 bool GalleryView::update(double dt_seconds, const Rect& viewport) {
     bool animating = false;
     if (std::abs(scroll_vel_) > 1.0) {
-        scroll_y_ += scroll_vel_ * dt_seconds;
         const double damping = touch_coasting_ ? 2.8 : 10.5;
-        scroll_vel_ *= std::exp(-damping * dt_seconds);
-        if (std::abs(scroll_vel_) < 4.0) {
+        const double decay = std::exp(-damping * dt_seconds);
+        // Exact analytical integral of v(t) = v0 * exp(-k*t) for jitter-free framerate-independent glide
+        scroll_y_ += scroll_vel_ * ((1.0 - decay) / damping);
+        scroll_vel_ *= decay;
+        if (std::abs(scroll_vel_) < 18.0) {
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
         }
@@ -796,7 +798,7 @@ void GalleryView::render(SDL_Renderer* r,
     const int row_step = gl.cell_h + gl.gap;
     const double vis_top = scroll_y_;
     const double vis_bot = scroll_y_ + viewport.h;
-    const bool do_lookahead = (!fast_scrolling && !dragging_bar);
+    const bool do_lookahead = (!fast_scrolling && !dragging_bar && std::abs(scroll_vel_) < 40.0);
     const double pre_top = do_lookahead ? (vis_top - row_step * 2) : vis_top;
     const double pre_bot = do_lookahead ? (vis_bot + row_step * 3) : vis_bot;
 
@@ -879,8 +881,9 @@ void GalleryView::render(SDL_Renderer* r,
                 }
 
                 int x = viewport.x + gl.pad_x + col * (gl.cell_w + gl.gap);
-                int y = viewport.y + sec.y_grid + row * row_step -
-                        static_cast<int>(std::lround(scroll_y_));
+                const double yf = static_cast<double>(viewport.y + sec.y_grid + row * row_step) - scroll_y_;
+                int y = static_cast<int>(std::lround(yf));
+                const float sub_dy = static_cast<float>(yf - static_cast<double>(y));
                 const bool is_hover = (static_cast<int>(idx) == hovered_index_);
                 const bool is_selected = (selection_mode_ && idx < selected_.size() && selected_[idx]);
 
@@ -905,14 +908,19 @@ void GalleryView::render(SDL_Renderer* r,
                     if (tex.texture) {
                         Rect dst = ui_draw::fit_aspect(tex.width, tex.height, media_box);
                         img_bounds = dst;
-                        SDL_Rect sdst = dst.to_sdl();
+                        SDL_FRect fdst{
+                            static_cast<float>(dst.x),
+                            static_cast<float>(dst.y) + sub_dy,
+                            static_cast<float>(dst.w),
+                            static_cast<float>(dst.h),
+                        };
                         // Gently dim unselected photos during import so ticked ones pop clearly
                         if (selection_mode_ && !is_selected) {
                             SDL_SetTextureAlphaMod(tex.texture, 135);
                         } else {
                             SDL_SetTextureAlphaMod(tex.texture, 255);
                         }
-                        SDL_RenderCopy(r, tex.texture, nullptr, &sdst);
+                        SDL_RenderCopyF(r, tex.texture, nullptr, &fdst);
                         SDL_SetTextureAlphaMod(tex.texture, 255);
                     } else {
                         ui_draw::fill_rounded_rect(r, media_box, frameless_img ? 3 : 6,
