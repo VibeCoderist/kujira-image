@@ -35,7 +35,13 @@ for tool in "${CC}" "${RC}"; do
     }
 done
 
-mkdir -p "${OUT}"
+mkdir -p "${OUT}/minizinc"
+cat > "${OUT}/minizinc/miniz_export.h" <<'HDR'
+#ifndef MINIZ_EXPORT_H
+#define MINIZ_EXPORT_H
+#define MINIZ_EXPORT
+#endif
+HDR
 
 RC_FILE="${SRC}/stub.rc"
 if [[ "${NO_MANIFEST}" -eq 1 ]]; then
@@ -72,17 +78,22 @@ fi
 CFLAGS=(-O2 -std=c11 -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN \
     -D_WIN32_WINNT=0x0602 -DWINVER=0x0602 -DNTDDI_VERSION=0x06020000 \
     -I"${SRC}" -w -municode)
-LIBS=(-luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -lshlwapi -ladvapi32 -lbcrypt -lcabinet -luuid)
+# The vendored miniz replaces Cabinet.dll for compression (see compress.c).
+MINIZ_SRC=("${ROOT}/third_party/miniz/miniz.c" "${ROOT}/third_party/miniz/miniz_tdef.c"
+    "${ROOT}/third_party/miniz/miniz_tinfl.c")
+MINIZ_INC=(-I"${ROOT}/third_party/miniz" -I"${OUT}/minizinc")
+
+LIBS=(-luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -lshlwapi -ladvapi32 -lbcrypt -luuid)
 
 echo ">> compiling installer stub"
 "${RC}" -I "${SRC}" -i "${RC_FILE}" -o "${OUT}/stub.res.o"
 "${CC}" "${CFLAGS[@]}" \
-    "${SRC}/stub.c" "${SRC}/util.c" "${SRC}/compress.c" "${OUT}/stub.res.o" \
-    -o "${OUT}/gsetup-stub.exe" -mwindows "${LIBS[@]}"
+    "${SRC}/stub.c" "${SRC}/util.c" "${SRC}/compress.c" "${MINIZ_SRC[@]}" \
+    "${OUT}/stub.res.o" -o "${OUT}/gsetup-stub.exe" -mwindows "${MINIZ_INC[@]}" "${LIBS[@]}"
 
 echo ">> compiling packager"
 "${CC}" "${CFLAGS[@]}" \
-    "${SRC}/packager.c" "${SRC}/util.c" "${SRC}/compress.c" \
-    -o "${OUT}/gsetup-pack.exe" "${LIBS[@]}"
+    "${SRC}/packager.c" "${SRC}/util.c" "${SRC}/compress.c" "${MINIZ_SRC[@]}" \
+    -o "${OUT}/gsetup-pack.exe" "${MINIZ_INC[@]}" "${LIBS[@]}"
 
 echo "OK: ${OUT}/gsetup-stub.exe, ${OUT}/gsetup-pack.exe"

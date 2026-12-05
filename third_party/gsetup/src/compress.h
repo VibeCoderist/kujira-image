@@ -1,4 +1,4 @@
-/* compress.h - block compression helpers (Windows Compression API, Cabinet.dll).
+/* compress.h - block compression helpers (local patch: miniz deflate).
  * MIT License, see LICENSE.
  */
 #ifndef GSU_COMPRESS_H
@@ -7,7 +7,7 @@
 #include <windows.h>
 #include <stdint.h>
 
-/* Returns nonzero when the Windows Compression API is usable. */
+/* Returns nonzero when block compression is usable (always true with miniz). */
 BOOL gsu_compress_available(void);
 
 /* Compress one buffer.

@@ -62,8 +62,8 @@ case "$(uname -s)" in
             echo "warning: Wine not found; skipping Windows installer" >&2
             exit 0
         fi
-        echo ">> building gsetup tools (manifest-less, for Wine)"
-        "${ROOT}/packaging/gsetup/build-gsetup.sh" "${TOOLS}" --no-manifest
+        echo ">> building gsetup tools"
+        "${ROOT}/packaging/gsetup/build-gsetup.sh" "${TOOLS}"
 
         export WINEPREFIX="${WINEPREFIX:-${HOME}/.wine}"
         # Wine 9's PE DLLs need zlib1.dll from its x86_64-windows directory.
@@ -81,13 +81,12 @@ case "$(uname -s)" in
             export WINEPATH="Z:${WINE_DLL_DIR//\//\\}"
         fi
 
-        echo ">> packaging installer (Wine, uncompressed payload)"
+        echo ">> packaging installer (Wine)"
         WIN_APP_DIR="$("${WINE_BIN}" winepath -w "${APP_DIR}" 2>/dev/null || echo "Z:${APP_DIR//\//\\}")"
         WIN_OUT_FILE="$("${WINE_BIN}" winepath -w "${OUT_FILE}" 2>/dev/null || echo "Z:${OUT_FILE//\//\\}")"
         "${WINE_BIN}" "${TOOLS}/gsetup-pack.exe" \
             --folder "${WIN_APP_DIR}" \
             --output "${WIN_OUT_FILE}" \
-            --no-compress \
             "${PACK_ARGS[@]}"
         ;;
 esac

@@ -529,7 +529,7 @@ static BOOL package_open(Package *p, wchar_t *err, size_t errCch)
                 be->storedSize > be->origSize + 128u * 1024u * 1024u ||
                 be->dataOffset > dataSize || (uint64_t)be->storedSize > dataSize - be->dataOffset ||
                 (be->algo != GSU_ALGO_STORE && be->algo != GSU_ALGO_MSZIP &&
-                 be->algo != GSU_ALGO_XPRESS_HUFF)) {
+                 be->algo != GSU_ALGO_XPRESS_HUFF && be->algo != GSU_ALGO_DEFLATE)) {
                 swprintf_s(err, errCch, L"Installer index is corrupt (bad data block).");
                 return FALSE;
             }

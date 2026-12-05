@@ -36,6 +36,7 @@
 #define GSU_ALGO_MSZIP       1u
 #define GSU_ALGO_XPRESS_HUFF 2u
 #define GSU_ALGO_LZMS        3u
+#define GSU_ALGO_DEFLATE     4u /* local patch: miniz zlib deflate */
 
 /* Footer flags. */
 #define GSU_FLAG_COMPRESSED 0x00000001u

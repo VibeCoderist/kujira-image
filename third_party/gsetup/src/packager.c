@@ -112,7 +112,7 @@ static void usage(void)
     wprintf(L"      --all-users          install to Program Files for all users (needs admin)\n");
     wprintf(L"      --desktop            create a desktop shortcut by default in the GUI\n");
     wprintf(L"      --no-compress        store files without compression\n");
-    wprintf(L"      --algo <mszip|xpress>  compression algorithm (default: mszip)\n");
+    wprintf(L"      --algo <mszip|xpress>  requested mode; blocks are stored as deflate (default: mszip)\n");
     wprintf(L"      --exclude <pattern>  skip files matching a wildcard (repeatable, comma ok)\n");
     wprintf(L"      --config <file>      read options from a key=value file first\n");
     wprintf(L"  -v, --verbose            print every packaged file\n");
@@ -783,7 +783,7 @@ int wmain(int argc, wchar_t **argv_ref)
             wprintf(L"  compress: none\n");
         } else {
             wprintf(L"  compress: %ls (%ls)\n", gsu_algo_name(o.algo),
-                    gsu_compress_available() ? L"Compression API ready" : L"API unavailable, storing");
+                    gsu_compress_available() ? L"miniz deflate" : L"unavailable, storing");
         }
     }
 

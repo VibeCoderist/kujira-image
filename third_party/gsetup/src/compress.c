@@ -1,7 +1,12 @@
-/* compress.c - block compression helpers (Windows Compression API).
+/* compress.c - block compression helpers (miniz deflate).
  *
- * The Windows Compression API (compressapi.h / Cabinet.dll) has shipped with
- * Windows since Windows 8, so this needs no third-party library at all.
+ * Local Kujira patch: gsetup upstream uses the Windows Compression API
+ * (compressapi.h / Cabinet.dll). Wine's Cabinet.dll does not implement
+ * CreateCompressor, and its stub aborts the whole process instead of returning
+ * an error, so an MSZIP-compressed installer cannot even start under Wine.
+ * We compress blocks with the already-vendored miniz instead: same ratio for
+ * this payload, no system dependency, and decompression works everywhere.
+ *
  * MIT License, see LICENSE.
  */
 #define _CRT_SECURE_NO_WARNINGS
@@ -9,29 +14,19 @@
 #include "gsetup.h"
 #include "util.h"
 
-#include <compressapi.h>
+#include "miniz.h"
+
 #include <string.h>
 
-#pragma comment(lib, "cabinet.lib")
-
-static int g_available = -1;
-
-static BOOL algo_streamable(uint32_t algo)
+static int algo_streamable(uint32_t algo)
 {
-    return algo == GSU_ALGO_MSZIP || algo == GSU_ALGO_XPRESS_HUFF;
+    return algo == GSU_ALGO_DEFLATE || algo == GSU_ALGO_MSZIP ||
+           algo == GSU_ALGO_XPRESS_HUFF;
 }
 
 BOOL gsu_compress_available(void)
 {
-    COMPRESSOR_HANDLE h = NULL;
-    if (g_available < 0) {
-        g_available = 0;
-        if (CreateCompressor(COMPRESS_ALGORITHM_MSZIP, NULL, &h)) {
-            CloseCompressor(h);
-            g_available = 1;
-        }
-    }
-    return g_available ? TRUE : FALSE;
+    return TRUE;
 }
 
 static void store_copy(const void *in, uint32_t inLen, void **out, uint32_t *outLen,
@@ -49,12 +44,10 @@ static void store_copy(const void *in, uint32_t inLen, void **out, uint32_t *out
 BOOL gsu_compress_alloc(const void *in, uint32_t inLen, void **out, uint32_t *outLen,
                         uint32_t *outAlgo, int allowCompress, uint32_t preferAlgo)
 {
-    COMPRESSOR_HANDLE h = NULL;
-    DWORD winAlgo;
+    mz_ulong cap;
+    mz_ulong produced;
     void *buf;
-    size_t cap;
-    SIZE_T produced = 0;
-    BOOL ok;
+    int status;
 
     if (!out || !outLen || !outAlgo) {
         return FALSE;
@@ -63,44 +56,26 @@ BOOL gsu_compress_alloc(const void *in, uint32_t inLen, void **out, uint32_t *ou
     *outLen = 0;
     *outAlgo = GSU_ALGO_STORE;
 
-    if (inLen == 0 || !allowCompress || !gsu_compress_available() ||
-        !algo_streamable(preferAlgo)) {
+    if (inLen == 0 || !allowCompress || !algo_streamable(preferAlgo)) {
         store_copy(in, inLen, out, outLen, outAlgo);
         return TRUE;
     }
 
-    winAlgo = (preferAlgo == GSU_ALGO_XPRESS_HUFF) ? COMPRESS_ALGORITHM_XPRESS_HUFF
-                                                   : COMPRESS_ALGORITHM_MSZIP;
-    if (!CreateCompressor(winAlgo, NULL, &h)) {
+    cap = mz_compressBound((mz_ulong)inLen);
+    if (cap == 0 || cap > 0xFFFFFFFFu) {
         store_copy(in, inLen, out, outLen, outAlgo);
         return TRUE;
     }
+    buf = gsu_alloc((size_t)cap);
+    produced = cap;
+    status = mz_compress2((unsigned char *)buf, &produced,
+                          (const unsigned char *)in, (mz_ulong)inLen,
+                          MZ_DEFAULT_COMPRESSION);
 
-    cap = (size_t)inLen + (size_t)inLen / 8 + 65536;
-    buf = gsu_alloc(cap);
-    for (;;) {
-        SIZE_T outSize = 0;
-        ok = Compress(h, (LPCVOID)in, (SIZE_T)inLen, buf, (SIZE_T)cap, &outSize);
-        if (ok) {
-            produced = outSize;
-            break;
-        }
-        if (GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
-            cap = outSize + 65536;
-            buf = gsu_realloc(buf, cap);
-            continue;
-        }
-        CloseCompressor(h);
-        gsu_free(buf);
-        store_copy(in, inLen, out, outLen, outAlgo);
-        return TRUE;
-    }
-    CloseCompressor(h);
-
-    if (produced > 0 && produced < (SIZE_T)inLen) {
+    if (status == MZ_OK && produced > 0 && produced < (mz_ulong)inLen) {
         *out = buf;
         *outLen = (uint32_t)produced;
-        *outAlgo = preferAlgo;
+        *outAlgo = GSU_ALGO_DEFLATE;
     } else {
         gsu_free(buf);
         store_copy(in, inLen, out, outLen, outAlgo);
@@ -111,10 +86,7 @@ BOOL gsu_compress_alloc(const void *in, uint32_t inLen, void **out, uint32_t *ou
 BOOL gsu_decompress_block(const void *in, uint32_t inLen, void *out, uint32_t outLen,
                           uint32_t algo)
 {
-    DECOMPRESSOR_HANDLE h = NULL;
-    DWORD winAlgo;
-    SIZE_T produced = 0;
-    BOOL ok;
+    mz_ulong destLen;
 
     if (algo == GSU_ALGO_STORE) {
         if (inLen != outLen) {
@@ -125,17 +97,13 @@ BOOL gsu_decompress_block(const void *in, uint32_t inLen, void *out, uint32_t ou
         }
         return TRUE;
     }
-    if (!algo_streamable(algo) || outLen == 0) {
+    if (algo != GSU_ALGO_DEFLATE || outLen == 0) {
         return FALSE;
     }
-    winAlgo = (algo == GSU_ALGO_XPRESS_HUFF) ? COMPRESS_ALGORITHM_XPRESS_HUFF
-                                             : COMPRESS_ALGORITHM_MSZIP;
-    if (!CreateDecompressor(winAlgo, NULL, &h)) {
-        return FALSE;
-    }
-    ok = Decompress(h, (LPCVOID)in, (SIZE_T)inLen, out, (SIZE_T)outLen, &produced);
-    CloseDecompressor(h);
-    return ok && produced == (SIZE_T)outLen;
+    destLen = (mz_ulong)outLen;
+    return mz_uncompress((unsigned char *)out, &destLen,
+                         (const unsigned char *)in, (mz_ulong)inLen) == MZ_OK &&
+           destLen == (mz_ulong)outLen;
 }
 
 const wchar_t *gsu_algo_name(uint32_t algo)
@@ -143,6 +111,8 @@ const wchar_t *gsu_algo_name(uint32_t algo)
     switch (algo) {
     case GSU_ALGO_STORE:
         return L"store";
+    case GSU_ALGO_DEFLATE:
+        return L"deflate";
     case GSU_ALGO_MSZIP:
         return L"mszip";
     case GSU_ALGO_XPRESS_HUFF:
