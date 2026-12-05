@@ -155,14 +155,6 @@ void test_strip_reader_anchored_zoom() {
         Rect vp{0, 54, 1000, 746};
         view.open("184", pages, 1.0f, 0);
 
-        // Wait for asynchronous page decoding first: page dimensions drive the strip
-        // layout, so the momentum assertions below need a stable document height.
-        for (int w = 0; w < 300 && view.has_pending_pages(); ++w) {
-            view.update(0.016, vp, ren);
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        for (int w = 0; w < 10; ++w) view.update(0.05, vp, ren);
-
         // Scroll down to around page 7 using PageDown events
         SDL_Event kd{};
         kd.type = SDL_KEYDOWN;
@@ -209,30 +201,32 @@ void test_strip_reader_anchored_zoom() {
 
         // Reverse scroll direction flips mouse-wheel movement in StripReaderView (Vertical + Horizontal)
         view.set_direction(StripDirection::Vertical);
-        view.jump_to_page(5);
+        // Reverse scroll direction flips mouse-wheel movement. Both runs start from the
+        // exact same settled page, so no momentum carries over between them. Undecoded
+        // pages report a placeholder 2:3 size, so scroll well past one page to be safe.
+        view.set_direction(StripDirection::Vertical);
+        auto wheel_from_page = [&](int page, bool reverse) {
+            view.jump_to_page(page);
+            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            SDL_Event wh{};
+            wh.type = SDL_MOUSEWHEEL;
+            wh.wheel.y = -8; // normal wheel down -> advances pages
+            view.set_scroll_options(reverse, false);
+            for (int i = 0; i < 12; ++i) {
+                view.handle_event(wh, vp);
+                view.update(0.05, vp, ren);
+            }
+            for (int i = 0; i < 20; ++i) view.update(0.05, vp, ren);
+            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            return view.current_page_one_based();
+        };
+        view.jump_to_page(6);
         view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
-        int p_start = view.current_page_one_based();
-        SDL_Event wh{};
-        wh.type = SDL_MOUSEWHEEL;
-        wh.wheel.y = -3; // normal wheel down -> advances pages
-        view.set_scroll_options(false, false);
-        for (int i = 0; i < 6; ++i) {
-            view.handle_event(wh, vp);
-            view.update(0.05, vp, ren);
-        }
-        for (int i = 0; i < 12; ++i) view.update(0.05, vp, ren);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
-        int p_norm = view.current_page_one_based();
-        CHECK(p_norm > p_start);
-
-        view.set_scroll_options(true, false);
-        for (int i = 0; i < 6; ++i) {
-            view.handle_event(wh, vp); // same wheel event now scrolls UP
-            view.update(0.05, vp, ren);
-        }
-        for (int i = 0; i < 12; ++i) view.update(0.05, vp, ren);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
-        CHECK(view.current_page_one_based() < p_norm);
+        const int p_base = view.current_page_one_based();
+        const int p_down = wheel_from_page(6, false);
+        const int p_up = wheel_from_page(6, true);
+        CHECK(p_down > p_base);
+        CHECK(p_up < p_base);
 
         // Home / End / PageUp / PageDown + Light- / Light+ direction check in StripReaderView
         SDL_Event ke{};
