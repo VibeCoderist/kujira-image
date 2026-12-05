@@ -66,6 +66,20 @@ for dir in "${DLL_DIRS[@]}"; do
     done
 done
 
+# The official SDL2 MinGW DLLs ship unstripped (SDL2_ttf is ~68 MB). Stripping is
+# purely symbol removal and brings it back to ~1.8 MB.
+STRIP_BIN="${STRIP:-}"
+if [[ -z "${STRIP_BIN}" ]]; then
+    for candidate in x86_64-w64-mingw32-strip strip; do
+        if command -v "${candidate}" >/dev/null 2>&1; then STRIP_BIN="${candidate}"; break; fi
+    done
+fi
+if [[ -n "${STRIP_BIN}" ]]; then
+    for dll in "${STAGE}"/*.dll; do
+        [[ -f "${dll}" ]] && "${STRIP_BIN}" --strip-unneeded "${dll}" 2>/dev/null || true
+    done
+fi
+
 mkdir -p "${STAGE}/lang" "${STAGE}/fonts"
 cp -f "${ROOT}"/assets/lang/*.lang "${STAGE}/lang/"
 cp -f "${ROOT}"/assets/fonts/*.ttf "${STAGE}/fonts/"
