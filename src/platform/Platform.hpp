@@ -80,8 +80,11 @@ std::string detect_system_language();
 // Registers Kujira Image in the user's OS "Open With" / Default Apps list (no admin required).
 bool register_file_associations();
 
-// Applies OS-specific frameless window polish (e.g. Windows taskbar-aware maximize & double-click).
+// Applies OS-specific frameless window polish (e.g. Windows taskbar-aware maximize & touch registration).
 void configure_frameless_window(SDL_Window* window);
+
+// Returns true if Ctrl is held (also detects Windows Precision Touchpad synthetic Ctrl-wheel pinch).
+bool is_ctrl_pressed();
 
 // Detects connected removable SD cards, USB cameras, and MTP/PTP phone mounts.
 std::vector<MediaDevice> detect_camera_devices();

@@ -4,6 +4,7 @@
 #include "media/Exif.hpp"
 #include "media/ImageOps.hpp"
 #include "media/PhotoEngine.hpp"
+#include "ui/TouchTracker.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -189,6 +190,7 @@ private:
     bool panning_ = false;
     int pan_last_x_ = 0;
     int pan_last_y_ = 0;
+    TouchTracker touch_tracker_;
 
     // Explicit double-click state (avoids SDL2 cumulative clicks==3 single-click zoom bug)
     uint32_t last_click_ticks_ = 0;

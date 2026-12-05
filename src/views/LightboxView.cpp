@@ -697,11 +697,16 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
         }
     }
 
+    const int win_w = viewport.x + viewport.w;
+    const int win_h = viewport.y + viewport.h;
+    const bool native_touch_owns_mouse =
+        (touch_tracker_.active_count() > 0 || touch_tracker_.seen_any_finger());
+
     if (e.type == SDL_MOUSEMOTION) {
         hover_prev_ = !crop_mode_ && (index_ > 0) && prev_btn_rect_.contains(e.motion.x, e.motion.y);
         hover_next_ = !crop_mode_ && (index_ + 1 < images_.size()) &&
                       next_btn_rect_.contains(e.motion.x, e.motion.y);
-        if (panning_) {
+        if (panning_ && !(e.motion.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse)) {
             pan_x_ += (e.motion.x - pan_last_x_);
             pan_y_ += (e.motion.y - pan_last_y_);
             pan_last_x_ = e.motion.x;
@@ -712,20 +717,61 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
     }
 
     if (e.type == SDL_MOUSEWHEEL && !crop_mode_) {
-        if (e.wheel.y != 0) {
+        const double raw_wy = (e.wheel.preciseY != 0.0f)
+                                  ? static_cast<double>(e.wheel.preciseY)
+                                  : static_cast<double>(e.wheel.y);
+        if (std::abs(raw_wy) > 1e-6) {
             int mx = 0, my = 0;
             SDL_GetMouseState(&mx, &my);
-            int wy = reverse_zoom_ ? -e.wheel.y : e.wheel.y;
-            double factor = (wy > 0) ? 1.18 : (1.0 / 1.18);
+            const double wy = reverse_zoom_ ? -raw_wy : raw_wy;
+            const double factor = std::pow(1.18, wy);
             zoom_at(zoom_ * factor, mx, my, viewport);
         }
         return true;
     }
 
+    if (e.type == SDL_FINGERDOWN && !crop_mode_) {
+        const int count = touch_tracker_.on_finger_down(
+            e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, win_w, win_h);
+        if (count >= 2) {
+            panning_ = false;
+            return true;
+        }
+        return false;
+    }
+
+    if (e.type == SDL_FINGERMOTION && !crop_mode_) {
+        double dx_norm = 0.0, dy_norm = 0.0, scale = 1.0, cx_px = 0.0, cy_px = 0.0;
+        const bool got_pinch = touch_tracker_.on_finger_motion(
+            e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, e.tfinger.dx, e.tfinger.dy,
+            win_w, win_h, dx_norm, dy_norm, scale, cx_px, cy_px);
+        if (touch_tracker_.active_count() >= 2) {
+            panning_ = false;
+            if (got_pinch) {
+                int anchor_x = std::clamp(static_cast<int>(std::lround(cx_px)),
+                                          viewport.x, viewport.x + viewport.w);
+                int anchor_y = std::clamp(static_cast<int>(std::lround(cy_px)),
+                                          viewport.y, viewport.y + viewport.h);
+                zoom_at(zoom_ * scale, anchor_x, anchor_y, viewport);
+            }
+            return true;
+        }
+        if (zoom_ > 1.02 && !panning_) {
+            pan_x_ += dx_norm * static_cast<double>(win_w);
+            pan_y_ += dy_norm * static_cast<double>(win_h);
+            return true;
+        }
+    }
+
+    if (e.type == SDL_FINGERUP && !crop_mode_) {
+        touch_tracker_.on_finger_up(e.tfinger.fingerId, win_w, win_h);
+        return false;
+    }
+
     if (e.type == SDL_MULTIGESTURE && !crop_mode_) {
-        if (e.mgesture.numFingers >= 2 && std::abs(e.mgesture.dDist) > 0.0005f) {
-            const int win_w = viewport.x + viewport.w;
-            const int win_h = viewport.y + viewport.h;
+        // Fallback for devices that emit SDL_MULTIGESTURE without individual SDL_FINGER* contacts
+        if (touch_tracker_.active_count() < 2 &&
+            e.mgesture.numFingers >= 2 && std::abs(e.mgesture.dDist) > 0.0005f) {
             int anchor_x = std::clamp(static_cast<int>(std::lround(e.mgesture.x * win_w)),
                                       viewport.x, viewport.x + viewport.w);
             int anchor_y = std::clamp(static_cast<int>(std::lround(e.mgesture.y * win_h)),
@@ -736,15 +782,8 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
         return true;
     }
 
-    if (e.type == SDL_FINGERMOTION && !crop_mode_) {
-        if (zoom_ > 1.02 && !panning_) {
-            pan_x_ += static_cast<double>(e.tfinger.dx) * viewport.w;
-            pan_y_ += static_cast<double>(e.tfinger.dy) * viewport.h;
-            return true;
-        }
-    }
-
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+        if (touch_tracker_.active_count() >= 2) return true;
         if (!viewport.contains(e.button.x, e.button.y)) return false;
 
         if (!crop_mode_ && index_ > 0 && prev_btn_rect_.contains(e.button.x, e.button.y)) {

@@ -1208,6 +1208,11 @@ void TopBar::layout(int window_w, FontManager& fonts) {
 }
 
 bool TopBar::handle_event(const SDL_Event& e) {
+    if (e.type == SDL_MOUSEMOTION) {
+        Rect hit{whale_rect_.x - 4, whale_rect_.y - 4, whale_rect_.w + 8, whale_rect_.h + 8};
+        whale_hovered_ = (!dropdown_open() && hit.contains(e.motion.x, e.motion.y));
+    }
+
     // 1. Root Switcher Dropdown
     if (dropdown_open_) {
         if (e.type == SDL_MOUSEMOTION) {
@@ -1551,8 +1556,13 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     ui_draw::fill_rect(r, Rect{0, 0, window_w_, kMainHeight}, theme.topbar_bg);
     ui_draw::fill_rect(r, Rect{0, kMainHeight - 1, window_w_, 1}, theme.topbar_border);
 
-    // Subtle whale fluke brand mark
-    vector_icons::draw(r, IconKind::WhaleFluke, whale_rect_, theme.accent);
+    // Subtle whale fluke brand mark (with hover highlight)
+    if (whale_hovered_ && !dropdown_open()) {
+        Rect hbox{whale_rect_.x - 4, whale_rect_.y - 4, whale_rect_.w + 8, whale_rect_.h + 8};
+        ui_draw::fill_rounded_rect(r, hbox, 7, theme.button_hover);
+    }
+    vector_icons::draw(r, IconKind::WhaleFluke, whale_rect_,
+                       (whale_hovered_ && !dropdown_open()) ? theme.accent_hover : theme.accent);
 
     // Title & subtitle
     if (title_rect_.w > 30) {
@@ -1924,6 +1934,37 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
                 }
             }
         }
+    }
+
+    // Whale icon hover version info bubble
+    if (whale_hovered_ && !dropdown_open() && whale_rect_.w > 0) {
+        const std::string ver_label = "Kujira Image v0.3.0";
+        int vw = 0, vh = 0;
+        fonts.measure(ver_label, 13, vw, vh);
+        const int pad_x = 12;
+        const int pad_y = 7;
+        const int bw = vw + pad_x * 2;
+        const int bh = vh + pad_y * 2;
+        const int bx = std::clamp(whale_rect_.x - 2, 8, std::max(8, window_w_ - bw - 8));
+        const int by = kMainHeight + 6;
+        Rect bubble{bx, by, bw, bh};
+
+        // Soft drop shadow + rounded tooltip bubble
+        ui_draw::fill_rounded_rect(r, Rect{bx + 2, by + 3, bw, bh}, 8, Color{0, 0, 0, 105});
+        ui_draw::fill_rounded_rect(r, bubble, 8, theme.topbar_bg);
+        ui_draw::draw_rounded_rect(r, bubble, 8, theme.card_border);
+
+        // Small upward caret aligned with whale icon center
+        const int cx = std::clamp(whale_rect_.x + whale_rect_.w / 2, bx + 10, bx + bw - 10);
+        ui_draw::set_color(r, theme.topbar_bg);
+        for (int dy = 0; dy < 5; ++dy) {
+            SDL_RenderDrawLine(r, cx - dy, by - 5 + dy, cx + dy, by - 5 + dy);
+        }
+        ui_draw::set_color(r, theme.card_border);
+        SDL_RenderDrawLine(r, cx, by - 5, cx - 5, by);
+        SDL_RenderDrawLine(r, cx, by - 5, cx + 5, by);
+
+        fonts.draw_text(r, ver_label, bx + pad_x, by + pad_y, 13, theme.text);
     }
 }
 

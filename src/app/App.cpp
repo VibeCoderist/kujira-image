@@ -124,6 +124,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     SDL_SetWindowMinimumSize(window_, 640, 440);
     SDL_GetWindowPosition(window_, &normal_win_x_, &normal_win_y_);
     platform::configure_frameless_window(window_);
+    SDL_RaiseWindow(window_);
     if (const char* drv = SDL_GetCurrentVideoDriver();
         drv && (std::string(drv) == "x11" || std::string(drv) == "windows")) {
         use_manual_drag_ = true;
@@ -1807,7 +1808,7 @@ int App::run() {
         // Self-calibrate vsync_dt gently to true display VSync period (handles 59.94Hz or 120Hz+ panels)
         if (was_animating && has_vsync_ && !vsync_broken && raw_dt >= 0.0025 && raw_dt <= 0.04) {
             if (std::abs(raw_dt - vsync_dt) <= vsync_dt * 0.25) {
-                vsync_dt = 0.90 * vsync_dt + 0.10 * raw_dt;
+                vsync_dt = 0.98 * vsync_dt + 0.02 * raw_dt;
                 steady_dt_count = 0;
             } else {
                 if (steady_dt_count == 0 ||
@@ -1892,10 +1893,14 @@ int App::run() {
                     topbar_.set_maximized(false);
                     return;
                 }
-                if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-                    if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
-                    win_drag_pending_ = false;
-                    win_dragging_ = false;
+                if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+                    e.window.event == SDL_WINDOWEVENT_LEAVE) {
+                    topbar_.clear_hover();
+                    if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                        if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
+                        win_drag_pending_ = false;
+                        win_dragging_ = false;
+                    }
                     return;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_MOVED ||

@@ -1,5 +1,6 @@
 #include "views/StripReaderView.hpp"
 #include "core/I18n.hpp"
+#include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/Theme.hpp"
 
@@ -433,12 +434,18 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
     }
 
     if (e.type == SDL_MOUSEWHEEL) {
-        if ((SDL_GetModState() & KMOD_CTRL) != 0) {
-            if (e.wheel.y != 0) {
+        const double raw_wy = (e.wheel.preciseY != 0.0f)
+                                  ? static_cast<double>(e.wheel.preciseY)
+                                  : static_cast<double>(e.wheel.y);
+        const double raw_wx = (e.wheel.preciseX != 0.0f)
+                                  ? static_cast<double>(e.wheel.preciseX)
+                                  : static_cast<double>(e.wheel.x);
+        if (platform::is_ctrl_pressed()) {
+            if (std::abs(raw_wy) > 1e-6) {
                 int mx = 0, my = 0;
                 SDL_GetMouseState(&mx, &my);
-                int wy = reverse_zoom_ ? -e.wheel.y : e.wheel.y;
-                double factor = (wy > 0) ? 1.14 : (1.0 / 1.14);
+                const double wy = reverse_zoom_ ? -raw_wy : raw_wy;
+                const double factor = std::pow(1.14, wy);
                 double anchor = horiz ? static_cast<double>(mx - viewport.x)
                                       : static_cast<double>(my - viewport.y);
                 set_zoom(static_cast<float>(zoom_ * factor), viewport, anchor, true);
@@ -448,11 +455,11 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         // Normal vertical wheel advances smoothly along the reading direction (down / right / left-for-RTL)
         double delta = 0.0;
         if (rtl) {
-            delta = -static_cast<double>(e.wheel.x) - static_cast<double>(e.wheel.y);
+            delta = -raw_wx - raw_wy;
         } else if (horiz) {
-            delta = static_cast<double>(e.wheel.x) - static_cast<double>(e.wheel.y);
+            delta = raw_wx - raw_wy;
         } else {
-            delta = -static_cast<double>(e.wheel.y);
+            delta = -raw_wy;
         }
         if (reverse_scroll_) delta = -delta;
         touch_coasting_ = false;
@@ -461,53 +468,56 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         return true;
     }
 
+    const int win_w = viewport.x + viewport.w;
+    const int win_h = viewport.y + viewport.h;
+    const bool native_touch_owns_mouse =
+        (touch_tracker_.active_count() > 0 || touch_tracker_.seen_any_finger());
+
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
-        e.button.which != SDL_TOUCH_MOUSEID &&
+        !(e.button.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse) &&
         viewport.contains(e.button.x, e.button.y)) {
         pan_dragging_ = true;
+        pan_drag_from_touch_ = (e.button.which == SDL_TOUCH_MOUSEID);
         pan_last_x_ = e.button.x;
         pan_last_y_ = e.button.y;
         scroll_vel_ = 0.0;
         touch_coasting_ = false;
+        touch_vel_ema_ = 0.0;
+        touch_last_ms_ = SDL_GetTicks();
         return true;
     }
 
     if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
         if (pan_dragging_) {
+            const bool from_touch = pan_drag_from_touch_;
             pan_dragging_ = false;
+            pan_drag_from_touch_ = false;
+            if (from_touch) {
+                const uint32_t now_ms = SDL_GetTicks();
+                const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
+                if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > 60.0) {
+                    scroll_vel_ = std::clamp(
+                        touch_vel_ema_ * static_cast<double>(touch_momentum_) * 1.22,
+                        -18000.0, 18000.0);
+                    touch_coasting_ = true;
+                }
+            }
+            touch_vel_ema_ = 0.0;
             return true;
         }
     }
 
-    if (e.type == SDL_MOUSEMOTION && pan_dragging_ && e.motion.which != SDL_TOUCH_MOUSEID) {
+    if (e.type == SDL_MOUSEMOTION && pan_dragging_ &&
+        !(e.motion.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse)) {
         int dx = e.motion.x - pan_last_x_;
         int dy = e.motion.y - pan_last_y_;
         pan_last_x_ = e.motion.x;
         pan_last_y_ = e.motion.y;
         scroll_x_ += rtl ? dx : -dx;
         scroll_y_ -= dy;
-        clamp_scroll(viewport);
-        return true;
-    }
-
-    if (e.type == SDL_FINGERDOWN) {
-        ++touch_fingers_;
-        scroll_vel_ = 0.0;
-        touch_coasting_ = false;
-        pan_dragging_ = false;
-        touch_vel_ema_ = 0.0;
-        touch_last_ms_ = SDL_GetTicks();
-        return true;
-    }
-
-    if (e.type == SDL_FINGERMOTION) {
-        if (touch_fingers_ <= 1) {
-            const double dx_px = static_cast<double>(e.tfinger.dx) * static_cast<double>(viewport.w);
-            const double dy_px = static_cast<double>(e.tfinger.dy) * static_cast<double>(viewport.h);
-            scroll_x_ += rtl ? dx_px : -dx_px;
-            scroll_y_ -= dy_px;
-
-            const double primary_delta = horiz ? (rtl ? dx_px : -dx_px) : -dy_px;
+        if (pan_drag_from_touch_) {
+            const double primary_delta = horiz ? static_cast<double>(rtl ? dx : -dx)
+                                               : static_cast<double>(-dy);
             const uint32_t now_ms = SDL_GetTicks();
             const double dt = (touch_last_ms_ > 0 && now_ms > touch_last_ms_)
                                   ? std::clamp(static_cast<double>(now_ms - touch_last_ms_) / 1000.0,
@@ -518,14 +528,60 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
             touch_vel_ema_ = (std::abs(touch_vel_ema_) < 1.0)
                                  ? inst_v
                                  : (0.40 * touch_vel_ema_ + 0.60 * inst_v);
-            clamp_scroll(viewport);
         }
+        clamp_scroll(viewport);
+        return true;
+    }
+
+    if (e.type == SDL_FINGERDOWN) {
+        touch_tracker_.on_finger_down(e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, win_w, win_h);
+        scroll_vel_ = 0.0;
+        touch_coasting_ = false;
+        pan_dragging_ = false;
+        pan_drag_from_touch_ = false;
+        touch_vel_ema_ = 0.0;
+        touch_last_ms_ = SDL_GetTicks();
+        return true;
+    }
+
+    if (e.type == SDL_FINGERMOTION) {
+        double dx_norm = 0.0, dy_norm = 0.0, scale = 1.0, cx_px = 0.0, cy_px = 0.0;
+        const bool got_pinch = touch_tracker_.on_finger_motion(
+            e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, e.tfinger.dx, e.tfinger.dy,
+            win_w, win_h, dx_norm, dy_norm, scale, cx_px, cy_px);
+        if (touch_tracker_.active_count() >= 2) {
+            scroll_vel_ = 0.0;
+            touch_coasting_ = false;
+            touch_vel_ema_ = 0.0;
+            if (got_pinch) {
+                double anchor = horiz ? (cx_px - viewport.x) : (cy_px - viewport.y);
+                set_zoom(static_cast<float>(zoom_ * scale), viewport, anchor, true);
+            }
+            return true;
+        }
+        const double dx_px = dx_norm * static_cast<double>(win_w);
+        const double dy_px = dy_norm * static_cast<double>(win_h);
+        scroll_x_ += rtl ? dx_px : -dx_px;
+        scroll_y_ -= dy_px;
+
+        const double primary_delta = horiz ? (rtl ? dx_px : -dx_px) : -dy_px;
+        const uint32_t now_ms = SDL_GetTicks();
+        const double dt = (touch_last_ms_ > 0 && now_ms > touch_last_ms_)
+                              ? std::clamp(static_cast<double>(now_ms - touch_last_ms_) / 1000.0,
+                                           0.004, 0.08)
+                              : 0.016;
+        touch_last_ms_ = now_ms;
+        const double inst_v = primary_delta / dt;
+        touch_vel_ema_ = (std::abs(touch_vel_ema_) < 1.0)
+                             ? inst_v
+                             : (0.40 * touch_vel_ema_ + 0.60 * inst_v);
+        clamp_scroll(viewport);
         return true;
     }
 
     if (e.type == SDL_FINGERUP) {
-        touch_fingers_ = std::max(0, touch_fingers_ - 1);
-        if (touch_fingers_ == 0) {
+        const int count = touch_tracker_.on_finger_up(e.tfinger.fingerId, win_w, win_h);
+        if (count == 0) {
             const uint32_t now_ms = SDL_GetTicks();
             const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
             if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > 60.0) {
@@ -540,12 +596,14 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
     }
 
     if (e.type == SDL_MULTIGESTURE) {
-        if (e.mgesture.numFingers >= 2 && std::abs(e.mgesture.dDist) > 0.0005f) {
+        // Fallback for devices that emit SDL_MULTIGESTURE without individual SDL_FINGER* contacts
+        if (touch_tracker_.active_count() < 2 &&
+            e.mgesture.numFingers >= 2 && std::abs(e.mgesture.dDist) > 0.0005f) {
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
             touch_vel_ema_ = 0.0;
-            double anchor = horiz ? (static_cast<double>(e.mgesture.x) * viewport.w)
-                                  : (static_cast<double>(e.mgesture.y) * viewport.h);
+            double anchor = horiz ? (static_cast<double>(e.mgesture.x) * win_w - viewport.x)
+                                  : (static_cast<double>(e.mgesture.y) * win_h - viewport.y);
             double next_zoom = zoom_ + e.mgesture.dDist * zoom_ * 4.5;
             set_zoom(static_cast<float>(next_zoom), viewport, anchor, true);
         }
@@ -655,8 +713,8 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
         // Viscous + constant kinetic (Coulomb) friction: dv/dt = -k*v - c*sign(v)
         // Gives a generous high-speed glide and a crisp, finite-time stop without a long
         // sub-pixel crawl tail where <1 px/frame LCD pixel-boundary stepping becomes visible.
-        const double k = touch_coasting_ ? 2.4 : 7.5;
-        const double c = touch_coasting_ ? 520.0 : 650.0;
+        const double k = touch_coasting_ ? 2.1 : 7.5;
+        const double c = touch_coasting_ ? 700.0 : 720.0;
         const double dir = (scroll_vel_ >= 0.0) ? 1.0 : -1.0;
         const double v0 = std::abs(scroll_vel_);
         const double ratio = c / k;

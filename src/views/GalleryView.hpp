@@ -2,6 +2,7 @@
 
 #include "core/Types.hpp"
 #include "ui/ScrollBar.hpp"
+#include "ui/TouchTracker.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -161,13 +162,19 @@ private:
     bool reverse_zoom_ = false;
     float touch_momentum_ = 1.5f;
     bool touch_coasting_ = false;
-    int touch_fingers_ = 0;
+    TouchTracker touch_tracker_;
     bool touch_pinching_ = false;
     uint32_t touch_pinch_end_ms_ = 0;
     bool touch_dragging_ = false;
     double touch_total_move_ = 0.0;
     double touch_vel_ema_ = 0.0;
     uint32_t touch_last_ms_ = 0;
+    bool mouse_drag_armed_ = false;
+    bool mouse_dragging_ = false;
+    int mouse_drag_start_y_ = 0;
+    int mouse_drag_last_y_ = 0;
+    double mouse_vel_ema_ = 0.0;
+    uint32_t mouse_last_ms_ = 0;
     int hovered_header_ = -1;
     int pressed_header_ = -1;
     int hovered_index_ = -1;

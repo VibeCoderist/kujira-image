@@ -3,6 +3,8 @@
 #include "core/Types.hpp"
 #include "portable-file-dialogs.h"
 
+#include <SDL2/SDL.h>
+
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -674,6 +676,10 @@ bool register_file_associations() {
 }
 
 void configure_frameless_window(SDL_Window* /*window*/) {}
+
+bool is_ctrl_pressed() {
+    return (SDL_GetModState() & KMOD_CTRL) != 0;
+}
 
 // WPD stubs on Linux (Linux uses gvfs MTP/PTP filesystem mounts instead)
 std::vector<MediaDevice> detect_wpd_devices() { return {}; }

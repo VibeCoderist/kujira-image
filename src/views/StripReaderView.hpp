@@ -4,6 +4,7 @@
 #include "core/Types.hpp"
 #include "media/ImageOps.hpp"
 #include "ui/ScrollBar.hpp"
+#include "ui/TouchTracker.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -136,10 +137,11 @@ private:
     bool reverse_zoom_ = false;
     float touch_momentum_ = 1.5f;
     bool touch_coasting_ = false;
-    int touch_fingers_ = 0;
+    TouchTracker touch_tracker_;
     double touch_vel_ema_ = 0.0;
     uint32_t touch_last_ms_ = 0;
     bool pan_dragging_ = false;
+    bool pan_drag_from_touch_ = false;
     int pan_last_x_ = 0;
     int pan_last_y_ = 0;
     Rect last_viewport_{0, 54, 1280, 786};

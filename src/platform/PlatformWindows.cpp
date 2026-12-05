@@ -449,6 +449,22 @@ void configure_frameless_window(SDL_Window* window) {
     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+    // Ensure Win32 WM_TOUCH multi-touch registration is active after borderless style updates.
+    using RegisterTouchWindowFn = BOOL(WINAPI*)(HWND, ULONG);
+    if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        auto reg_touch = reinterpret_cast<RegisterTouchWindowFn>(
+            reinterpret_cast<void*>(GetProcAddress(user32, "RegisterTouchWindow")));
+        if (reg_touch) {
+            constexpr ULONG kTwfFineTouch = 0x00000001;
+            constexpr ULONG kTwfWantPalm = 0x00000002;
+            reg_touch(hwnd, kTwfFineTouch | kTwfWantPalm);
+        }
+    }
+}
+
+bool is_ctrl_pressed() {
+    return ((SDL_GetModState() & KMOD_CTRL) != 0) || ((GetKeyState(VK_CONTROL) & 0x8000) != 0);
 }
 
 } // namespace kujira::platform

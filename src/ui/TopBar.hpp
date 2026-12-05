@@ -178,6 +178,7 @@ public:
         return dropdown_open_ || menu_open_ || edit_more_open_ || import_opts_open_;
     }
     void close_dropdown() noexcept;
+    void clear_hover() noexcept { whale_hovered_ = false; }
 
     void layout(int window_w, FontManager& fonts);
     bool handle_event(const SDL_Event& e);
@@ -245,6 +246,7 @@ private:
 
     int window_w_ = 1280;
     Rect whale_rect_{};
+    bool whale_hovered_ = false;
     Rect title_rect_{};
 
     // Main bar widgets
