@@ -154,6 +154,8 @@ private:
     float touch_momentum_ = 1.5f;
     bool touch_coasting_ = false;
     int touch_fingers_ = 0;
+    bool touch_pinching_ = false;
+    uint32_t touch_pinch_end_ms_ = 0;
     bool touch_dragging_ = false;
     double touch_total_move_ = 0.0;
     double touch_vel_ema_ = 0.0;

@@ -308,8 +308,9 @@ void GalleryView::set_tile_size(int px, int viewport_w, int viewport_h, double a
     double ay = std::clamp(anchor_y_in_vp, 0.0, static_cast<double>(vp.h));
     const GridLayout& old_gl = ensure_layout(vp);
 
-    // Find anchor item near scroll_y_ + ay
+    // Find anchor item & fractional vertical offset inside its row near scroll_y_ + ay
     size_t anchor_idx = 0;
+    double anchor_row_frac = 0.0;
     double doc_y = scroll_y_ + ay;
     for (const auto& sec : old_gl.sections) {
         int row_step = old_gl.cell_h + old_gl.gap;
@@ -317,6 +318,9 @@ void GalleryView::set_tile_size(int px, int viewport_w, int viewport_h, double a
         if (doc_y <= sec_end) {
             int r = std::clamp(static_cast<int>((doc_y - sec.y_grid) / std::max(1, row_step)),
                                0, std::max(0, sec.rows - 1));
+            double row_top = static_cast<double>(sec.y_grid + r * row_step);
+            anchor_row_frac = std::clamp((doc_y - row_top) / static_cast<double>(std::max(1, row_step)),
+                                         0.0, 1.0);
             anchor_idx = std::min(items_.empty() ? 0 : items_.size() - 1,
                                   sec.start_index + static_cast<size_t>(r) * old_gl.cols);
             break;
@@ -325,14 +329,19 @@ void GalleryView::set_tile_size(int px, int viewport_w, int viewport_h, double a
     }
 
     tile_size_ = px;
+    if (!touch_pinching_) {
+        tile_size_f_ = static_cast<double>(px);
+    }
     layout_dirty_ = true;
 
     if (!items_.empty()) {
         const GridLayout& new_gl = ensure_layout(vp);
+        const int new_row_step = new_gl.cell_h + new_gl.gap;
         for (const auto& sec : new_gl.sections) {
             if (anchor_idx >= sec.start_index && anchor_idx < sec.start_index + sec.count) {
                 int r = static_cast<int>((anchor_idx - sec.start_index) / new_gl.cols);
-                scroll_y_ = static_cast<double>(sec.y_grid + r * (new_gl.cell_h + new_gl.gap)) - ay;
+                scroll_y_ = static_cast<double>(sec.y_grid + r * new_row_step) +
+                            anchor_row_frac * new_row_step - ay;
                 break;
             }
         }
@@ -442,60 +451,78 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         return true;
     }
 
+    auto clear_pointer_highlights = [this]() {
+        hovered_index_ = -1;
+        hovered_header_ = -1;
+        hover_heart_ = false;
+        pressed_index_ = -1;
+        pressed_header_ = -1;
+        pressed_heart_ = false;
+    };
+
     if (e.type == SDL_FINGERDOWN) {
         ++touch_fingers_;
         scroll_vel_ = 0.0;
         touch_coasting_ = false;
-        if (touch_fingers_ == 1) {
+        if (touch_fingers_ == 1 && !touch_pinching_) {
             touch_dragging_ = false;
             touch_total_move_ = 0.0;
             touch_vel_ema_ = 0.0;
             touch_last_ms_ = SDL_GetTicks();
-        } else {
-            // Multi-finger pinch starting: cancel any pending tap/scroll
-            pressed_index_ = -1;
-            pressed_header_ = -1;
-            touch_dragging_ = false;
-            touch_vel_ema_ = 0.0;
-            tile_size_f_ = static_cast<double>(tile_size_);
+            return false; // Allow single-finger tap to resolve unless dragged or 2nd finger joins
         }
-        return false; // Let single taps still resolve via click hit-testing unless finger drags
+        // Two or more fingers on screen: enter pinch mode and cancel ALL highlight/selection!
+        touch_pinching_ = true;
+        touch_dragging_ = false;
+        touch_vel_ema_ = 0.0;
+        clear_pointer_highlights();
+        tile_size_f_ = static_cast<double>(tile_size_);
+        return true;
     }
 
     if (e.type == SDL_FINGERMOTION) {
-        if (touch_fingers_ <= 1) {
-            const double dy = static_cast<double>(e.tfinger.dy) * static_cast<double>(viewport.h);
-            scroll_y_ -= dy;
-            clamp_scroll(viewport);
-            touch_total_move_ += std::abs(dy);
-            if (touch_total_move_ > 8.0) {
-                touch_dragging_ = true;
-                pressed_index_ = -1;
-                pressed_header_ = -1;
-            }
-            const uint32_t now_ms = SDL_GetTicks();
-            const double dt = (touch_last_ms_ > 0 && now_ms > touch_last_ms_)
-                                  ? std::clamp(static_cast<double>(now_ms - touch_last_ms_) / 1000.0,
-                                               0.004, 0.08)
-                                  : 0.016;
-            touch_last_ms_ = now_ms;
-            const double inst_v = (-dy) / dt;
-            touch_vel_ema_ = (std::abs(touch_vel_ema_) < 1.0)
-                                 ? inst_v
-                                 : (0.40 * touch_vel_ema_ + 0.60 * inst_v);
+        if (touch_fingers_ >= 2 || touch_pinching_) {
+            clear_pointer_highlights();
             return true;
         }
+        const double dy = static_cast<double>(e.tfinger.dy) * static_cast<double>(viewport.h);
+        scroll_y_ -= dy;
+        clamp_scroll(viewport);
+        touch_total_move_ += std::abs(dy);
+        if (touch_total_move_ > 8.0) {
+            touch_dragging_ = true;
+            clear_pointer_highlights();
+        }
+        const uint32_t now_ms = SDL_GetTicks();
+        const double dt = (touch_last_ms_ > 0 && now_ms > touch_last_ms_)
+                              ? std::clamp(static_cast<double>(now_ms - touch_last_ms_) / 1000.0,
+                                           0.004, 0.08)
+                              : 0.016;
+        touch_last_ms_ = now_ms;
+        const double inst_v = (-dy) / dt;
+        touch_vel_ema_ = (std::abs(touch_vel_ema_) < 1.0)
+                             ? inst_v
+                             : (0.40 * touch_vel_ema_ + 0.60 * inst_v);
         return true;
     }
 
     if (e.type == SDL_FINGERUP) {
         touch_fingers_ = std::max(0, touch_fingers_ - 1);
+        if (touch_pinching_) {
+            clear_pointer_highlights();
+            touch_dragging_ = false;
+            touch_vel_ema_ = 0.0;
+            if (touch_fingers_ == 0) {
+                touch_pinching_ = false;
+                touch_pinch_end_ms_ = SDL_GetTicks();
+            }
+            return true;
+        }
         if (touch_fingers_ == 0) {
             const bool was_drag = touch_dragging_;
             touch_dragging_ = false;
             if (was_drag) {
-                pressed_index_ = -1;
-                pressed_header_ = -1;
+                clear_pointer_highlights();
                 const uint32_t now_ms = SDL_GetTicks();
                 const bool fresh = (touch_last_ms_ == 0 || (now_ms - touch_last_ms_) <= 140);
                 if (fresh && touch_momentum_ > 0.05f && std::abs(touch_vel_ema_) > 60.0) {
@@ -512,33 +539,45 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
     }
 
     if (e.type == SDL_MULTIGESTURE) {
-        if (e.mgesture.numFingers >= 2 && std::abs(e.mgesture.dDist) > 0.0005f) {
-            pressed_index_ = -1;
-            pressed_header_ = -1;
+        if (e.mgesture.numFingers >= 2) {
+            touch_pinching_ = true;
             touch_dragging_ = false;
             scroll_vel_ = 0.0;
             touch_coasting_ = false;
+            touch_vel_ema_ = 0.0;
+            clear_pointer_highlights();
 
-            if (std::abs(tile_size_f_ - static_cast<double>(tile_size_)) > 2.0) {
-                tile_size_f_ = static_cast<double>(tile_size_);
-            }
-            tile_size_f_ = std::clamp(
-                tile_size_f_ + static_cast<double>(e.mgesture.dDist) * tile_size_f_ * 2.8,
-                110.0, 400.0);
-            int next_size = static_cast<int>(std::lround(tile_size_f_));
-            if (next_size != tile_size_) {
-                const int win_h = viewport.y + viewport.h;
-                const double anchor_y = std::clamp(
-                    static_cast<double>(e.mgesture.y) * static_cast<double>(win_h) - viewport.y,
-                    0.0, static_cast<double>(viewport.h));
-                set_tile_size(next_size, viewport.w, viewport.h, anchor_y);
-                if (on_tile_size_changed_) on_tile_size_changed_(tile_size_);
+            if (std::abs(e.mgesture.dDist) > 0.0005f) {
+                tile_size_f_ = std::clamp(
+                    tile_size_f_ * (1.0 + static_cast<double>(e.mgesture.dDist) * 3.8),
+                    110.0, 400.0);
+                int next_size = static_cast<int>(std::lround(tile_size_f_));
+                if (next_size != tile_size_) {
+                    const int win_h = viewport.y + viewport.h;
+                    const double anchor_y = std::clamp(
+                        static_cast<double>(e.mgesture.y) * static_cast<double>(win_h) - viewport.y,
+                        0.0, static_cast<double>(viewport.h));
+                    set_tile_size(next_size, viewport.w, viewport.h, anchor_y);
+                    if (on_tile_size_changed_) on_tile_size_changed_(tile_size_);
+                }
             }
         }
         return true;
     }
 
+    const uint32_t now_ms = SDL_GetTicks();
+    const bool pinch_blocked =
+        (touch_fingers_ >= 2 || touch_pinching_ ||
+         (touch_pinch_end_ms_ != 0 && (now_ms - touch_pinch_end_ms_) < 160));
+
     if (e.type == SDL_MOUSEMOTION) {
+        if (pinch_blocked ||
+            (e.motion.which == SDL_TOUCH_MOUSEID && (touch_dragging_ || touch_fingers_ > 0))) {
+            hovered_header_ = -1;
+            hovered_index_ = -1;
+            hover_heart_ = false;
+            return false;
+        }
         hovered_header_ = hit_test_header(e.motion.x, e.motion.y, viewport);
         bool hh = false;
         hovered_index_ = (hovered_header_ >= 0)
@@ -549,7 +588,8 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
     }
 
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-        if (e.button.which == SDL_TOUCH_MOUSEID && (touch_dragging_ || touch_fingers_ >= 2)) {
+        if (pinch_blocked || (e.button.which == SDL_TOUCH_MOUSEID && touch_dragging_)) {
+            clear_pointer_highlights();
             return true;
         }
         int hdr = hit_test_header(e.button.x, e.button.y, viewport);
@@ -567,6 +607,10 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
     }
 
     if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+        if (pinch_blocked) {
+            clear_pointer_highlights();
+            return true;
+        }
         if (pressed_header_ >= 0) {
             int hdr = hit_test_header(e.button.x, e.button.y, viewport);
             int was_hdr = pressed_header_;

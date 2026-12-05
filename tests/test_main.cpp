@@ -593,8 +593,28 @@ void test_scale_2500_images_and_whale_loader() {
         for (int k = 0; k < 30; ++k) gv.update(0.03, vp);
         CHECK(gv.scroll_y() > after_drag + 400.0); // Significant flick glide!
 
-        // Touch pinch-to-zoom resizes gallery tiles smoothly
+        // Touch pinch-to-zoom resizes gallery tiles smoothly and never selects/highlights items
+        int sel_before = gv.selected_count();
         int size_before = gv.tile_size();
+        SDL_Event f1{}; f1.type = SDL_FINGERDOWN;
+        SDL_Event f2{}; f2.type = SDL_FINGERDOWN;
+        gv.handle_event(f1, vp);
+        gv.handle_event(f2, vp);
+        SDL_Event synth_down{};
+        synth_down.type = SDL_MOUSEBUTTONDOWN;
+        synth_down.button.button = SDL_BUTTON_LEFT;
+        synth_down.button.which = SDL_TOUCH_MOUSEID;
+        synth_down.button.x = 200;
+        synth_down.button.y = 200;
+        gv.handle_event(synth_down, vp);
+        SDL_Event synth_mv{};
+        synth_mv.type = SDL_MOUSEMOTION;
+        synth_mv.motion.which = SDL_TOUCH_MOUSEID;
+        synth_mv.motion.x = 200;
+        synth_mv.motion.y = 200;
+        gv.handle_event(synth_mv, vp);
+        CHECK(!gv.wants_hand_cursor()); // Nothing hovered/highlighted during 2-finger pinch!
+
         SDL_Event pinch{};
         pinch.type = SDL_MULTIGESTURE;
         pinch.mgesture.numFingers = 2;
@@ -603,6 +623,18 @@ void test_scale_2500_images_and_whale_loader() {
         pinch.mgesture.dDist = 0.15f;
         CHECK(gv.handle_event(pinch, vp));
         CHECK(gv.tile_size() > size_before);
+
+        SDL_Event synth_up{};
+        synth_up.type = SDL_MOUSEBUTTONUP;
+        synth_up.button.button = SDL_BUTTON_LEFT;
+        synth_up.button.which = SDL_TOUCH_MOUSEID;
+        synth_up.button.x = 200;
+        synth_up.button.y = 200;
+        gv.handle_event(synth_up, vp);
+        SDL_Event fu{}; fu.type = SDL_FINGERUP;
+        gv.handle_event(fu, vp);
+        gv.handle_event(fu, vp);
+        CHECK(gv.selected_count() == sel_before); // Pinch never toggled selection!
     }
     SDL_Event mv{};
     mv.type = SDL_MOUSEMOTION;
