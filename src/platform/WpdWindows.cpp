@@ -16,6 +16,7 @@
 // others ship the headers without the GUID symbols (portabledeviceguids). Use the exact
 // Windows SDK COM vtables, CLSIDs, IIDs, and PROPERTYKEYs verified against Microsoft's Win32
 // metadata so every MinGW build is self-contained.
+#define KUJIRA_WPD_FALLBACK_DECLS 1
 #include <portabledevicetypes.h>
 #include <propidl.h>
 #include <propkeydef.h>
@@ -143,50 +144,75 @@ struct IPortableDeviceManager : public IUnknown {
                                                         DWORD* pcPnPDeviceIDs) = 0;
 };
 
-static const CLSID CLSID_PortableDeviceManager = {
+static const CLSID kujira_CLSID_PortableDeviceManager = {
     0x0af10cec, 0x2ecd, 0x4b92, {0x95, 0x81, 0x34, 0xf6, 0xae, 0x06, 0x37, 0xf3}};
-static const IID IID_IPortableDeviceManager = {
+static const IID kujira_IID_IPortableDeviceManager = {
     0xa1567595, 0x4c2f, 0x4574, {0xa6, 0xfa, 0xec, 0xef, 0x91, 0x7b, 0x9a, 0x40}};
-static const CLSID CLSID_PortableDeviceFTM = {
+static const CLSID kujira_CLSID_PortableDeviceFTM = {
     0xf7c0039a, 0x4762, 0x488a, {0xb4, 0xb3, 0x76, 0x0e, 0xf9, 0xa1, 0xba, 0x9b}};
-static const IID IID_IPortableDevice = {
+static const IID kujira_IID_IPortableDevice = {
     0x625e2df8, 0x6392, 0x4cf0, {0x9a, 0xd1, 0x3c, 0xfa, 0x5f, 0x17, 0x77, 0x5c}};
-static const CLSID CLSID_PortableDeviceKeyCollection = {
+static const CLSID kujira_CLSID_PortableDeviceKeyCollection = {
     0xde2d022d, 0x2480, 0x43be, {0x97, 0xf0, 0xd1, 0xfa, 0x2c, 0xf9, 0x8f, 0x4f}};
 
-static const GUID WPD_CONTENT_TYPE_FOLDER = {
+static const GUID kujira_WPD_CONTENT_TYPE_FOLDER = {
     0x27e2e392, 0xa111, 0x48e0, {0xab, 0x0c, 0xe1, 0x77, 0x05, 0xa0, 0x5f, 0x85}};
-static const GUID WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT = {
+static const GUID kujira_WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT = {
     0x99ed0160, 0x17ff, 0x4c44, {0x9d, 0x98, 0x1d, 0x7a, 0x6f, 0x94, 0x19, 0x21}};
 
-static const PROPERTYKEY WPD_CLIENT_NAME = {
+static const PROPERTYKEY kujira_WPD_CLIENT_NAME = {
     {0x204d9f0c, 0x2292, 0x4080, {0x9f, 0x42, 0x40, 0x66, 0x4e, 0x70, 0xf8, 0x59}}, 2};
-static const PROPERTYKEY WPD_CLIENT_MAJOR_VERSION = {
+static const PROPERTYKEY kujira_WPD_CLIENT_MAJOR_VERSION = {
     {0x204d9f0c, 0x2292, 0x4080, {0x9f, 0x42, 0x40, 0x66, 0x4e, 0x70, 0xf8, 0x59}}, 3};
-static const PROPERTYKEY WPD_CLIENT_MINOR_VERSION = {
+static const PROPERTYKEY kujira_WPD_CLIENT_MINOR_VERSION = {
     {0x204d9f0c, 0x2292, 0x4080, {0x9f, 0x42, 0x40, 0x66, 0x4e, 0x70, 0xf8, 0x59}}, 4};
-static const PROPERTYKEY WPD_CLIENT_REVISION = {
+static const PROPERTYKEY kujira_WPD_CLIENT_REVISION = {
     {0x204d9f0c, 0x2292, 0x4080, {0x9f, 0x42, 0x40, 0x66, 0x4e, 0x70, 0xf8, 0x59}}, 5};
-static const PROPERTYKEY WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE = {
+static const PROPERTYKEY kujira_WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE = {
     {0x204d9f0c, 0x2292, 0x4080, {0x9f, 0x42, 0x40, 0x66, 0x4e, 0x70, 0xf8, 0x59}}, 8};
 
-static const PROPERTYKEY WPD_OBJECT_NAME = {
+static const PROPERTYKEY kujira_WPD_OBJECT_NAME = {
     {0xef6b490d, 0x5cd8, 0x437a, {0xaf, 0xfc, 0xda, 0x8b, 0x60, 0xee, 0x4a, 0x3c}}, 4};
-static const PROPERTYKEY WPD_OBJECT_CONTENT_TYPE = {
+static const PROPERTYKEY kujira_WPD_OBJECT_CONTENT_TYPE = {
     {0xef6b490d, 0x5cd8, 0x437a, {0xaf, 0xfc, 0xda, 0x8b, 0x60, 0xee, 0x4a, 0x3c}}, 7};
-static const PROPERTYKEY WPD_OBJECT_SIZE = {
+static const PROPERTYKEY kujira_WPD_OBJECT_SIZE = {
     {0xef6b490d, 0x5cd8, 0x437a, {0xaf, 0xfc, 0xda, 0x8b, 0x60, 0xee, 0x4a, 0x3c}}, 11};
-static const PROPERTYKEY WPD_OBJECT_ORIGINAL_FILE_NAME = {
+static const PROPERTYKEY kujira_WPD_OBJECT_ORIGINAL_FILE_NAME = {
     {0xef6b490d, 0x5cd8, 0x437a, {0xaf, 0xfc, 0xda, 0x8b, 0x60, 0xee, 0x4a, 0x3c}}, 12};
-static const PROPERTYKEY WPD_OBJECT_DATE_CREATED = {
+static const PROPERTYKEY kujira_WPD_OBJECT_DATE_CREATED = {
     {0xef6b490d, 0x5cd8, 0x437a, {0xaf, 0xfc, 0xda, 0x8b, 0x60, 0xee, 0x4a, 0x3c}}, 18};
-static const PROPERTYKEY WPD_OBJECT_DATE_MODIFIED = {
+static const PROPERTYKEY kujira_WPD_OBJECT_DATE_MODIFIED = {
     {0xef6b490d, 0x5cd8, 0x437a, {0xaf, 0xfc, 0xda, 0x8b, 0x60, 0xee, 0x4a, 0x3c}}, 19};
 
-static const PROPERTYKEY WPD_RESOURCE_DEFAULT = {
+static const PROPERTYKEY kujira_WPD_RESOURCE_DEFAULT = {
     {0xe81e79be, 0x34f0, 0x41bf, {0xb5, 0x3f, 0xf1, 0xa0, 0x6a, 0xe8, 0x78, 0x42}}, 0};
-static const PROPERTYKEY WPD_RESOURCE_THUMBNAIL = {
+static const PROPERTYKEY kujira_WPD_RESOURCE_THUMBNAIL = {
     {0xc7c407ba, 0x98fa, 0x46b5, {0x99, 0x60, 0x23, 0xfe, 0xc1, 0x24, 0xcf, 0xde}}, 0};
+#endif
+
+#ifdef KUJIRA_WPD_FALLBACK_DECLS
+// Internal copies retain internal linkage, so they never clash with the extern
+// declarations that some MinGW headers (e.g. MSYS2's portabledevicetypes.h) add.
+#define CLSID_PortableDeviceManager kujira_CLSID_PortableDeviceManager
+#define IID_IPortableDeviceManager kujira_IID_IPortableDeviceManager
+#define CLSID_PortableDeviceFTM kujira_CLSID_PortableDeviceFTM
+#define IID_IPortableDevice kujira_IID_IPortableDevice
+#define CLSID_PortableDeviceKeyCollection kujira_CLSID_PortableDeviceKeyCollection
+#define WPD_CONTENT_TYPE_FOLDER kujira_WPD_CONTENT_TYPE_FOLDER
+#define WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT kujira_WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT
+#define WPD_CLIENT_NAME kujira_WPD_CLIENT_NAME
+#define WPD_CLIENT_MAJOR_VERSION kujira_WPD_CLIENT_MAJOR_VERSION
+#define WPD_CLIENT_MINOR_VERSION kujira_WPD_CLIENT_MINOR_VERSION
+#define WPD_CLIENT_REVISION kujira_WPD_CLIENT_REVISION
+#define WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE kujira_WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE
+#define WPD_OBJECT_NAME kujira_WPD_OBJECT_NAME
+#define WPD_OBJECT_CONTENT_TYPE kujira_WPD_OBJECT_CONTENT_TYPE
+#define WPD_OBJECT_SIZE kujira_WPD_OBJECT_SIZE
+#define WPD_OBJECT_ORIGINAL_FILE_NAME kujira_WPD_OBJECT_ORIGINAL_FILE_NAME
+#define WPD_OBJECT_DATE_CREATED kujira_WPD_OBJECT_DATE_CREATED
+#define WPD_OBJECT_DATE_MODIFIED kujira_WPD_OBJECT_DATE_MODIFIED
+#define WPD_RESOURCE_DEFAULT kujira_WPD_RESOURCE_DEFAULT
+#define WPD_RESOURCE_THUMBNAIL kujira_WPD_RESOURCE_THUMBNAIL
 #endif
 
 #include <algorithm>
