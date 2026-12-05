@@ -43,7 +43,7 @@ The tag starts the release workflow:
 | `KujiraImage-win64.zip` | `windows-latest` (MSYS2 / MinGW-w64) |
 | `KujiraImage-linux-x86_64.zip` | `ubuntu-22.04` (bundled SDL2 runtime) |
 | `KujiraImage-linux-x86_64.tar.gz` | `ubuntu-22.04` (bundled SDL2 runtime) |
-| `kujira-image_0.3.0_amd64.snap` | `ubuntu-22.04` (snapcraft) |
+| `kujira-image_0.3.0_amd64.snap` | `ubuntu-24.04` (snapcraft, base core24) |
 | `SHA256SUMS.txt` | checksums of the above |
 
 The Windows job also silently installs and uninstalls the freshly built `.exe` as a smoke test.

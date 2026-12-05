@@ -1,6 +1,6 @@
 name: kujira-image
 title: Kujira Image
-base: core22
+base: core24
 version: '0.3.0'
 summary: Calm offline photo gallery, comic reader and photo studio
 description: |
@@ -17,12 +17,19 @@ description: |
 
   This snap uses classic confinement so it can open any photo folder, removable
   media and camera mounts on your system.
+contact: https://github.com/VibeCoderist/kujira-image/issues
+license: MIT
+issues: https://github.com/VibeCoderist/kujira-image/issues
+source-code: https://github.com/VibeCoderist/kujira-image
+website: https://vibecoderist.github.io/kujira-image/
 grade: stable
 confinement: classic
-compression: lzo
-architectures:
-  - build-on: amd64
-    build-for: amd64
+lint:
+  ignore:
+    - library
+compression: xz
+platforms:
+  amd64:
 
 apps:
   kujira:
@@ -33,6 +40,8 @@ parts:
   kujira:
     plugin: cmake
     source: .
+    build-attributes:
+      - enable-patchelf
     cmake-parameters:
       - -DCMAKE_BUILD_TYPE=Release
       - -DKUJIRA_BUILD_TESTS=OFF
@@ -44,15 +53,21 @@ parts:
       - libsdl2-2.0-0
       - libsdl2-image-2.0-0
       - libsdl2-ttf-2.0-0
+      - fonts-dejavu-core
     override-build: |
       craftctl default
       mkdir -p "$CRAFT_PART_INSTALL/usr/bin" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image"
-      # The app discovers lang/ and fonts/ next to its executable.
-      [ -f "$CRAFT_PART_INSTALL/kujira" ] && mv "$CRAFT_PART_INSTALL/kujira" "$CRAFT_PART_INSTALL/usr/bin/"
-      [ -d "$CRAFT_PART_INSTALL/lang" ] && mv "$CRAFT_PART_INSTALL/lang" "$CRAFT_PART_INSTALL/usr/bin/lang"
-      [ -d "$CRAFT_PART_INSTALL/fonts" ] && mv "$CRAFT_PART_INSTALL/fonts" "$CRAFT_PART_INSTALL/usr/bin/fonts"
-      for f in LICENSE THIRD_PARTY_LICENSES.md README.md; do
-        [ -f "$CRAFT_PART_INSTALL/$f" ] && mv "$CRAFT_PART_INSTALL/$f" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/"
+      # CMake installs relative to the prefix, which may be the part root or usr/local.
+      for base in "$CRAFT_PART_INSTALL" "$CRAFT_PART_INSTALL/usr/local"; do
+        if [ -f "$base/kujira" ]; then mv "$base/kujira" "$CRAFT_PART_INSTALL/usr/bin/kujira"; fi
+        # The app discovers lang/ and fonts/ next to its executable.
+        for d in lang fonts; do
+          if [ -d "$base/$d" ]; then mv "$base/$d" "$CRAFT_PART_INSTALL/usr/bin/$d"; fi
+        done
+        for f in LICENSE THIRD_PARTY_LICENSES.md README.md; do
+          if [ -f "$base/$f" ]; then mv "$base/$f" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/"; fi
+        done
+        if [ -d "$base/LICENSES" ]; then mv "$base/LICENSES" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/LICENSES"; fi
+        rmdir "$base" 2>/dev/null || true
       done
-      [ -d "$CRAFT_PART_INSTALL/LICENSES" ] && mv "$CRAFT_PART_INSTALL/LICENSES" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/LICENSES"
       true

@@ -58,6 +58,14 @@ if [[ -n "${OBJDUMP_BIN}" ]]; then
     done
 fi
 
+# SDL2_image loads its WebP codec dynamically at runtime, so it never shows up in the
+# PE import table. Copy it explicitly when the dependency prefix provides it.
+for dir in "${DLL_DIRS[@]}"; do
+    for dll in "${dir}"/libwebp*.dll; do
+        [[ -f "${dll}" ]] && cp -f "${dll}" "${STAGE}/"
+    done
+done
+
 mkdir -p "${STAGE}/lang" "${STAGE}/fonts"
 cp -f "${ROOT}"/assets/lang/*.lang "${STAGE}/lang/"
 cp -f "${ROOT}"/assets/fonts/*.ttf "${STAGE}/fonts/"

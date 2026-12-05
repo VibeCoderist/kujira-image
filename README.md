@@ -12,7 +12,7 @@ ocean / whale theme.
 | Windows 64-bit portable | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
 | Linux 64-bit portable `.zip` | [`KujiraImage-linux-x86_64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.zip) |
 | Linux 64-bit portable `.tar.gz` | [`KujiraImage-linux-x86_64.tar.gz`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz) |
-| Linux (Snap, Ubuntu 22.04+) | [`kujira-image_0.3.0_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.0_amd64.snap) |
+| Linux (Snap, Ubuntu 24.04+) | [`kujira-image_0.3.0_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.0_amd64.snap) |
 
 The Windows installer is per-user (no administrator rights, easy uninstall from
 “Apps & features”). The portable builds need no installation at all, and nothing ever needs
@@ -121,7 +121,7 @@ Ubuntu 22.04+ and other current distributions without installing SDL2.
 sudo snap install --dangerous kujira-image_0.3.0_amd64.snap
 ```
 
-The snap uses classic confinement so it can open any photo folder and removable media.
+The snap targets Ubuntu 24.04+ and uses classic confinement so it can open any photo folder and removable media.
 
 ## Building on Linux
 
@@ -149,6 +149,7 @@ library (JPEGs with EXIF dates, WebP folders and `.cbz` archives) in the OS temp
 ./packaging/package-linux.sh build                   # .tar.gz + .zip in dist/
 ./packaging/package-windows.sh build-win64           # portable .zip in dist/
 ./packaging/package-windows-installer.sh build-win64 # KujiraImage-setup.exe in dist/ (Wine)
+snapcraft pack                                       # kujira-image_<version>_amd64.snap (core24)
 ```
 
 The installer is built with the vendored [gsetup](https://github.com/steveriemannx/GenesisSetup)
@@ -196,6 +197,8 @@ ctest --test-dir build --output-on-failure
    WINEPREFIX=~/.wine SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
      /usr/lib/wine/wine64 build-win64/tests/kujira_tests.exe
    ./packaging/package-windows.sh build-win64
+   # If your SDL2 prefix lives elsewhere, point the packager at its DLLs:
+   #   WIN_DLL_DIR=$(pwd)/path/to/sdl2/bin ./packaging/package-windows.sh build-win64
    ```
 
 ## Keyboard shortcuts
