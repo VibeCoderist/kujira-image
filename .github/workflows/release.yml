@@ -51,6 +51,7 @@ jobs:
             zip
             curl
             tar
+            unzip
       - name: Fetch self-contained SDL2 MinGW builds
         shell: msys2 {0}
         run: |
@@ -68,6 +69,16 @@ jobs:
             cp -r "$tree"/*/x86_64-w64-mingw32/. "$PREFIX"/
             rm -rf "$archive" "$tree"
           done
+          # SDL2_image loads WebP/TIFF dynamically and the MinGW tarball omits the
+          # optional codec DLLs; the matching VC package ships the very same builds.
+          vc="$(mktemp -d)"
+          curl -fsSL -o "$vc/img.zip" \
+            https://github.com/libsdl-org/SDL_image/releases/download/release-2.8.4/SDL2_image-devel-2.8.4-VC.zip
+          unzip -q "$vc/img.zip" \
+            'SDL2_image-2.8.4/lib/x64/optional/libwebp*.dll' \
+            'SDL2_image-2.8.4/lib/x64/optional/libtiff*.dll' -d "$vc"
+          cp "$vc"/SDL2_image-2.8.4/lib/x64/optional/lib{webp,tiff}* "$PREFIX/bin/"
+          rm -rf "$vc"
       - name: Build
         shell: msys2 {0}
         run: |
