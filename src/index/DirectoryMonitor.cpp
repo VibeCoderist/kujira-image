@@ -60,6 +60,17 @@ void DirectoryMonitor::set_roots(std::vector<fs::path> roots) {
     cv_.notify_one();
 }
 
+void DirectoryMonitor::set_extra_dir(fs::path dir) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (extra_dir_ == dir) return;
+        extra_dir_ = std::move(dir);
+        std::vector<fs::path> watched = roots_;
+        if (!extra_dir_.empty()) watched.push_back(extra_dir_);
+        last_signature_ = compute_roots_signature(watched);
+    }
+}
+
 void DirectoryMonitor::trigger_now() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -129,6 +140,9 @@ void DirectoryMonitor::run_loop() {
             if (!running_) return;
             force_check_ = false;
             roots_copy = roots_;
+            if (!extra_dir_.empty()) {
+                roots_copy.push_back(extra_dir_);
+            }
             cb = on_change_;
             prev_sig = last_signature_;
         }

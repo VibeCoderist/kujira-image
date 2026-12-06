@@ -64,6 +64,7 @@ public:
     bool next_image(bool wrap = false);
     bool prev_image();
     bool remove_current_image(); // Called after moving current image to Trash
+    bool sync_image_list(std::vector<MediaKey> updated); // Updates list in-place on external add/restore/delete
     size_t current_index() const noexcept { return index_; }
     size_t image_count() const noexcept { return images_.size(); }
     const MediaKey* current_media() const noexcept;

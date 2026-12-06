@@ -467,6 +467,8 @@ bool is_ctrl_pressed() {
     return ((SDL_GetModState() & KMOD_CTRL) != 0) || ((GetKeyState(VK_CONTROL) & 0x8000) != 0);
 }
 
+void set_device_debug_logging(bool /*enabled*/) {}
+
 } // namespace kujira::platform
 
 #endif

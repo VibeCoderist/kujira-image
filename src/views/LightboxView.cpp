@@ -173,6 +173,39 @@ bool LightboxView::remove_current_image() {
     return true;
 }
 
+bool LightboxView::sync_image_list(std::vector<MediaKey> updated) {
+    if (updated.empty()) {
+        close();
+        return false;
+    }
+
+    const MediaKey* cur = current_media();
+    if (cur) {
+        const std::string cur_id = cur->unique_id();
+        for (size_t i = 0; i < updated.size(); ++i) {
+            if (updated[i].unique_id() == cur_id) {
+                images_ = std::move(updated);
+                index_ = i;
+                if (on_changed_) on_changed_();
+                return true;
+            }
+        }
+    }
+
+    images_ = std::move(updated);
+    if (index_ >= images_.size()) index_ = images_.size() - 1;
+    reset_zoom();
+    close_context_menu();
+    edit_params_.reset();
+    history_.reset(edit_params_);
+    crop_mode_ = false;
+    compare_original_ = false;
+    load_current_exif();
+    start_async_load(false);
+    if (on_changed_) on_changed_();
+    return true;
+}
+
 const MediaKey* LightboxView::current_media() const noexcept {
     if (index_ >= images_.size()) return nullptr;
     return &images_[index_];

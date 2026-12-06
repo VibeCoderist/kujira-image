@@ -66,6 +66,9 @@ public:
     // Invalidates a specific item in GPU & disk cache (e.g. after overwriting a photo).
     void invalidate(const MediaKey& key);
 
+    // Clears cached decode failures so restored or modified files retry thumbnail generation.
+    void clear_failed();
+
     // Exposes cache key hashing, disk path & cache pruning for tests.
     static std::string compute_disk_key(const MediaKey& key);
     std::filesystem::path disk_thumb_path(const MediaKey& key) const;

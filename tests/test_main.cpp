@@ -1373,6 +1373,86 @@ void test_expanded_date_interleaving() {
     std::printf("[PASS] test_expanded_date_interleaving\n");
 }
 
+void test_delete_restore_thumb_and_lightbox_sync() {
+    std::error_code ec;
+    fs::path tmp_root = fs::temp_directory_path() / "kujira_test_delete_restore";
+    fs::remove_all(tmp_root, ec);
+    fs::create_directories(tmp_root / "cache", ec);
+    fs::create_directories(tmp_root / "trash", ec);
+
+    SurfacePtr surf(SDL_CreateRGBSurfaceWithFormat(0, 64, 48, 32, SDL_PIXELFORMAT_RGBA32));
+    CHECK(surf != nullptr);
+    SDL_FillRect(surf.get(), nullptr, SDL_MapRGBA(surf->format, 40, 140, 210, 255));
+
+    fs::path img1 = tmp_root / "photo1.png";
+    fs::path img2 = tmp_root / "photo2.png";
+    fs::path img3 = tmp_root / "photo3.png";
+    CHECK(image_ops::save_surface(surf.get(), img1));
+    CHECK(image_ops::save_surface(surf.get(), img2));
+    CHECK(image_ops::save_surface(surf.get(), img3));
+
+    auto make_key = [](const fs::path& p) {
+        std::error_code kec;
+        MediaKey mk;
+        mk.file_path = p;
+        mk.mtime = platform::file_mtime_seconds(p);
+        mk.file_size = fs::file_size(p, kec);
+        return mk;
+    };
+
+    MediaKey k1 = make_key(img1);
+    MediaKey k2 = make_key(img2);
+    MediaKey k3 = make_key(img3);
+
+    // 1. Simulate trashing photo1, attempting a thumb decode while missing, then restoring it
+    fs::path trashed = tmp_root / "trash" / "photo1.png";
+    fs::rename(img1, trashed, ec);
+    CHECK(!ec);
+
+    {
+        ThumbCache cache(tmp_root / "cache", 32, 1);
+        (void)cache.request_texture(k1, 200);
+        for (int i = 0; i < 100 && cache.has_active_work(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(cache.pending_upload_count() == 0);
+
+        // Restore exact same file (same path, size, mtime)
+        fs::rename(trashed, img1, ec);
+        CHECK(!ec);
+
+        (void)cache.request_texture(k1, 200);
+        for (int i = 0; i < 200 && cache.pending_upload_count() == 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        // Restored file MUST NOT stay blacklisted in failed_!
+        CHECK(cache.pending_upload_count() == 1);
+    }
+
+    // 2. Simulate deleting photo1 in Lightbox, then restoring it and syncing Lightbox list
+    {
+        LightboxView lb;
+        lb.open({k1, k2, k3}, 0);
+        CHECK(lb.image_count() == 3);
+        CHECK(lb.current_media() && lb.current_media()->file_path == img1);
+
+        CHECK(lb.remove_current_image());
+        CHECK(lb.image_count() == 2);
+        CHECK(lb.current_media() && lb.current_media()->file_path == img2);
+
+        CHECK(lb.sync_image_list({k1, k2, k3}));
+        CHECK(lb.image_count() == 3);
+        CHECK(lb.current_index() == 1);
+        CHECK(lb.current_media() && lb.current_media()->file_path == img2);
+        CHECK(lb.prev_image());
+        CHECK(lb.current_media() && lb.current_media()->file_path == img1);
+        lb.shutdown();
+    }
+
+    fs::remove_all(tmp_root, ec);
+    std::printf("[PASS] test_delete_restore_thumb_and_lightbox_sync\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1397,6 +1477,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_utf8_and_cache_prune();
     test_exif_overflow_and_atomic_saves();
     test_expanded_date_interleaving();
+    test_delete_restore_thumb_and_lightbox_sync();
 
     fixtures::cleanup();
 

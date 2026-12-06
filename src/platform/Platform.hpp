@@ -89,6 +89,9 @@ bool is_ctrl_pressed();
 // Detects connected removable SD cards, USB cameras, and MTP/PTP phone mounts.
 std::vector<MediaDevice> detect_camera_devices();
 
+// Enables verbose device detection / auto-mount diagnostic logging to stderr.
+void set_device_debug_logging(bool enabled);
+
 // Windows Portable Devices (MTP/PTP) helpers (no-op stubs on Linux).
 std::vector<MediaDevice> detect_wpd_devices();
 std::vector<WpdObjectInfo> enumerate_wpd_camera_images(

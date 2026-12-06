@@ -29,6 +29,7 @@ public:
                std::chrono::milliseconds poll_interval = std::chrono::milliseconds(2500));
 
     void set_roots(std::vector<std::filesystem::path> roots);
+    void set_extra_dir(std::filesystem::path dir);
     void trigger_now();
     void stop();
 
@@ -40,6 +41,7 @@ private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::vector<std::filesystem::path> roots_;
+    std::filesystem::path extra_dir_;
     ChangeCallback on_change_;
     std::chrono::milliseconds interval_{2500};
     uint64_t last_signature_ = 0;

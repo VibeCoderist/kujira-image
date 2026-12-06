@@ -854,6 +854,7 @@ void App::wire_callbacks() {
 void App::invalidate_scan_cache() {
     gallery_scan_cache_.clear();
     LibraryIndex::clear_inspect_cache();
+    if (thumbs_) thumbs_->clear_failed();
 }
 
 void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
@@ -865,6 +866,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
 
     gallery_select_mode_ = false;
     gallery_.set_selection_mode(false);
+    monitor_.set_extra_dir(current_subdir_);
 
     const int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
     const bool use_expanded =
@@ -1250,6 +1252,15 @@ void App::trash_current_lightbox_image() {
     favorites_.remove(target);
     favorites_.save(Favorites::default_file_path());
     if (thumbs_) thumbs_->invalidate(*mk);
+
+    // Immediately remove the trashed item from the in-memory gallery list so exiting
+    // Lightbox never flashes a deleted ghost tile or caches a thumbnail miss for it.
+    gallery_all_items_.erase(
+        std::remove_if(gallery_all_items_.begin(), gallery_all_items_.end(),
+                       [&](const GalleryItem& gi) { return gi.kind == ItemKind::Image && gi.path == target; }),
+        gallery_all_items_.end());
+    apply_gallery_filter(false, saved_gallery_scroll_);
+
     monitor_.trigger_now();
     monitor_dirty_.store(true, std::memory_order_release);
     invalidate_scan_cache();
@@ -1452,6 +1463,7 @@ void App::exit_gallery_select_mode() {
     gallery_select_mode_ = false;
     gallery_select_mode_ = false;
     gallery_.set_selection_mode(false);
+    monitor_.set_extra_dir(current_subdir_);
     sync_topbar();
 }
 
@@ -1631,15 +1643,20 @@ void App::navigate_back() {
         }
         lightbox_.close();
         view_state_ = ViewState::Gallery;
-        // Return instantly to the already-loaded gallery (only update favorite badges in-memory;
-        // any saved copy or trashed photo already triggered monitor_dirty_ for an async refresh).
-        for (auto& it : gallery_.mutable_items()) {
-            if (it.kind == ItemKind::Image) {
-                it.favorite = favorites_.is_favorite(it.path);
+        if (monitor_dirty_.exchange(false, std::memory_order_acq_rel)) {
+            invalidate_scan_cache();
+            reload_gallery(false, saved_gallery_scroll_);
+            queue_background_thumbnails();
+        } else {
+            // Return instantly to the already-loaded gallery (only update favorite badges in-memory)
+            for (auto& it : gallery_.mutable_items()) {
+                if (it.kind == ItemKind::Image) {
+                    it.favorite = favorites_.is_favorite(it.path);
+                }
             }
+            gallery_.set_scroll_y(saved_gallery_scroll_);
+            sync_topbar();
         }
-        gallery_.set_scroll_y(saved_gallery_scroll_);
-        sync_topbar();
     } else if (view_state_ == ViewState::StripReader) {
         save_current_reading_progress();
         strip_reader_.close();
@@ -2353,6 +2370,30 @@ int App::run() {
                 gallery_all_items_ = std::move(scanned);
                 apply_gallery_filter(done_job->reset_scroll, done_job->restore_scroll_y);
                 needs_redraw = true;
+            } else if (view_state_ == ViewState::Lightbox) {
+                // Keep gallery AND active Lightbox image list in sync when files are externally
+                // restored, added, or deleted while viewing single-image mode!
+                gallery_.set_use_item_sections(done_job->use_expanded);
+                gallery_.set_group_by_date(done_job->group_by_date);
+                gallery_all_items_ = std::move(scanned);
+                apply_gallery_filter(false, saved_gallery_scroll_);
+
+                const MediaKey* cur_mk = lightbox_.current_media();
+                if (cur_mk && !cur_mk->is_archive_member()) {
+                    std::vector<MediaKey> imgs;
+                    for (const auto& gi : gallery_.items()) {
+                        if (gi.kind == ItemKind::Image && !gi.previews.empty()) {
+                            imgs.push_back(gi.previews[0]);
+                        }
+                    }
+                    if (!imgs.empty()) {
+                        if (!lightbox_.sync_image_list(std::move(imgs))) {
+                            view_state_ = ViewState::Gallery;
+                        }
+                        sync_topbar();
+                        needs_redraw = true;
+                    }
+                }
             }
         }
 
@@ -2369,10 +2410,11 @@ int App::run() {
             }
         }
 
-        // Background directory monitor refresh
-        if (view_state_ == ViewState::Gallery &&
+        // Background directory monitor refresh (live-syncs both Gallery and Lightbox!)
+        if ((view_state_ == ViewState::Gallery ||
+             (view_state_ == ViewState::Lightbox && !lightbox_.edit_mode() && !lightbox_.crop_mode())) &&
             monitor_dirty_.exchange(false, std::memory_order_acq_rel)) {
-            double old_y = gallery_.scroll_y();
+            double old_y = (view_state_ == ViewState::Gallery) ? gallery_.scroll_y() : saved_gallery_scroll_;
             invalidate_scan_cache();
             reload_gallery(false, old_y);
             queue_background_thumbnails();

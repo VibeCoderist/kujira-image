@@ -177,10 +177,11 @@ ThumbTexture ThumbCache::request_cached_only(const MediaKey& key, int priority) 
         return {};
     }
 
+    const std::string fkey = id + "#" + std::to_string(key.mtime) + "#" + std::to_string(key.file_size);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         // Cap only active viewport jobs (never let background pre-thumb jobs block cached thumbs!)
-        if (in_flight_.size() > 160 || in_flight_.count(id) || failed_.count(id)) {
+        if (in_flight_.size() > 160 || in_flight_.count(id) || failed_.count(fkey)) {
             return {};
         }
         in_flight_.insert(id);
@@ -212,7 +213,9 @@ ThumbTexture ThumbCache::request_texture(const MediaKey& key, int priority) {
 
     const bool is_mtp = key.is_wpd_object() ||
                         (id.find("/gvfs/mtp:") != std::string::npos ||
-                         id.find("/gvfs/gphoto2:") != std::string::npos);
+                         id.find("/gvfs/gphoto2:") != std::string::npos ||
+                         id.find("/gvfs/afc:") != std::string::npos ||
+                         id.find("/kujira-mtp/") != std::string::npos);
 
     // For single-channel USB MTP devices, allow only 1 active MTP read at a time so
     // worker threads never pile up blocked on USB I/O
@@ -220,13 +223,14 @@ ThumbTexture ThumbCache::request_texture(const MediaKey& key, int priority) {
         return {};
     }
 
+    const std::string fkey = id + "#" + std::to_string(key.mtime) + "#" + std::to_string(key.file_size);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         // Don't flood with off-screen lookahead (use in_flight_ so background pre-thumbs never starve it!)
         if (priority < 150 && in_flight_.size() > 128) {
             return {};
         }
-        if (in_flight_.count(id) || failed_.count(id)) {
+        if (in_flight_.count(id) || failed_.count(fkey)) {
             return {};
         }
         in_flight_.insert(id);
@@ -241,14 +245,21 @@ ThumbTexture ThumbCache::request_texture(const MediaKey& key, int priority) {
     }
 
     const uint64_t gen = pool_.current_generation();
-    pool_.enqueue(priority, gen, [this, key, id, mtp_guard = std::move(mtp_guard)]() {
+    pool_.enqueue(priority, gen, [this, key, id, fkey, mtp_guard = std::move(mtp_guard)]() {
         SurfacePtr surf = load_or_build_thumb_surface(key, true);
+        // Only record a negative cache entry if the source file actually exists (avoid permanently
+        // blacklisting temporarily trashed / moved files that may later be restored!).
+        bool file_still_present = true;
+        if (!surf && !key.is_archive_member() && !key.is_wpd_object()) {
+            std::error_code ec;
+            file_still_present = fs::exists(key.file_path, ec);
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         in_flight_.erase(id);
         if (surf) {
             ready_uploads_.push_back(ReadySurface{id, std::move(surf)});
-        } else {
-            failed_.insert(id);
+        } else if (file_still_present) {
+            failed_.insert(fkey);
         }
     });
 
@@ -344,7 +355,19 @@ void ThumbCache::invalidate(const MediaKey& key) {
     fs::remove(disk_thumb_path(key), ec);
 
     std::lock_guard<std::mutex> lock(mutex_);
-    failed_.erase(id);
+    const std::string prefix = id + "#";
+    for (auto it = failed_.begin(); it != failed_.end();) {
+        if (*it == id || it->rfind(prefix, 0) == 0) {
+            it = failed_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void ThumbCache::clear_failed() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    failed_.clear();
 }
 
 size_t ThumbCache::pending_upload_count() const {

@@ -28,6 +28,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
+std::atomic<bool> g_device_debug{false};
+
 fs::path home_dir() {
     if (const char* h = std::getenv("HOME"); h && *h) {
         return fs::path(h);
@@ -671,10 +673,20 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
     static const bool has_gio = (std::system("command -v gio >/dev/null 2>&1") == 0);
     if (!has_gio) return vols;
 
-    auto out = run_pipe_command("gio mount -li 2>/dev/null");
-    if (!out) return vols;
+    static bool logged_gio_err = false;
+    PipeResult pr = run_pipe_command_status("gio mount -li 2>&1");
+    if (pr.exit_code != 0) {
+        if (!logged_gio_err || g_device_debug.load(std::memory_order_relaxed)) {
+            logged_gio_err = true;
+            std::fprintf(stderr, "[kujira] gio mount -li failed (rc=%d): %s\n",
+                         pr.exit_code, pr.output.c_str());
+            std::fflush(stderr);
+        }
+        return vols;
+    }
+    if (pr.output.empty()) return vols;
 
-    std::istringstream iss(*out);
+    std::istringstream iss(pr.output);
     std::string line;
     GioVolumeInfo cur;
     bool in_vol = false;
@@ -747,16 +759,45 @@ std::string read_sysfs_small_file(const fs::path& p) {
 
 struct UsbCameraDevice {
     std::string key;      // e.g. "usb:001,012"
+    std::string state_key;// includes mode flags so Charging->MTP switch looks new
     std::string dev_node; // e.g. "/dev/bus/usb/001/012"
+    std::string vid_pid;  // e.g. "04e8:6860"
     std::string product;
+    std::string if_summary;
     bool is_mtp = false;
     bool is_ptp = false;
     bool is_afc = false;
 };
 
+bool is_known_mobile_vendor(const std::string& v) {
+    static const std::unordered_set<std::string> kVendors = {
+        "04e8", // Samsung
+        "18d1", // Google
+        "2717", // Xiaomi
+        "2a70", // OnePlus
+        "0fce", // Sony
+        "22b8", // Motorola
+        "12d1", // Huawei
+        "0bb4", // HTC
+        "22d9", // Oppo / Realme
+        "2d95", // Vivo
+        "05ac", // Apple
+        "0421", // Nokia
+        "1004", // LG
+        "0b05", // Asus
+        "2916", // Fairphone
+        "326b", // Nothing
+        "2ae5", // Nothing / CMF
+        "0e8d", // MediaTek Android
+        "05c6", // Qualcomm Android
+    };
+    return kVendors.count(v) > 0;
+}
+
 // Direct sysfs scan of USB MTP / PTP / Apple phones so devices work even if libmtp udev rules
 // or gvfs-mtp-volume-monitor didn't classify the phone's VID/PID.
-std::vector<UsbCameraDevice> query_sysfs_usb_cameras() {
+std::vector<UsbCameraDevice> query_sysfs_usb_cameras(
+    std::vector<std::string>* all_usb_debug_summaries = nullptr) {
     std::vector<UsbCameraDevice> out;
     std::error_code ec;
     const fs::path usb_root("/sys/bus/usb/devices");
@@ -782,9 +823,14 @@ std::vector<UsbCameraDevice> query_sysfs_usb_cameras() {
         if (bus <= 0 || bus > 999 || dev <= 0 || dev > 999) continue;
 
         std::string vendor = to_lower_ascii(read_sysfs_small_file(entry.path() / "idVendor"));
+        std::string pid = to_lower_ascii(read_sysfs_small_file(entry.path() / "idProduct"));
+        std::string product = read_sysfs_small_file(entry.path() / "product");
+        const bool mobile_vendor = is_known_mobile_vendor(vendor);
+
         bool has_mtp = false;
         bool has_ptp = false;
         bool has_afc = false;
+        std::string if_summary;
 
         std::error_code iec;
         for (const auto& sub :
@@ -800,6 +846,10 @@ std::vector<UsbCameraDevice> query_sysfs_usb_cameras() {
                 to_lower_ascii(read_sysfs_small_file(sub.path() / "bInterfaceProtocol"));
             std::string ifname = to_lower_ascii(read_sysfs_small_file(sub.path() / "interface"));
 
+            if (!if_summary.empty()) if_summary += ", ";
+            if_summary += cls + "/" + subcls + "/" + proto;
+            if (!ifname.empty()) if_summary += "(" + ifname + ")";
+
             if (ifname.find("mtp") != std::string::npos) {
                 has_mtp = true;
             }
@@ -809,22 +859,41 @@ std::vector<UsbCameraDevice> query_sysfs_usb_cameras() {
                     has_mtp = true;
                 }
             }
+            // Standard Android MTP vendor-specific descriptor (ff/ff/00), even when iInterface is empty
+            if (cls == "ff" && subcls == "ff" && proto == "00") {
+                has_mtp = true;
+            }
+            // Known mobile phone vendor with non-ADB vendor interface (skip pure ADB ff/42/01)
+            if (mobile_vendor && vendor != "05ac" && cls == "ff" && subcls != "42") {
+                has_mtp = true;
+            }
             if (vendor == "05ac" && (cls == "06" || (cls == "ff" && subcls == "fe" && proto == "02"))) {
                 has_afc = true;
             }
         }
-
-        if (!has_mtp && !has_ptp && !has_afc) continue;
 
         char key_buf[32];
         char node_buf[48];
         std::snprintf(key_buf, sizeof(key_buf), "usb:%03d,%03d", bus, dev);
         std::snprintf(node_buf, sizeof(node_buf), "/dev/bus/usb/%03d/%03d", bus, dev);
 
+        if (all_usb_debug_summaries) {
+            all_usb_debug_summaries->push_back(
+                std::string(key_buf) + " [" + vendor + ":" + pid + "] \"" + product +
+                "\" ifs=[" + if_summary + "]" +
+                (has_mtp ? " MTP" : "") + (has_ptp ? " PTP" : "") + (has_afc ? " AFC" : ""));
+        }
+
+        if (!has_mtp && !has_ptp && !has_afc) continue;
+
         UsbCameraDevice cam;
         cam.key = key_buf;
+        cam.state_key = std::string(key_buf) + "|" + (has_mtp ? "M" : "") +
+                        (has_ptp ? "P" : "") + (has_afc ? "A" : "");
         cam.dev_node = node_buf;
-        cam.product = read_sysfs_small_file(entry.path() / "product");
+        cam.vid_pid = vendor + ":" + pid;
+        cam.product = std::move(product);
+        cam.if_summary = std::move(if_summary);
         cam.is_mtp = has_mtp;
         cam.is_ptp = has_ptp;
         cam.is_afc = has_afc;
@@ -894,8 +963,11 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
     static std::unordered_set<std::string> baseline_usb_keys;
     static std::unordered_set<std::string> handled_usb_keys;
     static std::unordered_map<std::string, int> usb_fail_counts;
+    static std::unordered_set<std::string> prev_debug_usb_lines;
+    static bool warned_no_gvfs_fuse = false;
 
     std::lock_guard<std::mutex> lock(mu);
+    const bool debug = g_device_debug.load(std::memory_order_relaxed);
 
     // Map parent disk properties (lsblk puts TRAN=usb/mmc on the disk row, not child partitions)
     std::unordered_map<std::string, std::string> disk_tran;
@@ -915,10 +987,38 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
         cur_gio_keys.insert(v.key);
     }
 
-    auto usb_cams = query_sysfs_usb_cameras();
+    std::vector<std::string> debug_usb_lines;
+    auto usb_cams = query_sysfs_usb_cameras(debug ? &debug_usb_lines : nullptr);
     std::unordered_set<std::string> cur_usb_keys;
     for (const auto& u : usb_cams) {
-        cur_usb_keys.insert(u.key);
+        cur_usb_keys.insert(u.state_key);
+    }
+
+    if (debug) {
+        std::unordered_set<std::string> cur_dbg(debug_usb_lines.begin(), debug_usb_lines.end());
+        if (!initialized) {
+            const char* xdg = std::getenv("XDG_RUNTIME_DIR");
+            auto gdirs = collect_gvfs_mount_dirs();
+            std::fprintf(stderr,
+                         "[device-debug] startup baseline: XDG_RUNTIME_DIR=%s gvfs_dirs=%zu gio_vols=%zu usb_cams=%zu\n",
+                         xdg ? xdg : "(unset)", gdirs.size(), gio_vols.size(), usb_cams.size());
+            for (const auto& v : gio_vols) {
+                std::fprintf(stderr, "[device-debug]   gio vol: key=%s dev=%s mounted=%d\n",
+                             v.key.c_str(), v.unix_device.c_str(), v.mounted ? 1 : 0);
+            }
+            for (const auto& s : debug_usb_lines) {
+                std::fprintf(stderr, "[device-debug]   usb: %s\n", s.c_str());
+            }
+            std::fflush(stderr);
+        } else {
+            for (const auto& s : debug_usb_lines) {
+                if (!prev_debug_usb_lines.count(s)) {
+                    std::fprintf(stderr, "[device-debug] NEW usb: %s\n", s.c_str());
+                    std::fflush(stderr);
+                }
+            }
+        }
+        prev_debug_usb_lines = std::move(cur_dbg);
     }
 
     if (!initialized) {
@@ -1032,12 +1132,25 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
         if (pr.exit_code == 0) {
             handled_gio_keys.insert(v.key);
             any_gio_handled_this_poll = true;
+            if (debug) {
+                std::fprintf(stderr, "[device-debug] gio mount OK: %s\n", v.key.c_str());
+                std::fflush(stderr);
+            }
+            if (!warned_no_gvfs_fuse && collect_gvfs_mount_dirs().empty()) {
+                warned_no_gvfs_fuse = true;
+                std::fprintf(stderr,
+                             "[kujira] Mounted %s via gio, but GVFS FUSE directory ($XDG_RUNTIME_DIR/gvfs) "
+                             "does not exist (install/enable gvfs-fuse).\n",
+                             v.key.c_str());
+                std::fflush(stderr);
+            }
         } else {
             ++fails;
-            if (fails == 1) {
+            if (fails == 1 || debug) {
                 std::fprintf(stderr,
-                             "[kujira] gio mount %s waiting/failed (will retry while connected): %s\n",
-                             v.key.c_str(), pr.output.c_str());
+                             "[kujira] gio mount %s waiting/failed (rc=%d, try %d): %s\n",
+                             v.key.c_str(), pr.exit_code, fails, pr.output.c_str());
+                std::fflush(stderr);
             }
         }
     }
@@ -1048,9 +1161,9 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
     static const bool has_aft_mtp = (std::system("command -v aft-mtp-mount >/dev/null 2>&1") == 0);
 
     for (const auto& u : usb_cams) {
-        if (baseline_usb_keys.count(u.key) || handled_usb_keys.count(u.key)) continue;
+        if (baseline_usb_keys.count(u.state_key) || handled_usb_keys.count(u.state_key)) continue;
         if (any_gio_handled_this_poll || gvfs_already_has_camera_mount(u.key)) {
-            handled_usb_keys.insert(u.key);
+            handled_usb_keys.insert(u.state_key);
             continue;
         }
         // Skip if a gio volume already covers this exact unix device node
@@ -1063,17 +1176,18 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
         }
         if (covered_by_gio) continue;
 
-        int& fails = usb_fail_counts[u.key];
+        int& fails = usb_fail_counts[u.state_key];
         if (fails >= kMaxPhoneMountRetries) continue;
 
         // Check regular-user USB ACL before attempting mount (no sudo required when udev grants uaccess)
         if (::access(u.dev_node.c_str(), R_OK | W_OK) != 0) {
             ++fails;
-            if (fails == 1) {
+            if (fails == 1 || debug) {
                 std::fprintf(stderr,
-                             "[kujira] USB phone/camera %s (%s) is not readable by current user "
+                             "[kujira] USB phone/camera %s [%s] (%s) is not readable by current user "
                              "(check udev/libmtp rules; sudo is not required).\n",
-                             u.dev_node.c_str(), u.product.c_str());
+                             u.dev_node.c_str(), u.vid_pid.c_str(), u.product.c_str());
+                std::fflush(stderr);
             }
             continue;
         }
@@ -1089,6 +1203,10 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
                     wrap_timeout("gio mount " + shell_quote(uri) + " 2>&1", 8));
                 if (pr.exit_code == 0) {
                     mounted = true;
+                    if (debug) {
+                        std::fprintf(stderr, "[device-debug] sysfs gio mount OK: %s\n", uri.c_str());
+                        std::fflush(stderr);
+                    }
                     break;
                 }
                 if (!pr.output.empty()) last_err = pr.output;
@@ -1122,17 +1240,22 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
         }
 
         if (mounted) {
-            handled_usb_keys.insert(u.key);
+            handled_usb_keys.insert(u.state_key);
         } else {
             ++fails;
-            if (fails == 1) {
+            if (fails == 1 || debug) {
                 std::fprintf(stderr,
-                             "[kujira] Auto-mount for USB phone/camera %s (%s) failed%s%s\n",
-                             u.key.c_str(), u.product.c_str(),
+                             "[kujira] Auto-mount for USB phone/camera %s [%s] (%s) failed (try %d)%s%s\n",
+                             u.key.c_str(), u.vid_pid.c_str(), u.product.c_str(), fails,
                              last_err.empty() ? "" : ": ", last_err.c_str());
+                std::fflush(stderr);
             }
         }
     }
+}
+
+void set_device_debug_logging(bool enabled) {
+    g_device_debug.store(enabled, std::memory_order_relaxed);
 }
 
 std::vector<MediaDevice> detect_camera_devices() {

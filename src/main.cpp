@@ -1,6 +1,7 @@
 #include "app/App.hpp"
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
+#include "platform/Platform.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -48,7 +49,7 @@ int main(int argc, char* argv[]) {
         if (arg == "-h" || arg == "--help") {
             std::printf("Kujira Image v%s — Simple cross-platform photo gallery, CBZ reader & editor\n",
                         kujira::kVersionString);
-            std::printf("Usage: %s [--import-test <source_dir>] [--frame-stats] [folder_or_cbz_or_image ...]\n",
+            std::printf("Usage: %s [--import-test <source_dir>] [--frame-stats] [--debug-devices] [folder_or_cbz_or_image ...]\n",
                         args.empty() ? "kujira" : args[0].c_str());
             std::printf("\nControls:\n");
             std::printf("  Mouse wheel / Arrows       Scroll gallery or comic strip\n");
@@ -71,6 +72,10 @@ int main(int argc, char* argv[]) {
         }
         if (arg == "--frame-stats") {
             frame_stats = true;
+            continue;
+        }
+        if (arg == "--debug-devices") {
+            kujira::platform::set_device_debug_logging(true);
             continue;
         }
         cli_paths.push_back(kujira::utf8_to_path(arg));
