@@ -428,7 +428,7 @@ void App::wire_callbacks() {
 
     // Camera / Folder Import callbacks
     cb.on_open_device_import = [this](const platform::MediaDevice& dev) {
-        open_import_session(platform::device_display_name(dev), dev.mount_path, dev.wpd_device_id);
+        open_import_session(platform::device_display_name(dev), dev.mount_path, dev.wpd_device_id, true);
     };
     cb.on_open_folder_import = [this]() {
         auto picked = platform::pick_folder_dialog("Select Camera / SD Card / Folder to Import");
@@ -436,7 +436,7 @@ void App::wire_callbacks() {
             show_toast(tr("toast.no_import_source"));
             return;
         }
-        open_import_session(path_filename_utf8(*picked), *picked);
+        open_import_session(path_filename_utf8(*picked), *picked, {}, false);
     };
     cb.on_import_select_new = [this]() {
         gallery_.select_new_only();
@@ -1065,18 +1065,22 @@ void App::sync_topbar() {
 
 void App::open_import_session(const std::string& source_name,
                               const fs::path& source_dir,
-                              const std::string& wpd_device_id) {
+                              const std::string& wpd_device_id,
+                              bool is_device) {
     if (import_running_.load()) return;
     saved_gallery_scroll_ = gallery_.scroll_y();
     import_source_name_ = source_name.empty() ? "Device" : source_name;
     import_source_dir_ = source_dir;
     import_wpd_device_id_ = wpd_device_id;
+    import_source_is_device_ = is_device;
+    import_empty_recheck_timer_ = 0.0;
     import_dest_dir_ = default_import_dest();
 
     view_state_ = ViewState::Import;
     gallery_.set_use_item_sections(false);
     gallery_.set_group_by_date(true);
     gallery_.set_selection_mode(true);
+    gallery_.set_import_device_hint(is_device);
     gallery_.set_items({}, true);
     start_async_import_scan();
     sync_topbar();
@@ -2309,10 +2313,33 @@ int App::run() {
                 gallery_.replace_items_preserving_selection(std::move(scanned));
                 sync_topbar();
                 needs_redraw = true;
-                show_toast(tr_fmt("toast.found_photos",
-                                  std::to_string(gallery_.items().size()),
-                                  std::to_string(gallery_.selected_count())),
-                           3.2);
+                if (gallery_.items().empty() && import_source_is_device_) {
+                    show_toast(tr("toast.allow_file_transfer"), 6.0);
+                } else {
+                    show_toast(tr_fmt("toast.found_photos",
+                                      std::to_string(gallery_.items().size()),
+                                      std::to_string(gallery_.selected_count())),
+                               3.2);
+                }
+            }
+        }
+
+        // If an auto-mounted phone initially appeared empty (locked / charging-only), watch for
+        // storage folders to appear once the user taps "Allow File Transfer" and rescan automatically.
+        if (view_state_ == ViewState::Import && import_source_is_device_ &&
+            gallery_.items().empty() && !active_scan_ && !import_running_.load() &&
+            !import_source_dir_.empty()) {
+            import_empty_recheck_timer_ += std::clamp(raw_dt, 0.001, 0.5);
+            if (import_empty_recheck_timer_ >= 2.0) {
+                import_empty_recheck_timer_ = 0.0;
+                std::error_code ec;
+                auto it = fs::directory_iterator(
+                    import_source_dir_, fs::directory_options::skip_permission_denied, ec);
+                if (!ec && it != fs::directory_iterator()) {
+                    start_async_import_scan();
+                    sync_topbar();
+                    needs_redraw = true;
+                }
             }
         }
 

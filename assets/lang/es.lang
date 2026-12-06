@@ -109,6 +109,7 @@ gallery.empty_title = Aguas tranquilas — aún no hay imágenes aquí
 gallery.empty_sub = Pulsa + arriba para añadir una carpeta de fotos.
 gallery.import_empty_title = No se encontraron fotos en este dispositivo
 gallery.import_empty_sub = Conecta una cámara / tarjeta SD o elige otra carpeta.
+gallery.import_device_empty_sub = Desbloquea tu dispositivo y permite la transferencia de archivos (MTP) en la pantalla — las fotos se cargarán automáticamente.
 gallery.comics_section = Cómics y Archivos
 gallery.photos_section = Fotos
 
@@ -180,6 +181,7 @@ toast.no_strip_images = No hay imágenes directas en la carpeta
 toast.no_archive_images = No hay imágenes legibles en el archivo
 toast.cancelling_import = Cancelando importación...
 toast.found_photos = {0} fotos encontradas ({1} nuevas)
+toast.allow_file_transfer = No se encontraron archivos — desbloquea el dispositivo y permite la transferencia de archivos (MTP)
 
 month.0 = Enero
 month.1 = Febrero

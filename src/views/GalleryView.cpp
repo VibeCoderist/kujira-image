@@ -956,13 +956,19 @@ void GalleryView::render(SDL_Renderer* r,
             ? tr("gallery.import_empty_title")
             : tr("gallery.empty_title");
         const std::string sub = selection_mode_
-            ? tr("gallery.import_empty_sub")
+            ? (import_device_hint_ ? tr("gallery.import_device_empty_sub")
+                                   : tr("gallery.import_empty_sub"))
             : tr("gallery.empty_sub");
         int hw = 0, hh = 0, sw = 0, sh = 0;
         fonts.measure(headline, 18, hw, hh);
         fonts.measure(sub, 14, sw, sh);
-        fonts.draw_text(r, headline, cx - hw / 2, cy + 44, 18, theme.text);
-        fonts.draw_text(r, sub, cx - sw / 2, cy + 72, 14, theme.text_muted);
+        const int max_w = std::max(120, viewport.w - 48);
+        fonts.draw_text_ellipsized(r, headline, std::max(viewport.x + 24, cx - hw / 2), cy + 44,
+                                   max_w, 18, theme.text);
+        fonts.draw_text_ellipsized(r, sub, std::max(viewport.x + 24, cx - sw / 2), cy + 72,
+                                   max_w, 14,
+                                   (selection_mode_ && import_device_hint_) ? theme.accent
+                                                                            : theme.text_muted);
 
         SDL_RenderSetClipRect(r, nullptr);
         return;

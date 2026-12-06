@@ -79,7 +79,8 @@ private:
     void open_dropped_path(const std::filesystem::path& path);
     void open_import_session(const std::string& source_name,
                              const std::filesystem::path& source_dir,
-                             const std::string& wpd_device_id = {});
+                             const std::string& wpd_device_id = {},
+                             bool is_device = false);
     void start_async_import_scan();
     void start_async_import();
     bool poll_devices_if_due(double dt);
@@ -217,6 +218,8 @@ private:
     std::string import_source_name_;
     std::filesystem::path import_source_dir_;
     std::string import_wpd_device_id_;
+    bool import_source_is_device_ = false;
+    double import_empty_recheck_timer_ = 0.0;
     std::filesystem::path import_dest_dir_;
     std::shared_ptr<ScanJob> active_scan_;
 

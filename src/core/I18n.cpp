@@ -149,6 +149,8 @@ void I18n::load_builtin_english() {
         {"gallery.empty_sub", "Click + in the top bar to add a photo folder, or launch with a folder path."},
         {"gallery.import_empty_title", "No photos found on this device or folder"},
         {"gallery.import_empty_sub", "Connect a camera / SD card or choose another folder to import."},
+        {"gallery.import_device_empty_sub",
+         "Unlock your device and allow File Transfer (MTP) on its screen — photos will load automatically."},
         {"gallery.comics_section", "Comics & Archives"},
         {"gallery.photos_section", "Photos"},
         {"lightbox.loading", "Loading image..."},
@@ -219,6 +221,8 @@ void I18n::load_builtin_english() {
         {"toast.no_archive_images", "No readable images inside archive"},
         {"toast.cancelling_import", "Cancelling import..."},
         {"toast.found_photos", "Found {0} photos ({1} new)"},
+        {"toast.allow_file_transfer",
+         "No files found — unlock your device and allow File Transfer (MTP)"},
 
         // Months (0..11)
         {"month.0", "January"},

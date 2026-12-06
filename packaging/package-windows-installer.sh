@@ -17,7 +17,7 @@ APP_DIR="${ROOT}/dist/KujiraImage-win64"
 OUT_FILE="${ROOT}/dist/KujiraImage-setup.exe"
 TOOLS="${ROOT}/.cache/gsetup"
 VERSION="$(sed -n 's/^project(kujira VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT}/CMakeLists.txt" | head -1)"
-VERSION="${VERSION:-0.3.2}"
+VERSION="${VERSION:-0.3.3}"
 
 if [[ ! -f "${APP_DIR}/kujira.exe" ]]; then
     echo ">> portable package missing, building it first"

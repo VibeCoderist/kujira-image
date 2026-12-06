@@ -109,6 +109,7 @@ gallery.empty_title = Ruhige Gewässer — noch keine Bilder hier
 gallery.empty_sub = Klicke auf + oben, um einen Fotoordner hinzuzufügen.
 gallery.import_empty_title = Keine Fotos auf diesem Gerät gefunden
 gallery.import_empty_sub = Kamera / SD-Karte anschließen oder anderen Ordner wählen.
+gallery.import_device_empty_sub = Entsperre dein Gerät und erlaube Dateiübertragung (MTP) auf dem Bildschirm — Fotos werden automatisch geladen.
 gallery.comics_section = Comics & Archive
 gallery.photos_section = Fotos
 
@@ -180,6 +181,7 @@ toast.no_strip_images = Keine direkten Bilder im Ordner
 toast.no_archive_images = Keine lesbaren Bilder im Archiv
 toast.cancelling_import = Import wird abgebrochen...
 toast.found_photos = {0} Fotos gefunden ({1} neu)
+toast.allow_file_transfer = Keine Dateien gefunden — Gerät entsperren und Dateiübertragung (MTP) erlauben
 
 month.0 = Januar
 month.1 = Februar

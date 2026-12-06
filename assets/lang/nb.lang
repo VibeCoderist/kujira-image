@@ -109,6 +109,7 @@ gallery.empty_title = Stille vann — ingen bilder her ennå
 gallery.empty_sub = Klikk + øverst for å legge til en bildemappe.
 gallery.import_empty_title = Ingen bilder funnet på enheten eller mappen
 gallery.import_empty_sub = Koble til et kamera / SD-kort eller velg en annen mappe.
+gallery.import_device_empty_sub = Lås opp enheten og tillat filoverføring (MTP) på skjermen — bildene lastes automatisk.
 gallery.comics_section = Tegneserier og arkiver
 gallery.photos_section = Bilder
 
@@ -180,6 +181,7 @@ toast.no_strip_images = Ingen direkte bilder i mappen
 toast.no_archive_images = Ingen lesbare bilder i arkivet
 toast.cancelling_import = Avbryter import...
 toast.found_photos = Fant {0} bilder ({1} nye)
+toast.allow_file_transfer = Ingen filer funnet — lås opp enheten og tillat filoverføring (MTP)
 
 month.0 = Januar
 month.1 = Februar

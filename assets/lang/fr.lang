@@ -109,6 +109,7 @@ gallery.empty_title = Eaux calmes — aucune image ici pour le moment
 gallery.empty_sub = Cliquez sur + en haut pour ajouter un dossier de photos.
 gallery.import_empty_title = Aucune photo trouvée sur cet appareil
 gallery.import_empty_sub = Connectez un appareil photo / carte SD ou choisissez un dossier.
+gallery.import_device_empty_sub = Déverrouillez votre appareil et autorisez le transfert de fichiers (MTP) à l'écran — les photos se chargeront automatiquement.
 gallery.comics_section = Bandes dessinées & Archives
 gallery.photos_section = Photos
 
@@ -180,6 +181,7 @@ toast.no_strip_images = Aucune image directe dans ce dossier
 toast.no_archive_images = Aucune image lisible dans cette archive
 toast.cancelling_import = Annulation de l'import...
 toast.found_photos = {0} photos trouvées ({1} nouvelles)
+toast.allow_file_transfer = Aucun fichier trouvé — déverrouillez l'appareil et autorisez le transfert de fichiers (MTP)
 
 month.0 = Janvier
 month.1 = Février

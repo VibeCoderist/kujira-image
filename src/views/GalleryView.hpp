@@ -58,6 +58,7 @@ public:
     // Selection / Import & Gallery Multi-Select mode (reuses gallery grid with tick badges)
     void set_selection_mode(bool enabled, bool auto_select_new = true);
     bool selection_mode() const noexcept { return selection_mode_; }
+    void set_import_device_hint(bool is_device) noexcept { import_device_hint_ = is_device; }
     void select_new_only();
     void select_all();
     void select_none();
@@ -143,6 +144,7 @@ private:
     bool group_by_date_ = false;
     bool use_item_sections_ = false;
     bool selection_mode_ = false;
+    bool import_device_hint_ = false;
     enum class StreamSelectionPolicy { NewOnly, All, None };
     StreamSelectionPolicy stream_sel_policy_ = StreamSelectionPolicy::NewOnly;
     bool frameless_tiles_ = false;

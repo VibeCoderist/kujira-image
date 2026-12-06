@@ -109,6 +109,7 @@ gallery.empty_title = Lugna vatten — inga bilder här än
 gallery.empty_sub = Klicka på + längst upp för att lägga till en bildmapp.
 gallery.import_empty_title = Inga bilder hittades på enheten
 gallery.import_empty_sub = Anslut en kamera / SD-kort eller välj en annan mapp.
+gallery.import_device_empty_sub = Lås upp enheten och tillåt filöverföring (MTP) på skärmen — bilderna laddas automatiskt.
 gallery.comics_section = Serier och arkiv
 gallery.photos_section = Bilder
 
@@ -180,6 +181,7 @@ toast.no_strip_images = Inga direkta bilder i mappen
 toast.no_archive_images = Inga läsbara bilder i arkivet
 toast.cancelling_import = Avbryter import...
 toast.found_photos = Hittade {0} bilder ({1} nya)
+toast.allow_file_transfer = Inga filer hittades — lås upp enheten och tillåt filöverföring (MTP)
 
 month.0 = Januari
 month.1 = Februari
