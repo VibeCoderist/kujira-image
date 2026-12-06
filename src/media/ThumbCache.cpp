@@ -180,7 +180,7 @@ ThumbTexture ThumbCache::request_cached_only(const MediaKey& key, int priority) 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         // Cap only active viewport jobs (never let background pre-thumb jobs block cached thumbs!)
-        if (in_flight_.size() > 96 || in_flight_.count(id) || failed_.count(id)) {
+        if (in_flight_.size() > 160 || in_flight_.count(id) || failed_.count(id)) {
             return {};
         }
         in_flight_.insert(id);
@@ -223,7 +223,7 @@ ThumbTexture ThumbCache::request_texture(const MediaKey& key, int priority) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         // Don't flood with off-screen lookahead (use in_flight_ so background pre-thumbs never starve it!)
-        if (priority < 150 && in_flight_.size() > 64) {
+        if (priority < 150 && in_flight_.size() > 128) {
             return {};
         }
         if (in_flight_.count(id) || failed_.count(id)) {

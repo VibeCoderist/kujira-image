@@ -59,6 +59,7 @@ void GalleryView::set_items(std::vector<GalleryItem> items, bool reset_scroll) {
         last_frame_scroll_y_ = 0.0;
         last_thumb_scroll_y_ = 0.0;
         scroll_vel_ = 0.0;
+        pan_vel_y_ = 0.0;
         scroll_settle_sec_ = kScrollSettleDelaySec;
         autoscroll_active_ = false;
     }
@@ -836,6 +837,7 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 
 bool GalleryView::update(double dt_seconds, const Rect& viewport) {
     bool animating = false;
+    double auto_vel = 0.0;
     if (autoscroll_active_) {
         constexpr double kDeadzone = 16.0;
         const double dy = static_cast<double>(autoscroll_cur_y_ - autoscroll_origin_y_);
@@ -843,7 +845,8 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
         if (abs_dy > kDeadzone) {
             const double off = abs_dy - kDeadzone;
             const double speed = std::min(4500.0, off * 2.2 + off * off * 0.045);
-            scroll_y_ += ((dy >= 0.0) ? 1.0 : -1.0) * speed * dt_seconds;
+            auto_vel = ((dy >= 0.0) ? 1.0 : -1.0) * speed;
+            scroll_y_ += auto_vel * dt_seconds;
         }
         animating = true;
     } else if (std::abs(scroll_vel_) > 0.5) {
@@ -884,12 +887,27 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
         touch_coasting_ = false;
     }
 
-    // Track scroll speed so fast scrubbing only uses already-cached thumbnails,
-    // while pausing or dragging slowly settles after 300ms and loads uncached images too!
-    const double scroll_delta = std::abs(scroll_y_ - last_frame_scroll_y_);
+    // Track signed panning velocity across flicks, drag, autoscroll, and wheel for
+    // directional predictive thumbnail pre-loading.
+    const double signed_delta = scroll_y_ - last_frame_scroll_y_;
+    const double scroll_delta = std::abs(signed_delta);
     last_frame_scroll_y_ = scroll_y_;
     // Floor dt to 16ms so sub-millisecond mouse event bursts don't create false speed spikes
-    const double inst_speed = scroll_delta / std::max(dt_seconds, 0.016);
+    const double inst_vel = signed_delta / std::max(dt_seconds, 0.016);
+    const double inst_speed = std::abs(inst_vel);
+
+    if (autoscroll_active_) {
+        pan_vel_y_ = auto_vel;
+    } else if (std::abs(scroll_vel_) > 0.5) {
+        pan_vel_y_ = scroll_vel_;
+    } else if (scroll_delta > 0.25) {
+        pan_vel_y_ = (std::abs(pan_vel_y_) < 1.0)
+                         ? inst_vel
+                         : (0.45 * pan_vel_y_ + 0.55 * inst_vel);
+    } else {
+        pan_vel_y_ *= std::exp(-12.0 * dt_seconds);
+        if (std::abs(pan_vel_y_) < 10.0) pan_vel_y_ = 0.0;
+    }
 
     if (scroll_delta > kFastScrollJumpPx || inst_speed > kFastScrollSpeedPxPerSec) {
         scroll_settle_sec_ = 0.0;
@@ -953,13 +971,32 @@ void GalleryView::render(SDL_Renderer* r,
         last_thumb_scroll_y_ = scroll_y_;
     }
 
-    const int row_step = gl.cell_h + gl.gap;
+    const int row_step = std::max(1, gl.cell_h + gl.gap);
     const double vis_top = scroll_y_;
     const double vis_bot = scroll_y_ + viewport.h;
-    const bool do_lookahead =
-        (!fast_scrolling && !dragging_bar && !autoscroll_active_ && std::abs(scroll_vel_) < 1.0);
-    const double pre_top = do_lookahead ? (vis_top - row_step * 2) : vis_top;
-    const double pre_bot = do_lookahead ? (vis_bot + row_step * 3) : vis_bot;
+    const bool do_lookahead = !dragging_bar;
+    const bool lookahead_cached_only = (fast_scrolling || std::abs(pan_vel_y_) > 450.0);
+
+    // Directional velocity-based lookahead: predict ~0.55s ahead in the direction of motion
+    // (up to 12 extra rows) so thumbnails are already decoded & uploaded before entering the viewport!
+    int rows_above = 2;
+    int rows_below = 3;
+    if (do_lookahead && std::abs(pan_vel_y_) > 40.0) {
+        const double ahead_px = std::clamp(std::abs(pan_vel_y_) * 0.55,
+                                           0.0, static_cast<double>(viewport.h) * 3.5);
+        const int extra_rows = std::clamp(
+            static_cast<int>(std::ceil(ahead_px / static_cast<double>(row_step))),
+            1, 12);
+        if (pan_vel_y_ > 0.0) {
+            rows_above = 1;
+            rows_below = 3 + extra_rows;
+        } else {
+            rows_above = 3 + extra_rows;
+            rows_below = 1;
+        }
+    }
+    const double pre_top = do_lookahead ? (vis_top - static_cast<double>(row_step) * rows_above) : vis_top;
+    const double pre_bot = do_lookahead ? (vis_bot + static_cast<double>(row_step) * rows_below) : vis_bot;
 
     for (size_t sidx = 0; sidx < gl.sections.size(); ++sidx) {
         const auto& sec = gl.sections[sidx];
@@ -1030,7 +1067,14 @@ void GalleryView::render(SDL_Renderer* r,
             if (row_doc_y + gl.cell_h < pre_top || row_doc_y > pre_bot) continue;
 
             const bool is_visible = (row_doc_y + gl.cell_h >= vis_top && row_doc_y <= vis_bot);
-            const int priority = is_visible ? 200 : 100;
+            int priority = 200;
+            if (!is_visible) {
+                const double dist_px = (row_doc_y > vis_bot)
+                                           ? (row_doc_y - vis_bot)
+                                           : (vis_top - (row_doc_y + gl.cell_h));
+                const int rows_away = std::max(0, static_cast<int>(dist_px / row_step));
+                priority = std::max(80, 145 - rows_away * 5);
+            }
 
             for (int col = 0; col < gl.cols; ++col) {
                 size_t local = static_cast<size_t>(row) * gl.cols + static_cast<size_t>(col);
@@ -1041,7 +1085,11 @@ void GalleryView::render(SDL_Renderer* r,
                 if (!is_visible) {
                     if (do_lookahead) {
                         for (const auto& pk : item.previews) {
-                            (void)thumbs.request_texture(pk, priority);
+                            if (lookahead_cached_only) {
+                                (void)thumbs.request_cached_only(pk, priority);
+                            } else {
+                                (void)thumbs.request_texture(pk, priority);
+                            }
                         }
                     }
                     continue;

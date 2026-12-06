@@ -159,6 +159,7 @@ private:
     double last_frame_scroll_y_ = 0.0;
     double last_thumb_scroll_y_ = 0.0;
     double scroll_vel_ = 0.0;
+    double pan_vel_y_ = 0.0; // Signed smoothed scroll velocity (px/s) for directional thumb prefetch
     double scroll_settle_sec_ = kScrollSettleDelaySec;
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
