@@ -690,11 +690,16 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
     std::string line;
     GioVolumeInfo cur;
     bool in_vol = false;
+    size_t vol_indent = 0;
     bool type_is_camera = false;
     auto flush = [&]() {
         if (in_vol) {
             if (!cur.activation_root.empty()) {
-                cur.key = cur.activation_root;
+                // Include unix_device in key so unplugging & replugging the same phone
+                // within one poll interval gets a fresh key (new USB devnum) and mounts!
+                cur.key = cur.unix_device.empty()
+                              ? cur.activation_root
+                              : (cur.activation_root + "@" + cur.unix_device);
                 vols.push_back(std::move(cur));
             } else if (type_is_camera && !cur.unix_device.empty()) {
                 cur.key = cur.unix_device;
@@ -703,18 +708,29 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
         }
         cur = GioVolumeInfo{};
         in_vol = false;
+        vol_indent = 0;
         type_is_camera = false;
     };
 
     while (std::getline(iss, line)) {
+        size_t indent = 0;
+        while (indent < line.size() && (line[indent] == ' ' || line[indent] == '\t')) ++indent;
         std::string t = trim(line);
-        if (t.rfind("Volume(", 0) == 0 || t.rfind("Drive(", 0) == 0) {
+        if (t.empty()) continue;
+
+        // Top-level Drive(, Volume(, or standalone Mount( (indent <= vol_indent) ends the current Volume!
+        // Only a nested Mount( indented deeper than Volume( means THIS Volume is mounted.
+        if (t.rfind("Volume(", 0) == 0 || t.rfind("Drive(", 0) == 0 ||
+            (t.rfind("Mount(", 0) == 0 && (!in_vol || indent <= vol_indent))) {
             flush();
-            in_vol = (t.rfind("Volume(", 0) == 0);
+            if (t.rfind("Volume(", 0) == 0) {
+                in_vol = true;
+                vol_indent = indent;
+            }
             continue;
         }
         if (!in_vol) continue;
-        if (t.rfind("Mount(", 0) == 0) {
+        if (t.rfind("Mount(", 0) == 0 && indent > vol_indent) {
             cur.mounted = true;
             continue;
         }
@@ -859,11 +875,8 @@ std::vector<UsbCameraDevice> query_sysfs_usb_cameras(
                     has_mtp = true;
                 }
             }
-            // Standard Android MTP vendor-specific descriptor (ff/ff/00), even when iInterface is empty
-            if (cls == "ff" && subcls == "ff" && proto == "00") {
-                has_mtp = true;
-            }
-            // Known mobile phone vendor with non-ADB vendor interface (skip pure ADB ff/42/01)
+            // Known mobile phone vendor with vendor-specific MTP interface (skip pure ADB ff/42/01
+            // and never match non-phone USB peripherals like fingerprint readers that also use ff/ff/00)
             if (mobile_vendor && vendor != "05ac" && cls == "ff" && subcls != "42") {
                 has_mtp = true;
             }
@@ -1014,6 +1027,13 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
             for (const auto& s : debug_usb_lines) {
                 if (!prev_debug_usb_lines.count(s)) {
                     std::fprintf(stderr, "[device-debug] NEW usb: %s\n", s.c_str());
+                    std::fflush(stderr);
+                }
+            }
+            for (const auto& v : gio_vols) {
+                if (!baseline_gio_keys.count(v.key) && !handled_gio_keys.count(v.key)) {
+                    std::fprintf(stderr, "[device-debug] NEW gio vol: key=%s dev=%s mounted=%d\n",
+                                 v.key.c_str(), v.unix_device.c_str(), v.mounted ? 1 : 0);
                     std::fflush(stderr);
                 }
             }
@@ -1326,9 +1346,11 @@ std::vector<MediaDevice> detect_camera_devices() {
 
     // 2. GVFS MTP / PTP / AFC smartphone & camera mounts ($XDG_RUNTIME_DIR/gvfs, /run/user/$UID/gvfs, ~/.gvfs)
     for (const auto& gvfs_dir : collect_gvfs_mount_dirs()) {
+        ec.clear();
         for (const auto& entry :
              fs::directory_iterator(gvfs_dir, fs::directory_options::skip_permission_denied, ec)) {
-            if (!entry.is_directory(ec)) continue;
+            std::error_code de_ec;
+            if (!entry.is_directory(de_ec)) continue;
             std::string fname = entry.path().filename().string();
             if (fname.rfind("mtp:", 0) == 0 || fname.rfind("gphoto2:", 0) == 0 ||
                 fname.rfind("afc:", 0) == 0) {
@@ -1351,10 +1373,13 @@ std::vector<MediaDevice> detect_camera_devices() {
 
     // 3. Unprivileged FUSE MTP mounts created by Kujira fallback ($XDG_RUNTIME_DIR/kujira-mtp/*)
     const fs::path fuse_root = kujira_fuse_mtp_root();
+    ec.clear();
     if (fs::exists(fuse_root, ec) && fs::is_directory(fuse_root, ec)) {
+        ec.clear();
         for (const auto& entry :
              fs::directory_iterator(fuse_root, fs::directory_options::skip_permission_denied, ec)) {
-            if (!entry.is_directory(ec)) continue;
+            std::error_code de_ec;
+            if (!entry.is_directory(de_ec)) continue;
             std::error_code it_ec;
             auto it = fs::directory_iterator(
                 entry.path(), fs::directory_options::skip_permission_denied, it_ec);
@@ -1368,6 +1393,19 @@ std::vector<MediaDevice> detect_camera_devices() {
             dev.mount_path = entry.path();
             dev.is_mtp = true;
             devices.push_back(std::move(dev));
+        }
+    }
+
+    if (g_device_debug.load(std::memory_order_relaxed)) {
+        static size_t prev_dev_count = static_cast<size_t>(-1);
+        if (devices.size() != prev_dev_count) {
+            prev_dev_count = devices.size();
+            std::fprintf(stderr, "[device-debug] detected camera devices: %zu\n", devices.size());
+            for (const auto& d : devices) {
+                std::fprintf(stderr, "[device-debug]   dev: id=%s path=%s\n",
+                             d.id.c_str(), d.mount_path.c_str());
+            }
+            std::fflush(stderr);
         }
     }
 

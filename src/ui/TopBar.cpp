@@ -908,6 +908,13 @@ void TopBar::layout(int window_w, FontManager& fonts) {
         int bw = btn_back_.preferred_width(fonts, bh);
         btn_back_.set_bounds(Rect{lx, by, bw, bh});
         lx += bw + 12;
+
+        if (mode_ == TopBarMode::GallerySubdir && !devices_.empty()) {
+            btn_device_import_.set_visible(true);
+            int dw = std::min(190, btn_device_import_.preferred_width(fonts, bh));
+            btn_device_import_.set_bounds(Rect{lx, by, dw, bh});
+            lx += dw + gap;
+        }
     }
 
     // Persistent Right cluster: Window controls (Min / Max / Close) | App controls (Menu, Theme, Fullscreen)
