@@ -1,6 +1,7 @@
 #include "platform/Platform.hpp"
 #include "core/NaturalSort.hpp"
 #include "core/Types.hpp"
+#include "core/Version.hpp"
 
 #ifdef _WIN32
 
@@ -271,9 +272,9 @@ IPortableDeviceValues* create_client_info() {
         return nullptr;
     }
     info->SetStringValue(WPD_CLIENT_NAME, L"Kujira Image");
-    info->SetUnsignedIntegerValue(WPD_CLIENT_MAJOR_VERSION, 0);
-    info->SetUnsignedIntegerValue(WPD_CLIENT_MINOR_VERSION, 3);
-    info->SetUnsignedIntegerValue(WPD_CLIENT_REVISION, 1);
+    info->SetUnsignedIntegerValue(WPD_CLIENT_MAJOR_VERSION, static_cast<ULONG>(kVersionMajor));
+    info->SetUnsignedIntegerValue(WPD_CLIENT_MINOR_VERSION, static_cast<ULONG>(kVersionMinor));
+    info->SetUnsignedIntegerValue(WPD_CLIENT_REVISION, static_cast<ULONG>(kVersionPatch));
     info->SetUnsignedIntegerValue(WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE, SECURITY_IMPERSONATION);
     return info;
 }

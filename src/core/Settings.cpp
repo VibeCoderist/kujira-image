@@ -1,4 +1,5 @@
 #include "core/Settings.hpp"
+#include "core/AtomicFile.hpp"
 #include "platform/Platform.hpp"
 
 #include <algorithm>
@@ -156,14 +157,7 @@ bool Settings::load(const fs::path& file_path) {
 }
 
 bool Settings::save(const fs::path& file_path) const {
-    std::error_code ec;
-    if (file_path.has_parent_path()) {
-        fs::create_directories(file_path.parent_path(), ec);
-    }
-
-    std::ofstream out(file_path, std::ios::trunc);
-    if (!out) return false;
-
+    std::ostringstream out;
     out << "# Kujira Image Settings\n";
     out << "[general]\n";
     out << "theme = " << (theme == ThemeMode::LightSeaMist ? "light" : "dark") << "\n";
@@ -198,7 +192,7 @@ bool Settings::save(const fs::path& file_path) const {
     for (const auto& d : indexed_dirs) {
         out << "dir = " << path_generic_utf8(d) << "\n";
     }
-    return static_cast<bool>(out);
+    return atomic_write_text_file(file_path, out.str());
 }
 
 fs::path Settings::default_file_path() {

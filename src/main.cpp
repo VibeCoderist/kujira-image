@@ -1,5 +1,6 @@
 #include "app/App.hpp"
 #include "core/Utf8.hpp"
+#include "core/Version.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -45,7 +46,8 @@ int main(int argc, char* argv[]) {
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (arg == "-h" || arg == "--help") {
-            std::printf("Kujira Image v0.3.1 — Simple cross-platform photo gallery, CBZ reader & editor\n");
+            std::printf("Kujira Image v%s — Simple cross-platform photo gallery, CBZ reader & editor\n",
+                        kujira::kVersionString);
             std::printf("Usage: %s [--import-test <source_dir>] [--frame-stats] [folder_or_cbz_or_image ...]\n",
                         args.empty() ? "kujira" : args[0].c_str());
             std::printf("\nControls:\n");

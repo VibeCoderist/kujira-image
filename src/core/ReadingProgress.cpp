@@ -1,8 +1,10 @@
 #include "core/ReadingProgress.hpp"
+#include "core/AtomicFile.hpp"
 #include "platform/Platform.hpp"
 
 #include <algorithm>
 #include <fstream>
+#include <sstream>
 #include <vector>
 
 namespace kujira {
@@ -32,12 +34,7 @@ bool ReadingProgress::load(const fs::path& file_path) {
 }
 
 bool ReadingProgress::save(const fs::path& file_path) const {
-    std::error_code ec;
-    if (file_path.has_parent_path()) {
-        fs::create_directories(file_path.parent_path(), ec);
-    }
-    std::ofstream out(file_path, std::ios::trunc);
-    if (!out) return false;
+    std::ostringstream out;
     out << "# Kujira Image Comic Reading Progress\n";
     for (const auto& [id, page] : pages_) {
         if (id.find('\n') != std::string::npos || id.find('\t') != std::string::npos) continue;
@@ -45,7 +42,7 @@ bool ReadingProgress::save(const fs::path& file_path) const {
             out << page << '\t' << id << '\n';
         }
     }
-    return static_cast<bool>(out);
+    return atomic_write_text_file(file_path, out.str());
 }
 
 int ReadingProgress::get_page(const std::string& book_id) const noexcept {

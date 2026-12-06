@@ -629,8 +629,28 @@ bool set_desktop_wallpaper(const fs::path& path) {
     if (ec) abs = path;
     if (!fs::is_regular_file(abs, ec)) return false;
 
-    std::string uri = "file://" + abs.string();
-    // Try GNOME / Cinnamon / MATE gsettings first, then KDE plasma-apply-wallpaperimage
+    // Xfce: update all xfdesktop monitor/workspace last-image properties via xfconf-query
+    if (is_xfce_desktop() && std::system("command -v xfconf-query >/dev/null 2>&1") == 0) {
+        if (auto props = run_pipe_command("xfconf-query -c xfce4-desktop -l 2>/dev/null")) {
+            std::istringstream iss(*props);
+            std::string prop;
+            bool any_set = false;
+            while (std::getline(iss, prop)) {
+                prop = trim(prop);
+                const std::string suffix = "/last-image";
+                if (prop.size() >= suffix.size() &&
+                    prop.compare(prop.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                    std::string cmd = "xfconf-query -c xfce4-desktop -p " + shell_quote(prop) +
+                                      " -s " + shell_quote(abs.string()) + " >/dev/null 2>&1";
+                    if (std::system(cmd.c_str()) == 0) any_set = true;
+                }
+            }
+            if (any_set) return true;
+        }
+    }
+
+    std::string uri = "file://" + url_encode_path(abs.string());
+    // Try GNOME / Cinnamon / MATE gsettings, then KDE plasma-apply-wallpaperimage
     if (std::system("command -v gsettings >/dev/null 2>&1") == 0) {
         std::string cmd1 = "gsettings set org.gnome.desktop.background picture-uri " +
                            shell_quote(uri) + " >/dev/null 2>&1";
@@ -670,7 +690,7 @@ bool register_file_associations() {
         << "Exec=" << exe_buf << " %F\n"
         << "Terminal=false\n"
         << "Categories=Graphics;Photography;Viewer;\n"
-        << "MimeType=image/jpeg;image/png;image/webp;image/bmp;image/gif;application/vnd.comicbook+zip;\n";
+        << "MimeType=image/jpeg;image/png;image/webp;image/bmp;image/gif;application/vnd.comicbook+zip;application/x-cbz;application/zip;\n";
     out.close();
     return static_cast<bool>(out);
 }

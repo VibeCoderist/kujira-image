@@ -12,6 +12,7 @@ package/
 *.zip
 *.snap
 *.AppImage
+overlay/
 parts/
 prime/
 stage/

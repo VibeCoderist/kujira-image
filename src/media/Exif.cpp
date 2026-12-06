@@ -54,7 +54,7 @@ std::string read_ascii_value(const uint8_t* tiff, size_t tiff_len,
 double read_rational_value(const uint8_t* tiff, size_t tiff_len,
                            const uint8_t* entry, bool le) noexcept {
     uint32_t off = read_u32(entry + 8, le);
-    if (off + 8 > tiff_len) return 0.0;
+    if (off > tiff_len || tiff_len - off < 8) return 0.0;
     uint32_t num = read_u32(tiff + off, le);
     uint32_t den = read_u32(tiff + off + 4, le);
     if (den == 0) return 0.0;
@@ -133,15 +133,15 @@ ExifInfo parse_jpeg_exif(const uint8_t* data, size_t size) noexcept {
 
                 if (read_u16(tiff + 2, le) != 42) return info;
                 uint32_t ifd0_off = read_u32(tiff + 4, le);
-                if (ifd0_off + 2 > tiff_len) return info;
+                if (ifd0_off > tiff_len || tiff_len - ifd0_off < 2) return info;
 
                 uint32_t exif_ifd_off = 0;
                 std::string ifd0_datetime;
 
                 uint16_t count0 = read_u16(tiff + ifd0_off, le);
-                size_t ep = ifd0_off + 2;
+                size_t ep = static_cast<size_t>(ifd0_off) + 2;
                 for (uint16_t i = 0; i < count0; ++i, ep += 12) {
-                    if (ep + 12 > tiff_len) break;
+                    if (ep > tiff_len || tiff_len - ep < 12) break;
                     const uint8_t* entry = tiff + ep;
                     uint16_t tag = read_u16(entry, le);
                     uint16_t type = read_u16(entry + 2, le);
@@ -162,11 +162,11 @@ ExifInfo parse_jpeg_exif(const uint8_t* data, size_t size) noexcept {
                 }
 
                 // Parse Exif sub-IFD for DateTimeOriginal, ISO, FNumber, Exposure, FocalLength
-                if (exif_ifd_off > 0 && exif_ifd_off + 2 <= tiff_len) {
+                if (exif_ifd_off > 0 && exif_ifd_off <= tiff_len && tiff_len - exif_ifd_off >= 2) {
                     uint16_t count_ex = read_u16(tiff + exif_ifd_off, le);
-                    size_t xp = exif_ifd_off + 2;
+                    size_t xp = static_cast<size_t>(exif_ifd_off) + 2;
                     for (uint16_t i = 0; i < count_ex; ++i, xp += 12) {
-                        if (xp + 12 > tiff_len) break;
+                        if (xp > tiff_len || tiff_len - xp < 12) break;
                         const uint8_t* entry = tiff + xp;
                         uint16_t tag = read_u16(entry, le);
                         uint16_t type = read_u16(entry + 2, le);

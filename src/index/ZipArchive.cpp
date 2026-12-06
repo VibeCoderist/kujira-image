@@ -127,9 +127,17 @@ bool ZipArchive::extract_entry(const std::string& entry_name, std::vector<uint8_
     int idx = mz_zip_reader_locate_file(&impl_->archive, entry_name.c_str(), nullptr, 0);
     if (idx < 0) return false;
 
+    // Guard against corrupted / zip-bomb entries allocating gigabytes in RAM.
+    constexpr mz_uint64 kMaxExtractBytes = 128ULL * 1024ULL * 1024ULL;
+    mz_zip_archive_file_stat st{};
+    if (!mz_zip_reader_file_stat(&impl_->archive, static_cast<mz_uint>(idx), &st) ||
+        st.m_uncomp_size == 0 || st.m_uncomp_size > kMaxExtractBytes) {
+        return false;
+    }
+
     size_t out_size = 0;
     void* mem = mz_zip_reader_extract_to_heap(&impl_->archive, static_cast<mz_uint>(idx), &out_size, 0);
-    if (!mem || out_size == 0) {
+    if (!mem || out_size == 0 || out_size > kMaxExtractBytes) {
         if (mem) mz_free(mem);
         return false;
     }

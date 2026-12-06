@@ -1,9 +1,11 @@
 #include "core/Favorites.hpp"
+#include "core/AtomicFile.hpp"
 #include "core/Utf8.hpp"
 #include "platform/Platform.hpp"
 
 #include <algorithm>
 #include <fstream>
+#include <sstream>
 
 namespace kujira {
 
@@ -51,19 +53,14 @@ bool Favorites::load(const fs::path& file_path) {
 }
 
 bool Favorites::save(const fs::path& file_path) const {
-    std::error_code ec;
-    if (file_path.has_parent_path()) {
-        fs::create_directories(file_path.parent_path(), ec);
-    }
-    std::ofstream out(file_path, std::ios::trunc);
-    if (!out) return false;
+    std::ostringstream out;
     out << "# Kujira Image Favorites\n";
     std::vector<std::string> sorted(paths_.begin(), paths_.end());
     std::sort(sorted.begin(), sorted.end());
     for (const auto& s : sorted) {
         out << s << "\n";
     }
-    return static_cast<bool>(out);
+    return atomic_write_text_file(file_path, out.str());
 }
 
 bool Favorites::is_favorite(const fs::path& path) const {

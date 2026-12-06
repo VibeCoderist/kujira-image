@@ -59,18 +59,31 @@ Exec=kujira %F
 Icon=kujira
 Terminal=false
 Categories=Graphics;Viewer;Photography;
-MimeType=image/jpeg;image/png;image/webp;image/gif;image/bmp;application/x-cbz;application/zip;
+MimeType=image/jpeg;image/png;image/webp;image/gif;image/bmp;application/vnd.comicbook+zip;application/x-cbz;application/zip;
 Keywords=photos;gallery;comic;cbz;editor;
 EOF
 
 if [[ "${BUNDLE}" -eq 1 ]]; then
+    LD_VER="1-alpha-20251107-1"
+    LD_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/${LD_VER}/linuxdeploy-x86_64.AppImage"
+    LD_SHA256="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d"
     LD_BIN="${LINUXDEPLOY:-${ROOT}/.cache/linuxdeploy-x86_64.AppImage}"
     if [[ ! -x "${LD_BIN}" ]]; then
-        echo ">> downloading linuxdeploy"
+        echo ">> downloading linuxdeploy (${LD_VER})"
         mkdir -p "$(dirname "${LD_BIN}")"
-        curl -fsSL -o "${LD_BIN}" \
-            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+        curl -fsSL -o "${LD_BIN}.tmp" "${LD_URL}"
+        mv -f "${LD_BIN}.tmp" "${LD_BIN}"
         chmod +x "${LD_BIN}"
+    fi
+    if [[ -z "${LINUXDEPLOY:-}" ]]; then
+        ACTUAL_SHA="$(sha256sum "${LD_BIN}" | awk '{print $1}')"
+        if [[ "${ACTUAL_SHA}" != "${LD_SHA256}" ]]; then
+            echo "error: linuxdeploy SHA-256 mismatch!" >&2
+            echo "  expected: ${LD_SHA256}" >&2
+            echo "  actual:   ${ACTUAL_SHA}" >&2
+            rm -f "${LD_BIN}"
+            exit 1
+        fi
     fi
     echo ">> bundling runtime libraries with linuxdeploy"
     # --appimage-extract-and-run avoids needing FUSE (containers/CI).
@@ -79,19 +92,19 @@ if [[ "${BUNDLE}" -eq 1 ]]; then
         -d "${STAGE}/usr/share/applications/kujira.desktop" \
         -i "${STAGE}/usr/share/icons/hicolor/256x256/apps/kujira.png" \
         >/dev/null
+    # Remove AppImage-only root symlinks so .zip dereferencing never duplicates the ELF binary
+    # (a copied root ELF breaks $ORIGIN/../lib RUNPATH and SDL_GetBasePath() lang/ discovery!).
+    rm -f "${STAGE}/AppRun" "${STAGE}/kujira.desktop" "${STAGE}/kujira.png"
 fi
 
-# Friendly entry point at the archive root.
-if [[ -e "${STAGE}/AppRun" ]]; then
-    ln -sfn AppRun "${STAGE}/kujira"
-else
-    cat > "${STAGE}/kujira" <<'EOF'
+# Always use a tiny launcher wrapper at archive root so both .tar.gz and .zip invoke
+# usr/bin/kujira directly (preserving $ORIGIN/../lib RUNPATH and usr/bin/{lang,fonts}).
+cat > "${STAGE}/kujira" <<'EOF'
 #!/bin/sh
 HERE=$(dirname "$(readlink -f "$0")")
 exec "$HERE/usr/bin/kujira" "$@"
 EOF
-    chmod +x "${STAGE}/kujira"
-fi
+chmod +x "${STAGE}/kujira"
 
 cat > "${STAGE}/install-desktop.sh" <<'EOF'
 #!/bin/sh

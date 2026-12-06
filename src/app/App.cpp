@@ -845,8 +845,12 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     active_gallery_scan_ = job;
     sync_topbar();
 
-    std::thread([job, subdir, roots, fav_files = std::move(fav_files),
-                 is_favorites, use_expanded, sort_mode]() {
+    bg_pool_.enqueue(100, 0, [job, subdir, roots, fav_files = std::move(fav_files),
+                              is_favorites, use_expanded, sort_mode]() {
+        if (job->cancel.load(std::memory_order_acquire)) {
+            job->finished.store(true, std::memory_order_release);
+            return;
+        }
         std::vector<GalleryItem> items;
         if (subdir.empty()) {
             if (is_favorites) {
@@ -867,7 +871,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
             job->items = std::move(items);
         }
         job->finished.store(true, std::memory_order_release);
-    }).detach();
+    });
 }
 
 void App::queue_background_thumbnails() {
@@ -879,14 +883,18 @@ void App::queue_background_thumbnails() {
     auto job = std::make_shared<PrethumbJob>();
     active_prethumb_ = job;
     auto roots = cli_override_ ? cli_roots_ : settings_.indexed_dirs;
-    std::thread([job, roots = std::move(roots)]() {
+    bg_pool_.enqueue(20, 0, [job, roots = std::move(roots)]() {
+        if (job->cancel.load(std::memory_order_acquire)) {
+            job->finished.store(true, std::memory_order_release);
+            return;
+        }
         auto keys = LibraryIndex::collect_background_thumb_keys(roots);
         if (!job->cancel.load(std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(job->mutex);
             job->keys = std::move(keys);
         }
         job->finished.store(true, std::memory_order_release);
-    }).detach();
+    });
 }
 
 void App::sync_topbar() {
@@ -1009,7 +1017,7 @@ void App::start_async_import_scan() {
     fs::path src = import_source_dir_;
     std::string wpd_id = import_wpd_device_id_;
     fs::path dst = default_import_dest();
-    std::thread([job, src, wpd_id, dst]() {
+    bg_pool_.enqueue(90, 0, [job, src, wpd_id, dst]() {
         auto progress_cb = [job](int found, const std::string& folder) {
             job->found_count.store(found, std::memory_order_release);
             std::lock_guard<std::mutex> lock(job->mutex);
@@ -1022,10 +1030,12 @@ void App::start_async_import_scan() {
         };
 
         std::vector<GalleryItem> items;
-        if (!wpd_id.empty()) {
-            items = Importer::scan_wpd_device(wpd_id, dst, progress_cb, &job->cancel, batch_cb);
-        } else {
-            items = Importer::scan_source(src, dst, progress_cb, &job->cancel, batch_cb);
+        if (!job->cancel.load(std::memory_order_acquire)) {
+            if (!wpd_id.empty()) {
+                items = Importer::scan_wpd_device(wpd_id, dst, progress_cb, &job->cancel, batch_cb);
+            } else {
+                items = Importer::scan_source(src, dst, progress_cb, &job->cancel, batch_cb);
+            }
         }
         if (!job->cancel.load(std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(job->mutex);
@@ -1033,7 +1043,7 @@ void App::start_async_import_scan() {
         }
         job->running.store(false, std::memory_order_release);
         job->finished.store(true, std::memory_order_release);
-    }).detach();
+    });
 }
 
 void App::start_async_import() {
@@ -1115,14 +1125,14 @@ bool App::poll_devices_if_due(double dt) {
     device_poll_timer_ = 0.0;
     auto job = std::make_shared<DevicePollJob>();
     active_device_poll_ = job;
-    std::thread([job]() {
+    bg_pool_.enqueue(10, 0, [job]() {
         auto found = platform::detect_camera_devices();
         {
             std::lock_guard<std::mutex> lock(job->mutex);
             job->devices = std::move(found);
         }
         job->finished.store(true, std::memory_order_release);
-    }).detach();
+    });
     return changed;
 }
 
@@ -2562,9 +2572,10 @@ void App::shutdown() {
     active_device_poll_.reset();
     import_cancel_.store(true, std::memory_order_release);
     if (import_thread_.joinable()) import_thread_.join();
+    bg_pool_.shutdown();
     monitor_.stop();
-    lightbox_.close();
-    strip_reader_.close();
+    lightbox_.shutdown();
+    strip_reader_.shutdown();
     if (thumbs_) {
         thumbs_->clear_gpu();
         thumbs_.reset();

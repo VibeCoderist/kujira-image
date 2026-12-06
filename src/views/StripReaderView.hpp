@@ -40,6 +40,7 @@ public:
               StripDirection initial_direction = StripDirection::Vertical,
               int initial_page_margin = 4);
     void close();
+    void shutdown();
 
     const std::string& title() const noexcept { return title_; }
     size_t page_count() const noexcept { return pages_.size(); }

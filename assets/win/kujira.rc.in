@@ -1,11 +1,11 @@
 #include <winver.h>
 
-1 ICON "kujira.ico"
-1 24 "kujira.manifest"
+1 ICON "@KUJIRA_WIN_ASSETS_DIR@/kujira.ico"
+1 24 "@KUJIRA_WIN_ASSETS_DIR@/kujira.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,3,1,0
- PRODUCTVERSION 0,3,1,0
+ FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+ PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -18,11 +18,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Kujira Image"
             VALUE "FileDescription",  "Kujira Image - Photo Gallery, Comic Reader & Editor"
-            VALUE "FileVersion",      "0.3.1"
+            VALUE "FileVersion",      "@PROJECT_VERSION@"
             VALUE "InternalName",     "kujira"
             VALUE "OriginalFilename", "kujira.exe"
             VALUE "ProductName",      "Kujira Image"
-            VALUE "ProductVersion",   "0.3.1"
+            VALUE "ProductVersion",   "@PROJECT_VERSION@"
         END
     END
     BLOCK "VarFileInfo"

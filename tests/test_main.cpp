@@ -1232,6 +1232,76 @@ void test_utf8_and_cache_prune() {
     std::printf("[PASS] test_utf8_and_cache_prune\n");
 }
 
+void test_exif_overflow_and_atomic_saves() {
+    // 1. Malformed EXIF with 32-bit unsigned overflow offsets must never crash or read OOB
+    {
+        // Minimal JPEG SOI + APP1 ("Exif\0\0" + Little-Endian TIFF with ifd0_off = 0xFFFFFFFF)
+        const std::vector<uint8_t> bad_ifd0 = {
+            0xFF, 0xD8,
+            0xFF, 0xE1, 0x00, 0x12, // APP1, len=18
+            'E', 'x', 'i', 'f', 0x00, 0x00,
+            'I', 'I', 0x2A, 0x00,
+            0xFF, 0xFF, 0xFF, 0xFF, // ifd0_off = 0xFFFFFFFF (wraps on +2 in uint32_t!)
+        };
+        ExifInfo info = parse_jpeg_exif(bad_ifd0.data(), bad_ifd0.size());
+        CHECK(info.orientation == 1);
+    }
+    {
+        // Malformed EXIF with Exif sub-IFD containing a rational offset of 0xFFFFFFFC (wraps on +8!)
+        std::vector<uint8_t> bad_rat = {
+            0xFF, 0xD8,
+            0xFF, 0xE1, 0x00, 0x36, // APP1, len=54 (2 + 6 + 46)
+            'E', 'x', 'i', 'f', 0x00, 0x00,
+            // TIFF header (8 bytes)
+            'I', 'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
+            // IFD0 at offset 8: 1 entry (ExifIFDPointer 0x8769 -> offset 22)
+            0x01, 0x00,
+            0x69, 0x87, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
+            // Exif sub-IFD at offset 22: 1 entry (FNumber 0x829D, type 5 rational, offset 0xFFFFFFFC)
+            0x01, 0x00,
+            0x9D, 0x82, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFC, 0xFF, 0xFF, 0xFF,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        };
+        ExifInfo info = parse_jpeg_exif(bad_rat.data(), bad_rat.size());
+        CHECK(info.f_number == 0.0);
+    }
+
+    // 2. Atomic saves overwrite cleanly without leaving `.tmp` artifacts behind
+    std::error_code ec;
+    fs::path tmp_dir = fs::temp_directory_path() / "kujira_atomic_test";
+    fs::remove_all(tmp_dir, ec);
+    fs::create_directories(tmp_dir, ec);
+
+    fs::path ini_p = tmp_dir / "settings.ini";
+    Settings s;
+    s.thumb_size = 256;
+    CHECK(s.save(ini_p));
+    s.thumb_size = 310;
+    CHECK(s.save(ini_p)); // Overwrite existing file atomically
+    fs::path ini_tmp = ini_p;
+    ini_tmp += ".tmp";
+    CHECK(!fs::exists(ini_tmp, ec));
+    Settings s2;
+    CHECK(s2.load(ini_p));
+    CHECK(s2.thumb_size == 310);
+
+    fs::path rp_p = tmp_dir / "reading_progress.ini";
+    ReadingProgress rp;
+    rp.set_page("book_alpha", 7);
+    CHECK(rp.save(rp_p));
+    rp.set_page("book_alpha", 12);
+    CHECK(rp.save(rp_p));
+    fs::path rp_tmp = rp_p;
+    rp_tmp += ".tmp";
+    CHECK(!fs::exists(rp_tmp, ec));
+    ReadingProgress rp2;
+    CHECK(rp2.load(rp_p));
+    CHECK(rp2.get_page("book_alpha") == 12);
+
+    fs::remove_all(tmp_dir, ec);
+    std::printf("[PASS] test_exif_overflow_and_atomic_saves\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1254,6 +1324,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_scale_2500_images_and_whale_loader();
     test_i18n_and_foldable_sections();
     test_utf8_and_cache_prune();
+    test_exif_overflow_and_atomic_saves();
 
     fixtures::cleanup();
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ThreadPool.hpp"
 #include "core/Types.hpp"
 #include "media/Exif.hpp"
 #include "media/ImageOps.hpp"
@@ -43,6 +44,7 @@ public:
 
     void open(std::vector<MediaKey> images, size_t start_index);
     void close();
+    void shutdown();
 
     bool next_image(bool wrap = false);
     bool prev_image();
@@ -222,6 +224,9 @@ private:
 
     NavCallback on_changed_;
     RevealCallback on_reveal_folder_;
+
+    // Declared LAST so the loader worker always joins before mutex/state members destroy.
+    ThreadPool loader_pool_{1};
 };
 
 } // namespace kujira

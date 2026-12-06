@@ -3,6 +3,7 @@
 #include "core/Favorites.hpp"
 #include "core/ReadingProgress.hpp"
 #include "core/Settings.hpp"
+#include "core/ThreadPool.hpp"
 #include "core/Types.hpp"
 #include "index/DirectoryMonitor.hpp"
 #include "index/Importer.hpp"
@@ -232,6 +233,9 @@ private:
     std::string toast_text_;
     double toast_timer_ = 0.0;
     bool running_ = false;
+
+    // Declared LAST so background scan/poll workers always join cleanly on shutdown.
+    ThreadPool bg_pool_{3};
 };
 
 } // namespace kujira

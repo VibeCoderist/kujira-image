@@ -146,8 +146,27 @@ else()
     list(APPEND KUJIRA_CORE_SOURCES src/platform/PlatformLinux.cpp)
 endif()
 
+# --- Generated single-source version header & Win32 resource ---
+set(KUJIRA_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/Version.hpp.in"
+    "${KUJIRA_GEN_DIR}/core/Version.hpp"
+    @ONLY
+)
+if(WIN32)
+    set(KUJIRA_WIN_ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/win")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/win/kujira.rc.in"
+        "${KUJIRA_GEN_DIR}/kujira.rc"
+        @ONLY
+    )
+endif()
+
 add_library(kujira_core STATIC ${KUJIRA_CORE_SOURCES})
-target_include_directories(kujira_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(kujira_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${KUJIRA_GEN_DIR}"
+)
 target_include_directories(kujira_core SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pfd")
 target_link_libraries(kujira_core PUBLIC
     kujira_sdl2
@@ -176,7 +195,7 @@ endif()
 # --- Main Executable ---
 set(KUJIRA_APP_SOURCES src/main.cpp)
 if(WIN32)
-    list(APPEND KUJIRA_APP_SOURCES assets/win/kujira.rc)
+    list(APPEND KUJIRA_APP_SOURCES "${KUJIRA_GEN_DIR}/kujira.rc")
 endif()
 
 if(WIN32 AND KUJIRA_WIN32_GUI)

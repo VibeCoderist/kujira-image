@@ -24,6 +24,10 @@ StripReaderView::StripReaderView() : pool_(2) {
 }
 
 StripReaderView::~StripReaderView() {
+    shutdown();
+}
+
+void StripReaderView::shutdown() {
     pool_.shutdown();
     close();
 }

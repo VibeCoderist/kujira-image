@@ -1,6 +1,7 @@
 #include "ui/TopBar.hpp"
 #include "core/I18n.hpp"
 #include "core/Utf8.hpp"
+#include "core/Version.hpp"
 #include "index/Importer.hpp"
 #include "media/PhotoEngine.hpp"
 #include "ui/FontManager.hpp"
@@ -1938,7 +1939,7 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
 
     // Whale icon hover version info bubble
     if (whale_hovered_ && !dropdown_open() && whale_rect_.w > 0) {
-        const std::string ver_label = "Kujira Image v0.3.1";
+        const std::string ver_label = std::string("Kujira Image v") + kVersionString;
         int vw = 0, vh = 0;
         fonts.measure(ver_label, 13, vw, vh);
         const int pad_x = 12;

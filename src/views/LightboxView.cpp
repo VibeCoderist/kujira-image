@@ -30,6 +30,14 @@ std::string format_file_size(uint64_t bytes) {
 LightboxView::LightboxView() = default;
 
 LightboxView::~LightboxView() {
+    shutdown();
+}
+
+void LightboxView::shutdown() {
+    if (active_load_) {
+        active_load_->cancelled.store(true, std::memory_order_release);
+    }
+    loader_pool_.shutdown();
     close();
 }
 
@@ -38,6 +46,8 @@ void LightboxView::close() {
         active_load_->cancelled.store(true, std::memory_order_release);
         active_load_.reset();
     }
+    loader_pool_.clear_view_jobs();
+    touch_tracker_.clear();
     destroy_textures(false);
     full_surface_.reset();
     preview_base_.reset();
@@ -199,8 +209,10 @@ void LightboxView::start_async_load(bool keep_crossfade) {
     auto job = std::make_shared<LoadJob>();
     active_load_ = job;
 
+    const uint64_t gen = loader_pool_.clear_view_jobs();
     MediaKey key_copy = *mk;
-    std::thread([job, key_copy = std::move(key_copy)]() {
+    loader_pool_.enqueue(100, gen, [job, key_copy = std::move(key_copy)]() {
+        if (job->cancelled.load(std::memory_order_acquire)) return;
         SurfacePtr loaded = image_ops::load_media_surface(key_copy);
         if (job->cancelled.load(std::memory_order_acquire)) return;
         {
@@ -208,7 +220,7 @@ void LightboxView::start_async_load(bool keep_crossfade) {
             job->surface = std::move(loaded);
         }
         job->ready.store(true, std::memory_order_release);
-    }).detach();
+    });
 }
 
 void LightboxView::reset_zoom() {
