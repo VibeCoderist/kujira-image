@@ -12,11 +12,14 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace kujira::platform {
 
@@ -538,10 +541,312 @@ bool print_image(const fs::path& path) {
     return std::system(cmd.c_str()) == 0;
 }
 
+struct LsblkRow {
+    std::string name;
+    std::string pkname;
+    std::string type;
+    bool rm = false;
+    bool hotplug = false;
+    std::string fstype;
+    std::string mountpoint;
+    std::string tran;
+};
+
+std::string unescape_lsblk_value(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && i + 3 < raw.size() && raw[i + 1] == 'x') {
+            auto hex_val = [](char ch) -> int {
+                if (ch >= '0' && ch <= '9') return ch - '0';
+                if (ch >= 'a' && ch <= 'f') return 10 + (ch - 'a');
+                if (ch >= 'A' && ch <= 'F') return 10 + (ch - 'A');
+                return -1;
+            };
+            int hi = hex_val(raw[i + 2]);
+            int lo = hex_val(raw[i + 3]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 3;
+                continue;
+            }
+        }
+        out.push_back(raw[i]);
+    }
+    return out;
+}
+
+std::vector<LsblkRow> query_lsblk_rows() {
+    std::vector<LsblkRow> rows;
+    static const bool has_lsblk = (std::system("command -v lsblk >/dev/null 2>&1") == 0);
+    if (!has_lsblk) return rows;
+
+    auto out = run_pipe_command(
+        "lsblk -P -n -o NAME,PKNAME,TYPE,RM,HOTPLUG,FSTYPE,MOUNTPOINT,TRAN 2>/dev/null");
+    if (!out) return rows;
+
+    std::istringstream iss(*out);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.empty()) continue;
+        LsblkRow row;
+        size_t pos = 0;
+        while (pos < line.size()) {
+            while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) ++pos;
+            size_t eq = line.find('=', pos);
+            if (eq == std::string::npos) break;
+            std::string key = line.substr(pos, eq - pos);
+            pos = eq + 1;
+            std::string val;
+            if (pos < line.size() && line[pos] == '"') {
+                ++pos;
+                size_t start = pos;
+                while (pos < line.size() && line[pos] != '"') {
+                    if (line[pos] == '\\' && pos + 1 < line.size()) ++pos;
+                    ++pos;
+                }
+                val = unescape_lsblk_value(line.substr(start, pos - start));
+                if (pos < line.size() && line[pos] == '"') ++pos;
+            } else {
+                size_t end = line.find(' ', pos);
+                if (end == std::string::npos) end = line.size();
+                val = line.substr(pos, end - pos);
+                pos = end;
+            }
+            if (key == "NAME") row.name = std::move(val);
+            else if (key == "PKNAME") row.pkname = std::move(val);
+            else if (key == "TYPE") row.type = std::move(val);
+            else if (key == "RM") row.rm = (val == "1");
+            else if (key == "HOTPLUG") row.hotplug = (val == "1");
+            else if (key == "FSTYPE") row.fstype = std::move(val);
+            else if (key == "MOUNTPOINT") row.mountpoint = std::move(val);
+            else if (key == "TRAN") row.tran = std::move(val);
+        }
+        if (!row.name.empty()) {
+            rows.push_back(std::move(row));
+        }
+    }
+    return rows;
+}
+
+bool is_safe_dev_name(const std::string& name) {
+    if (name.empty() || name.size() > 64 || name[0] == '.') return false;
+    for (unsigned char c : name) {
+        if (!(std::isalnum(c) || c == '_' || c == '-' || c == '.')) return false;
+    }
+    return true;
+}
+
+bool is_mountable_fstype(const std::string& fstype) {
+    if (fstype.empty()) return false;
+    if (fstype == "swap" || fstype == "crypto_LUKS" || fstype == "LVM2_member" ||
+        fstype == "squashfs" || fstype == "linux_raid_member" || fstype == "BitLocker") {
+        return false;
+    }
+    return true;
+}
+
+struct GioVolumeInfo {
+    std::string activation_root;
+    bool mounted = false;
+};
+
+std::vector<GioVolumeInfo> query_gio_camera_volumes() {
+    std::vector<GioVolumeInfo> vols;
+    static const bool has_gio = (std::system("command -v gio >/dev/null 2>&1") == 0);
+    if (!has_gio) return vols;
+
+    auto out = run_pipe_command("gio mount -li 2>/dev/null");
+    if (!out) return vols;
+
+    std::istringstream iss(*out);
+    std::string line;
+    GioVolumeInfo cur;
+    bool in_vol = false;
+    auto flush = [&]() {
+        if (in_vol && !cur.activation_root.empty()) {
+            vols.push_back(std::move(cur));
+        }
+        cur = GioVolumeInfo{};
+        in_vol = false;
+    };
+
+    while (std::getline(iss, line)) {
+        std::string t = trim(line);
+        if (t.rfind("Volume(", 0) == 0 || t.rfind("Drive(", 0) == 0) {
+            flush();
+            in_vol = (t.rfind("Volume(", 0) == 0);
+            continue;
+        }
+        if (!in_vol) continue;
+        if (t.rfind("Mount(", 0) == 0) {
+            cur.mounted = true;
+            continue;
+        }
+        const std::string prefix = "activation_root=";
+        if (t.rfind(prefix, 0) == 0) {
+            std::string uri = trim(t.substr(prefix.size()));
+            if (uri.rfind("mtp://", 0) == 0 || uri.rfind("gphoto2://", 0) == 0) {
+                cur.activation_root = std::move(uri);
+            }
+        }
+    }
+    flush();
+    return vols;
+}
+
+// Auto-mounts ONLY newly connected removable block devices (via udisksctl) and MTP/PTP cameras
+// (via gio mount) that appear AFTER app startup. Pre-connected devices are baselined and untouched.
+void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
+    static std::mutex mu;
+    static bool initialized = false;
+    static std::unordered_set<std::string> known_block_devs;
+    static std::unordered_set<std::string> attempted_block_mounts;
+    static std::unordered_set<std::string> known_gio_uris;
+    static std::unordered_set<std::string> attempted_gio_mounts;
+
+    std::lock_guard<std::mutex> lock(mu);
+
+    // Map parent disk properties (lsblk puts TRAN=usb/mmc on the disk row, not child partitions)
+    std::unordered_map<std::string, std::string> disk_tran;
+    std::unordered_map<std::string, bool> disk_rm;
+    std::unordered_set<std::string> cur_block_names;
+    for (const auto& r : rows) {
+        cur_block_names.insert(r.name);
+        if (r.type == "disk") {
+            disk_tran[r.name] = r.tran;
+            disk_rm[r.name] = (r.rm || r.hotplug);
+        }
+    }
+
+    auto gio_vols = query_gio_camera_volumes();
+    std::unordered_set<std::string> cur_gio_uris;
+    for (const auto& v : gio_vols) {
+        cur_gio_uris.insert(v.activation_root);
+    }
+
+    if (!initialized) {
+        known_block_devs = std::move(cur_block_names);
+        known_gio_uris = std::move(cur_gio_uris);
+        initialized = true;
+        return; // Startup baseline: never auto-mount already-connected drives/devices!
+    }
+
+    // Forget unplugged devices so re-plugging them later triggers a fresh auto-mount
+    for (auto it = known_block_devs.begin(); it != known_block_devs.end();) {
+        if (!cur_block_names.count(*it)) {
+            attempted_block_mounts.erase(*it);
+            it = known_block_devs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = known_gio_uris.begin(); it != known_gio_uris.end();) {
+        if (!cur_gio_uris.count(*it)) {
+            attempted_gio_mounts.erase(*it);
+            it = known_gio_uris.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    static const bool has_udisksctl = (std::system("command -v udisksctl >/dev/null 2>&1") == 0);
+    bool mounted_any_block = false;
+    for (const auto& r : rows) {
+        if (known_block_devs.count(r.name)) continue;
+
+        if (!r.mountpoint.empty()) {
+            known_block_devs.insert(r.name);
+            continue;
+        }
+        // Wait for udev to populate FSTYPE before deciding on a brand-new partition
+        if (r.fstype.empty()) continue;
+        known_block_devs.insert(r.name);
+
+        if (!has_udisksctl) continue;
+        if (r.type != "part" && r.type != "disk") continue;
+        if (!is_mountable_fstype(r.fstype)) continue;
+        if (!is_safe_dev_name(r.name)) continue;
+
+        const std::string& eff_tran = !r.tran.empty() ? r.tran : disk_tran[r.pkname];
+        const bool is_external =
+            r.rm || r.hotplug || disk_rm[r.pkname] || eff_tran == "usb" || eff_tran == "mmc";
+        if (!is_external) continue;
+
+        if (!attempted_block_mounts.insert(r.name).second) continue;
+        std::string dev_path = "/dev/" + r.name;
+        std::string cmd = "udisksctl mount -b " + shell_quote(dev_path) +
+                          " --no-user-interaction >/dev/null 2>&1";
+        if (std::system(cmd.c_str()) == 0) {
+            mounted_any_block = true;
+        }
+    }
+
+    if (mounted_any_block) {
+        rows = query_lsblk_rows();
+    }
+
+    static const bool has_gio = (std::system("command -v gio >/dev/null 2>&1") == 0);
+    for (const auto& v : gio_vols) {
+        if (known_gio_uris.count(v.activation_root)) continue;
+        known_gio_uris.insert(v.activation_root);
+        if (!has_gio || v.mounted) continue;
+        if (!attempted_gio_mounts.insert(v.activation_root).second) continue;
+
+        std::string cmd = "gio mount " + shell_quote(v.activation_root) + " >/dev/null 2>&1";
+        const int rc = std::system(cmd.c_str());
+        (void)rc;
+    }
+}
+
 std::vector<MediaDevice> detect_camera_devices() {
     std::vector<MediaDevice> devices;
     std::error_code ec;
 
+    // Auto-mount newly hot-plugged removable drives / MTP cameras (never pre-connected ones)
+    auto lsblk_rows = query_lsblk_rows();
+    automount_newly_connected_devices(lsblk_rows);
+
+    std::unordered_set<std::string> seen_mounts;
+    auto probe_removable_mount = [&](const fs::path& mount) {
+        if (mount.empty() || mount == "/") return;
+        std::error_code mec;
+        if (!fs::is_directory(mount, mec)) return;
+        fs::path canon = fs::weakly_canonical(mount, mec);
+        std::string key = mec ? mount.generic_string() : canon.generic_string();
+        if (!seen_mounts.insert(key).second) return;
+
+        auto cam_dir = find_standard_camera_dir(mount);
+        if (cam_dir && dir_has_any_media(*cam_dir, 3)) {
+            MediaDevice dev;
+            dev.id = mount.generic_string();
+            dev.name = mount.filename().string();
+            dev.mount_path = *cam_dir;
+            dev.is_mtp = false;
+            dev.kind = DeviceKind::RemovableDrive;
+            devices.push_back(std::move(dev));
+        }
+    };
+
+    // 1a. Mounted removable / USB / MMC block devices reported by lsblk (catches any distro mount path)
+    std::unordered_map<std::string, std::string> disk_tran;
+    std::unordered_map<std::string, bool> disk_rm;
+    for (const auto& r : lsblk_rows) {
+        if (r.type == "disk") {
+            disk_tran[r.name] = r.tran;
+            disk_rm[r.name] = (r.rm || r.hotplug);
+        }
+    }
+    for (const auto& r : lsblk_rows) {
+        if (r.mountpoint.empty() || r.mountpoint == "/") continue;
+        const std::string& eff_tran = !r.tran.empty() ? r.tran : disk_tran[r.pkname];
+        const bool is_external =
+            r.rm || r.hotplug || disk_rm[r.pkname] || eff_tran == "usb" || eff_tran == "mmc";
+        if (!is_external) continue;
+        probe_removable_mount(fs::path(r.mountpoint));
+    }
+
+    // 1b. Standard /media & /run/media fallback (for environments without lsblk)
     const char* user = std::getenv("USER");
     std::vector<fs::path> removable_bases;
     if (user && *user) {
@@ -550,24 +855,13 @@ std::vector<MediaDevice> detect_camera_devices() {
     }
     removable_bases.push_back(fs::path("/media"));
 
-    // 1. Removable USB / SD cards
     for (const auto& base : removable_bases) {
         if (!fs::exists(base, ec) || !fs::is_directory(base, ec)) continue;
         for (const auto& entry : fs::directory_iterator(base, fs::directory_options::skip_permission_denied, ec)) {
             if (!entry.is_directory(ec)) continue;
             fs::path mount = entry.path();
             if (user && mount.filename() == user) continue;
-
-            auto cam_dir = find_standard_camera_dir(mount);
-            if (cam_dir && dir_has_any_media(*cam_dir, 3)) {
-                MediaDevice dev;
-                dev.id = mount.generic_string();
-                dev.name = mount.filename().string();
-                dev.mount_path = *cam_dir;
-                dev.is_mtp = false;
-                dev.kind = DeviceKind::RemovableDrive;
-                devices.push_back(std::move(dev));
-            }
+            probe_removable_mount(mount);
         }
     }
 

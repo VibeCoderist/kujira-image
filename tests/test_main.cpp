@@ -1302,6 +1302,77 @@ void test_exif_overflow_and_atomic_saves() {
     std::printf("[PASS] test_exif_overflow_and_atomic_saves\n");
 }
 
+void test_expanded_date_interleaving() {
+    // Verify Folders: Line mode sorted by Date interleaves loose root photos and newly-created
+    // date subfolders strictly by actual photo EXIF dates (never putting old root photos above
+    // newer imported folders, and never letting folder creation mtime override older EXIF dates).
+    std::error_code ec;
+    fs::path tmp_root = fs::temp_directory_path() / "kujira_expanded_date_test";
+    fs::remove_all(tmp_root, ec);
+    fs::create_directories(tmp_root / "2026-12-06", ec);
+    fs::create_directories(tmp_root / "2021-05-10", ec);
+
+    auto write_exif_jpg = [](const fs::path& dst, const std::string& exif_dt) {
+        std::vector<uint8_t> jpg;
+        jpg.push_back(0xFF); jpg.push_back(0xD8);
+        // APP1 EXIF with DateTimeOriginal (0x9003) in Exif sub-IFD
+        std::string dt_str = exif_dt;
+        dt_str.push_back('\0');
+        const uint32_t ifd0_off = 8;
+        const uint32_t exif_ifd_off = 22;
+        const uint32_t dt_off = 36;
+        std::vector<uint8_t> tiff;
+        auto push_u16 = [&](uint16_t v) {
+            tiff.push_back(static_cast<uint8_t>(v & 0xFF));
+            tiff.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        };
+        auto push_u32 = [&](uint32_t v) {
+            tiff.push_back(static_cast<uint8_t>(v & 0xFF));
+            tiff.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            tiff.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+            tiff.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+        };
+        tiff.push_back('I'); tiff.push_back('I');
+        push_u16(42);
+        push_u32(ifd0_off);
+        // IFD0 at 8 (14 bytes: 2 + 12)
+        push_u16(1);
+        push_u16(0x8769); push_u16(4); push_u32(1); push_u32(exif_ifd_off);
+        // Exif IFD at 22 (14 bytes: 2 + 12)
+        push_u16(1);
+        push_u16(0x9003); push_u16(2); push_u32(static_cast<uint32_t>(dt_str.size())); push_u32(dt_off);
+        for (char c : dt_str) tiff.push_back(static_cast<uint8_t>(c));
+
+        const uint16_t seg_len = static_cast<uint16_t>(2 + 6 + tiff.size());
+        jpg.push_back(0xFF); jpg.push_back(0xE1);
+        jpg.push_back(static_cast<uint8_t>((seg_len >> 8) & 0xFF));
+        jpg.push_back(static_cast<uint8_t>(seg_len & 0xFF));
+        const char hdr[6] = {'E', 'x', 'i', 'f', '\0', '\0'};
+        jpg.insert(jpg.end(), hdr, hdr + 6);
+        jpg.insert(jpg.end(), tiff.begin(), tiff.end());
+        jpg.push_back(0xFF); jpg.push_back(0xD9);
+
+        std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(jpg.data()), static_cast<std::streamsize>(jpg.size()));
+    };
+
+    // Older loose photo in root (2023), newest imported folder (2026), oldest imported folder (2021)
+    write_exif_jpg(tmp_root / "old_root.jpg", "2023:06:15 12:00:00");
+    write_exif_jpg(tmp_root / "2026-12-06" / "newest_import.jpg", "2026:12:06 14:30:00");
+    write_exif_jpg(tmp_root / "2021-05-10" / "oldest_import.jpg", "2021:05:10 09:15:00");
+
+    auto items = LibraryIndex::scan_roots_expanded({tmp_root}, SortMode::Date);
+    CHECK(items.size() == 3);
+    if (items.size() == 3) {
+        CHECK(items[0].name == "newest_import.jpg");
+        CHECK(items[1].name == "old_root.jpg");
+        CHECK(items[2].name == "oldest_import.jpg");
+    }
+
+    fs::remove_all(tmp_root, ec);
+    std::printf("[PASS] test_expanded_date_interleaving\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1325,6 +1396,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_i18n_and_foldable_sections();
     test_utf8_and_cache_prune();
     test_exif_overflow_and_atomic_saves();
+    test_expanded_date_interleaving();
 
     fixtures::cleanup();
 

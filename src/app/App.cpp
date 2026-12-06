@@ -2231,14 +2231,12 @@ int App::run() {
             }
             monitor_.trigger_now();
             invalidate_scan_cache();
+            LibraryIndex::clear_inspect_cache();
             view_state_ = ViewState::Gallery;
-            if (!res.last_dest_dir.empty() && res.last_dest_dir != default_import_dest()) {
-                nav_stack_.push_back(NavFrame{current_subdir_, saved_gallery_scroll_});
-                current_subdir_ = res.last_dest_dir;
-                reload_gallery(true);
-            } else {
-                reload_gallery(false);
-            }
+            // Always return to the exact gallery the user was viewing before entering Import mode
+            // (so imports spread across multiple date folders are all visible instead of drilling
+            // into only the single last_dest_dir!).
+            reload_gallery(false, saved_gallery_scroll_);
             queue_background_thumbnails();
             std::string msg = tr_fmt("toast.imported_done", std::to_string(res.imported_count));
             if (res.failed_count > 0) {

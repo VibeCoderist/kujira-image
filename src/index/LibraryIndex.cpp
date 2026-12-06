@@ -245,6 +245,45 @@ bool looks_like_date_name(const std::string& name) {
            std::isdigit(static_cast<unsigned char>(name[6]));
 }
 
+// Parses a date-named import folder ("YYYY-MM-DD", "YYYY-MM", or "YYYY") into a local epoch
+// timestamp (end of that day/month/year) so newly created import folders sort by their actual
+// photo date rather than the filesystem creation timestamp!
+int64_t parse_folder_date_name(const std::string& name) noexcept {
+    int y = 0, mo = 0, d = 0;
+    if (looks_like_date_name(name)) {
+        y = std::stoi(name.substr(0, 4));
+        mo = std::stoi(name.substr(5, 2));
+        if (name.size() >= 10 && name[7] == '-' &&
+            std::isdigit(static_cast<unsigned char>(name[8])) &&
+            std::isdigit(static_cast<unsigned char>(name[9]))) {
+            d = std::stoi(name.substr(8, 2));
+        } else {
+            d = 28; // End-ish of month for YYYY-MM folders
+        }
+    } else if (name.size() == 4 &&
+               std::isdigit(static_cast<unsigned char>(name[0])) &&
+               std::isdigit(static_cast<unsigned char>(name[1])) &&
+               std::isdigit(static_cast<unsigned char>(name[2])) &&
+               std::isdigit(static_cast<unsigned char>(name[3]))) {
+        y = std::stoi(name);
+        mo = 12;
+        d = 31;
+    } else {
+        return 0;
+    }
+    if (y < 1970 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
+    std::tm tm_val{};
+    tm_val.tm_year = y - 1900;
+    tm_val.tm_mon = mo - 1;
+    tm_val.tm_mday = d;
+    tm_val.tm_hour = 23;
+    tm_val.tm_min = 59;
+    tm_val.tm_sec = 59;
+    tm_val.tm_isdst = -1;
+    std::time_t t = std::mktime(&tm_val);
+    return t > 0 ? static_cast<int64_t>(t) : 0;
+}
+
 std::optional<GalleryItem> make_archive_item(const fs::path& p,
                                              uint64_t fsz,
                                              int64_t known_mtime = -1) {
@@ -498,7 +537,8 @@ std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir, SortM
             item.name = fname;
             item.path = p;
             item.mtime = dir_mt;
-            item.date_taken = item.mtime;
+            int64_t parsed_dir_date = parse_folder_date_name(fname);
+            item.date_taken = (parsed_dir_date > 0) ? parsed_dir_date : item.mtime;
             item.item_count = count;
             item.previews = std::move(previews);
             items.push_back(std::move(item));
@@ -586,7 +626,10 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
                 FolderSection sec;
                 sec.name = fname;
                 sec.path = p;
-                sec.latest_date = entry_mtime_seconds(entry);
+                const int64_t dir_mt = entry_mtime_seconds(entry);
+                // Compute latest_date strictly from actual child media dates (not directory creation
+                // mtime, which would make newly-imported 2022 folders sort as "today"!).
+                sec.latest_date = 0;
 
                 for (const auto& sub :
                      fs::directory_iterator(p, fs::directory_options::skip_permission_denied, eec)) {
@@ -622,15 +665,20 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
                         sub_dir.name = sname;
                         sub_dir.path = sp;
                         sub_dir.mtime = sub_mt;
-                        sub_dir.date_taken = sub_dir.mtime;
+                        int64_t sub_parsed = parse_folder_date_name(sname);
+                        sub_dir.date_taken = (sub_parsed > 0) ? sub_parsed : sub_dir.mtime;
                         sub_dir.item_count = count;
                         sub_dir.previews = std::move(previews);
-                        if (sub_dir.mtime > sec.latest_date) sec.latest_date = sub_dir.mtime;
+                        if (sub_dir.date_taken > sec.latest_date) sec.latest_date = sub_dir.date_taken;
                         sec.items.push_back(std::move(sub_dir));
                     }
                 }
 
                 if (!sec.items.empty()) {
+                    if (sec.latest_date <= 0) {
+                        int64_t parsed = parse_folder_date_name(fname);
+                        sec.latest_date = (parsed > 0) ? parsed : dir_mt;
+                    }
                     sort_items(sec.items, sort_mode);
                     folder_sections.push_back(std::move(sec));
                 }
@@ -642,43 +690,95 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
     sort_items(root_loose, sort_mode);
     sort_items(root_archives, sort_mode);
 
-    std::sort(folder_sections.begin(), folder_sections.end(),
-              [sort_mode](const FolderSection& a, const FolderSection& b) {
-                  if (sort_mode == SortMode::Date) {
-                      if (a.latest_date != b.latest_date) return a.latest_date > b.latest_date;
-                  }
-                  return natural_less(a.name, b.name);
-              });
-
     std::vector<GalleryItem> result;
     result.reserve(root_loose.size() + root_archives.size() + folder_sections.size() * 16);
 
-    // 1. Loose root photos (grouped by Month/Year date header in Date mode, or root header)
-    if (!root_loose.empty()) {
-        std::string root_hdr = (roots.size() == 1 && !roots[0].filename().empty())
-                                   ? path_filename_utf8(roots[0])
-                                   : tr("gallery.photos_section", "Photos");
-        for (auto& img : root_loose) {
-            if (sort_mode == SortMode::Date) {
-                int64_t ts = img.date_taken > 0 ? img.date_taken : img.mtime;
-                img.section_header = format_month_year(ts);
-            } else {
-                img.section_header = root_hdr + "  (" + std::to_string(root_loose.size()) + ")";
-            }
-            result.push_back(std::move(img));
-        }
-    }
+    if (sort_mode == SortMode::Date) {
+        // Interleave root-level loose photos (grouped by Month/Year) and expanded subfolders
+        // into ONE unified chronological timeline sorted newest-first by actual photo dates!
+        struct TimelineSection {
+            std::string header;
+            std::string sort_name;
+            int64_t latest_date = 0;
+            std::vector<GalleryItem> items;
+        };
+        std::vector<TimelineSection> timeline;
+        timeline.reserve(folder_sections.size() + 16);
 
-    // 2. Expanded subfolders separated by crisp date / folder line headers
-    for (auto& sec : folder_sections) {
-        std::string hdr = sec.name;
-        if (!looks_like_date_name(sec.name) && sec.latest_date > 0) {
-            hdr += "  -  " + format_month_year(sec.latest_date);
+        // Group sorted loose root photos into contiguous Month/Year sections
+        size_t i = 0;
+        while (i < root_loose.size()) {
+            int64_t ts0 = root_loose[i].date_taken > 0 ? root_loose[i].date_taken : root_loose[i].mtime;
+            std::string month_hdr = format_month_year(ts0);
+            TimelineSection ts_sec;
+            ts_sec.header = month_hdr;
+            ts_sec.sort_name = month_hdr;
+            ts_sec.latest_date = ts0;
+            while (i < root_loose.size()) {
+                int64_t tsi = root_loose[i].date_taken > 0 ? root_loose[i].date_taken : root_loose[i].mtime;
+                if (format_month_year(tsi) != month_hdr) break;
+                if (tsi > ts_sec.latest_date) ts_sec.latest_date = tsi;
+                ts_sec.items.push_back(std::move(root_loose[i]));
+                ++i;
+            }
+            timeline.push_back(std::move(ts_sec));
         }
-        hdr += "  (" + std::to_string(sec.items.size()) + ")";
-        for (auto& item : sec.items) {
-            item.section_header = hdr;
-            result.push_back(std::move(item));
+
+        for (auto& sec : folder_sections) {
+            std::string hdr = sec.name;
+            if (!looks_like_date_name(sec.name) && sec.latest_date > 0) {
+                hdr += "  -  " + format_month_year(sec.latest_date);
+            }
+            hdr += "  (" + std::to_string(sec.items.size()) + ")";
+            TimelineSection ts_sec;
+            ts_sec.header = std::move(hdr);
+            ts_sec.sort_name = std::move(sec.name);
+            ts_sec.latest_date = sec.latest_date;
+            ts_sec.items = std::move(sec.items);
+            timeline.push_back(std::move(ts_sec));
+        }
+
+        std::sort(timeline.begin(), timeline.end(),
+                  [](const TimelineSection& a, const TimelineSection& b) {
+                      if (a.latest_date != b.latest_date) return a.latest_date > b.latest_date;
+                      return natural_less(a.sort_name, b.sort_name);
+                  });
+
+        for (auto& ts_sec : timeline) {
+            for (auto& item : ts_sec.items) {
+                item.section_header = ts_sec.header;
+                result.push_back(std::move(item));
+            }
+        }
+    } else {
+        std::sort(folder_sections.begin(), folder_sections.end(),
+                  [](const FolderSection& a, const FolderSection& b) {
+                      return natural_less(a.name, b.name);
+                  });
+
+        // 1. Loose root photos
+        if (!root_loose.empty()) {
+            std::string root_hdr = (roots.size() == 1 && !roots[0].filename().empty())
+                                       ? path_filename_utf8(roots[0])
+                                       : tr("gallery.photos_section", "Photos");
+            std::string full_hdr = root_hdr + "  (" + std::to_string(root_loose.size()) + ")";
+            for (auto& img : root_loose) {
+                img.section_header = full_hdr;
+                result.push_back(std::move(img));
+            }
+        }
+
+        // 2. Expanded subfolders separated by crisp folder line headers
+        for (auto& sec : folder_sections) {
+            std::string hdr = sec.name;
+            if (!looks_like_date_name(sec.name) && sec.latest_date > 0) {
+                hdr += "  -  " + format_month_year(sec.latest_date);
+            }
+            hdr += "  (" + std::to_string(sec.items.size()) + ")";
+            for (auto& item : sec.items) {
+                item.section_header = hdr;
+                result.push_back(std::move(item));
+            }
         }
     }
 
