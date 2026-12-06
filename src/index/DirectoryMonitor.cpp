@@ -107,7 +107,7 @@ uint64_t DirectoryMonitor::compute_roots_signature(const std::vector<fs::path>& 
 
             std::error_code eec;
             if (entry.is_regular_file(eec)) {
-                if (is_supported_image_extension(p) || is_supported_archive_extension(p)) {
+                if (is_supported_media_extension(p) || is_supported_archive_extension(p)) {
                     tokens.push_back("F:" + path_generic_utf8(p) + ":" +
                                      std::to_string(platform::file_mtime_seconds(p)) + ":" +
                                      std::to_string(entry.file_size(eec)));

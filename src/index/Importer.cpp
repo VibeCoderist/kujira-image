@@ -83,7 +83,7 @@ std::unordered_set<std::string> build_dest_signatures(const fs::path& dest_root,
             const std::string fname = path_filename_utf8(p);
             if (!fname.empty() && fname[0] != '.') {
                 if (it->is_regular_file(eec) && !eec) {
-                    if (is_supported_image_extension(p)) {
+                    if (is_supported_media_extension(p)) {
                         uint64_t fsz = it->file_size(eec);
                         if (!eec) sigs.insert(make_sig(fname, fsz));
                     }
@@ -249,7 +249,7 @@ std::vector<GalleryItem> Importer::scan_source(const fs::path& source_dir,
             if (!fname.empty() && fname[0] != '.') {
                 bool is_file = it->is_regular_file(eec);
                 if (!eec && is_file) {
-                    if (is_supported_image_extension(p)) {
+                    if (is_supported_media_extension(p)) {
                         RawFileEntry rf;
                         rf.path = p;
                         rf.name = fname;
@@ -303,7 +303,7 @@ std::vector<GalleryItem> Importer::scan_source(const fs::path& source_dir,
             if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) break;
 
             GalleryItem item;
-            item.kind = ItemKind::Image;
+            item.kind = is_supported_video_extension(rf.path) ? ItemKind::Video : ItemKind::Image;
             item.name = rf.name;
             item.path = rf.path;
             item.mtime = fast_mtp ? platform::file_mtime_seconds(rf.path) : rf.mtime;
@@ -363,7 +363,7 @@ std::vector<GalleryItem> Importer::scan_wpd_device(const std::string& wpd_device
 
     auto convert = [&](const platform::WpdObjectInfo& obj) {
         GalleryItem item;
-        item.kind = ItemKind::Image;
+        item.kind = is_supported_video_name(obj.filename) ? ItemKind::Video : ItemKind::Image;
         item.name = obj.filename;
         item.path = utf8_to_path("wpd://" + wpd_device_id + "/" + obj.object_id + "/" + obj.filename);
         item.mtime = obj.date_taken;

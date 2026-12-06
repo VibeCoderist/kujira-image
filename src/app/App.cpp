@@ -893,7 +893,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         if (it != gallery_scan_cache_.end()) {
             std::vector<GalleryItem> cached = it->second;
             for (auto& gi : cached) {
-                if (gi.kind == ItemKind::Image) {
+                if (is_media_kind(gi.kind)) {
                     gi.favorite = favorites_.is_favorite(gi.path);
                 }
             }
@@ -985,7 +985,7 @@ void App::sync_topbar() {
     topbar_.set_remember_light_level(settings_.remember_light_level);
     bool has_imgs = false;
     for (const auto& gi : gallery_.items()) {
-        if (gi.kind == ItemKind::Image) {
+        if (is_media_kind(gi.kind)) {
             has_imgs = true;
             break;
         }
@@ -1293,6 +1293,8 @@ void App::open_gallery_item(size_t /*index*/, const GalleryItem& item) {
         view_state_ = ViewState::Lightbox;
         lightbox_.open(std::move(imgs), start_idx);
         sync_topbar();
+    } else if (item.kind == ItemKind::Video) {
+        platform::open_with_default_app(item.path);
     } else if (item.kind == ItemKind::Directory) {
         nav_stack_.push_back(NavFrame{current_subdir_, gallery_.scroll_y()});
         current_subdir_ = item.path;
@@ -1476,7 +1478,7 @@ void App::batch_copy_selected() {
     const auto& items = gallery_.items();
     const auto& flags = gallery_.selected_flags();
     for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
-        if (flags[i] && items[i].kind == ItemKind::Image) {
+        if (flags[i] && is_media_kind(items[i].kind)) {
             chosen.push_back(items[i].path);
         }
     }
@@ -1514,7 +1516,7 @@ void App::batch_favorite_selected() {
     const auto& flags = gallery_.selected_flags();
     int toggled = 0;
     for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
-        if (flags[i] && items[i].kind == ItemKind::Image) {
+        if (flags[i] && is_media_kind(items[i].kind)) {
             if (!favorites_.is_favorite(items[i].path)) {
                 favorites_.toggle(items[i].path);
             }
@@ -1524,10 +1526,10 @@ void App::batch_favorite_selected() {
     if (toggled > 0) {
         favorites_.save(Favorites::default_file_path());
         for (auto& it : gallery_all_items_) {
-            if (it.kind == ItemKind::Image) it.favorite = favorites_.is_favorite(it.path);
+            if (is_media_kind(it.kind)) it.favorite = favorites_.is_favorite(it.path);
         }
         for (auto& it : gallery_.mutable_items()) {
-            if (it.kind == ItemKind::Image) it.favorite = favorites_.is_favorite(it.path);
+            if (is_media_kind(it.kind)) it.favorite = favorites_.is_favorite(it.path);
         }
         exit_gallery_select_mode();
         show_toast(tr_fmt("toast.batch_favorited", std::to_string(toggled)), 2.5);
@@ -1539,7 +1541,7 @@ void App::batch_trash_selected() {
     const auto& flags = gallery_.selected_flags();
     std::vector<GalleryItem> targets;
     for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
-        if (flags[i] && items[i].kind == ItemKind::Image) {
+        if (flags[i] && is_media_kind(items[i].kind)) {
             targets.push_back(items[i]);
         }
     }
@@ -1591,6 +1593,10 @@ void App::open_dropped_path(const fs::path& raw_path) {
         if (is_supported_archive_extension(p)) {
             if (view_state_ == ViewState::Lightbox) lightbox_.close();
             open_archive_as_strip(p);
+            return;
+        }
+        if (is_supported_video_extension(p)) {
+            platform::open_with_default_app(p);
             return;
         }
         if (is_supported_image_extension(p)) {
@@ -1654,7 +1660,7 @@ void App::navigate_back() {
         } else {
             // Return instantly to the already-loaded gallery (only update favorite badges in-memory)
             for (auto& it : gallery_.mutable_items()) {
-                if (it.kind == ItemKind::Image) {
+                if (is_media_kind(it.kind)) {
                     it.favorite = favorites_.is_favorite(it.path);
                 }
             }
@@ -2387,7 +2393,7 @@ int App::run() {
                 gallery_scan_cache_[done_job->cache_key] = scanned;
             }
             for (auto& it : scanned) {
-                if (it.kind == ItemKind::Image) {
+                if (is_media_kind(it.kind)) {
                     it.favorite = favorites_.is_favorite(it.path);
                 }
             }

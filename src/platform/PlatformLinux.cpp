@@ -4,12 +4,14 @@
 #include "portable-file-dialogs.h"
 
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_image.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -146,7 +148,7 @@ bool dir_has_any_media(const fs::path& dir, int max_depth = 3) {
         }
         if (++scanned > 400) break;
         std::error_code eec;
-        if (it->is_regular_file(eec) && is_supported_image_extension(it->path())) {
+        if (it->is_regular_file(eec) && is_supported_media_extension(it->path())) {
             return true;
         }
     }
@@ -542,6 +544,133 @@ bool print_image(const fs::path& path) {
     // Prefer opening in system print-capable viewer or CUPS lp if configured
     std::string cmd = "xdg-open " + qpath + " >/dev/null 2>&1 &";
     return std::system(cmd.c_str()) == 0;
+}
+
+bool open_with_default_app(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return false;
+    std::string cmd = "xdg-open " + shell_quote(path.string()) + " >/dev/null 2>&1 &";
+    return std::system(cmd.c_str()) == 0;
+}
+
+bool extract_video_thumbnail(const fs::path& video_path,
+                             int max_dim,
+                             int& out_w,
+                             int& out_h,
+                             std::vector<uint8_t>& out_rgba) {
+    out_w = 0;
+    out_h = 0;
+    out_rgba.clear();
+
+    std::error_code ec;
+    if (!fs::is_regular_file(video_path, ec)) return false;
+
+    static const bool has_timeout = (std::system("command -v timeout >/dev/null 2>&1") == 0);
+    static const bool has_ffmpegthumb = (std::system("command -v ffmpegthumbnailer >/dev/null 2>&1") == 0);
+    static const bool has_ffmpeg = (std::system("command -v ffmpeg >/dev/null 2>&1") == 0);
+    static const bool has_totem = (std::system("command -v totem-video-thumbnailer >/dev/null 2>&1") == 0);
+    static const bool has_mpv = (std::system("command -v mpv >/dev/null 2>&1") == 0);
+
+    if (!has_ffmpegthumb && !has_ffmpeg && !has_totem && !has_mpv) {
+        return false;
+    }
+
+    auto wrap_to = [](const std::string& cmd) -> std::string {
+        return has_timeout ? ("timeout 8 " + cmd) : cmd;
+    };
+
+    static std::atomic<uint64_t> seq{1};
+    const int dim = std::clamp(max_dim, 64, 640);
+    const fs::path tmp_dir =
+        fs::temp_directory_path(ec) /
+        ("kujira_vthumb_" + std::to_string(static_cast<unsigned long>(getpid())) + "_" +
+         std::to_string(seq.fetch_add(1, std::memory_order_relaxed)));
+    if (ec) return false;
+    fs::create_directories(tmp_dir, ec);
+    if (ec) return false;
+
+    struct CleanupDir {
+        fs::path dir;
+        ~CleanupDir() {
+            std::error_code cec;
+            fs::remove_all(dir, cec);
+        }
+    } cleanup{tmp_dir};
+
+    auto decode_file = [&](const fs::path& img_path) -> bool {
+        std::error_code iec;
+        if (!fs::is_regular_file(img_path, iec) || fs::file_size(img_path, iec) == 0) return false;
+        SDL_Surface* raw = IMG_Load(img_path.c_str());
+        if (!raw) return false;
+        SDL_Surface* conv = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
+        SDL_FreeSurface(raw);
+        if (!conv) return false;
+
+        out_w = conv->w;
+        out_h = conv->h;
+        out_rgba.resize(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4);
+        const auto* src = static_cast<const uint8_t*>(conv->pixels);
+        const size_t row_bytes = static_cast<size_t>(out_w) * 4;
+        for (int y = 0; y < out_h; ++y) {
+            std::memcpy(out_rgba.data() + static_cast<size_t>(y) * row_bytes,
+                        src + static_cast<size_t>(y) * static_cast<size_t>(conv->pitch),
+                        row_bytes);
+        }
+        SDL_FreeSurface(conv);
+        return out_w > 0 && out_h > 0;
+    };
+
+    const std::string qin = shell_quote(video_path.string());
+    const fs::path out_jpg = tmp_dir / "thumb.jpg";
+    const fs::path out_png = tmp_dir / "thumb.png";
+    const std::string qjpg = shell_quote(out_jpg.string());
+    const std::string qpng = shell_quote(out_png.string());
+
+    if (has_ffmpegthumb) {
+        std::string cmd = wrap_to("ffmpegthumbnailer -i " + qin + " -o " + qjpg +
+                                  " -s " + std::to_string(dim) + " -q 8 >/dev/null 2>&1");
+        if (std::system(cmd.c_str()) == 0 && decode_file(out_jpg)) return true;
+    }
+
+    if (has_ffmpeg) {
+        std::string vf = "scale='min(" + std::to_string(dim) + ",iw)':'min(" +
+                         std::to_string(dim) + ",ih)':force_original_aspect_ratio=decrease";
+        std::string cmd1 = wrap_to("ffmpeg -nostdin -hide_banner -loglevel error -y -ss 1 -i " +
+                                   qin + " -frames:v 1 -vf " + shell_quote(vf) + " " + qjpg +
+                                   " >/dev/null 2>&1");
+        if (std::system(cmd1.c_str()) == 0 && decode_file(out_jpg)) return true;
+
+        std::string cmd0 = wrap_to("ffmpeg -nostdin -hide_banner -loglevel error -y -ss 0 -i " +
+                                   qin + " -frames:v 1 -vf " + shell_quote(vf) + " " + qjpg +
+                                   " >/dev/null 2>&1");
+        if (std::system(cmd0.c_str()) == 0 && decode_file(out_jpg)) return true;
+    }
+
+    if (has_totem) {
+        std::string cmd = wrap_to("totem-video-thumbnailer -s " + std::to_string(dim) + " " +
+                                  qin + " " + qpng + " >/dev/null 2>&1");
+        if (std::system(cmd.c_str()) == 0 && decode_file(out_png)) return true;
+    }
+
+    if (has_mpv) {
+        auto try_mpv = [&](bool seek_1s) -> bool {
+            std::string cmd = wrap_to(
+                "mpv --no-config --no-audio --no-sub --no-terminal --really-quiet "
+                "--vo=image --vo-image-format=jpg --vo-image-outdir=" +
+                shell_quote(tmp_dir.string()) + " --frames=1 " +
+                (seek_1s ? "--start=1 " : "") + qin + " >/dev/null 2>&1");
+            if (std::system(cmd.c_str()) != 0) return false;
+            std::error_code dec;
+            for (const auto& entry : fs::directory_iterator(tmp_dir, dec)) {
+                if (!entry.is_regular_file(dec)) continue;
+                if (decode_file(entry.path())) return true;
+            }
+            return false;
+        };
+        if (try_mpv(true) || try_mpv(false)) return true;
+    }
+
+    return false;
 }
 
 struct LsblkRow {

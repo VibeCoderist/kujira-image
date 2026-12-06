@@ -78,7 +78,7 @@ void GalleryView::append_items(std::vector<GalleryItem> batch) {
         item_month_keys_.push_back(epoch_to_month_key(ts));
         if (selection_mode_) {
             bool sel = false;
-            if (item.kind == ItemKind::Image) {
+            if (is_media_kind(item.kind)) {
                 if (stream_sel_policy_ == StreamSelectionPolicy::All) sel = true;
                 else if (stream_sel_policy_ == StreamSelectionPolicy::NewOnly) sel = !item.already_imported;
             }
@@ -115,7 +115,7 @@ void GalleryView::replace_items_preserving_selection(std::vector<GalleryItem> so
             auto it = prev_sel.find(item_sel_key(items_[i]));
             if (it != prev_sel.end()) {
                 selected_[i] = it->second;
-            } else if (items_[i].kind == ItemKind::Image) {
+            } else if (is_media_kind(items_[i].kind)) {
                 if (stream_sel_policy_ == StreamSelectionPolicy::All) selected_[i] = true;
                 else if (stream_sel_policy_ == StreamSelectionPolicy::NewOnly) selected_[i] = !items_[i].already_imported;
                 else selected_[i] = false;
@@ -167,7 +167,7 @@ void GalleryView::select_new_only() {
     stream_sel_policy_ = StreamSelectionPolicy::NewOnly;
     selected_.resize(items_.size(), false);
     for (size_t i = 0; i < items_.size(); ++i) {
-        selected_[i] = (items_[i].kind == ItemKind::Image && !items_[i].already_imported);
+        selected_[i] = (is_media_kind(items_[i].kind) && !items_[i].already_imported);
     }
     if (on_selection_changed_) on_selection_changed_(selected_count());
 }
@@ -176,7 +176,7 @@ void GalleryView::select_all() {
     stream_sel_policy_ = StreamSelectionPolicy::All;
     selected_.assign(items_.size(), false);
     for (size_t i = 0; i < items_.size(); ++i) {
-        if (items_[i].kind == ItemKind::Image) selected_[i] = true;
+        if (is_media_kind(items_[i].kind)) selected_[i] = true;
     }
     if (on_selection_changed_) on_selection_changed_(selected_count());
 }
@@ -188,7 +188,7 @@ void GalleryView::select_none() {
 }
 
 void GalleryView::toggle_selection(size_t index) {
-    if (index >= items_.size() || items_[index].kind != ItemKind::Image) return;
+    if (index >= items_.size() || !is_media_kind(items_[index].kind)) return;
     if (selected_.size() != items_.size()) selected_.resize(items_.size(), false);
     selected_[index] = !selected_[index];
     if (on_selection_changed_) on_selection_changed_(selected_count());
@@ -427,7 +427,7 @@ int GalleryView::hit_test_item(int mx, int my, const Rect& viewport, bool* hit_h
         if (local_idx >= sec.count) return -1;
         size_t idx = sec.start_index + local_idx;
 
-        if (hit_heart && !selection_mode_ && items_[idx].kind == ItemKind::Image) {
+        if (hit_heart && !selection_mode_ && is_media_kind(items_[idx].kind)) {
             Rect card = item_card_rect(idx, gl, viewport);
             if (heart_rect_for_card(card).contains(mx, my)) {
                 *hit_heart = true;
@@ -1120,7 +1120,7 @@ void GalleryView::render(SDL_Renderer* r,
                 const bool is_selected = (selection_mode_ && idx < selected_.size() && selected_[idx]);
 
                 Rect card{x, y, gl.cell_w, gl.cell_h};
-                const bool frameless_img = (frameless_tiles_ && item.kind == ItemKind::Image);
+                const bool frameless_img = (frameless_tiles_ && is_media_kind(item.kind));
                 if (!frameless_img) {
                     ui_draw::fill_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
                                                  static_cast<float>(gl.cell_w),
@@ -1132,7 +1132,7 @@ void GalleryView::render(SDL_Renderer* r,
                 const int inset = frameless_img ? 0 : (frameless_tiles_ ? 3 : 6);
                 Rect media_box{x + inset, y + inset, gl.cell_w - inset * 2, gl.media_h - inset};
 
-                if (item.kind == ItemKind::Image) {
+                if (is_media_kind(item.kind)) {
                     ThumbTexture tex{};
                     if (!item.previews.empty()) {
                         tex = fast_scrolling
@@ -1160,6 +1160,46 @@ void GalleryView::render(SDL_Renderer* r,
                     } else {
                         ui_draw::fill_rounded_rect(r, media_box, frameless_img ? 3 : 6,
                                                    theme.placeholder_bg);
+                        if (item.kind == ItemKind::Video) {
+                            // Crisp ocean-themed Play emblem when video thumb is loading or unavailable
+                            const int psize = std::clamp(std::min(media_box.w, media_box.h) / 3, 28, 48);
+                            Rect pcirc{media_box.x + (media_box.w - psize) / 2,
+                                       media_box.y + (media_box.h - psize) / 2, psize, psize};
+                            ui_draw::fill_rounded_rect(r, pcirc, psize / 2,
+                                                       theme.badge_bg.with_alpha(200));
+                            ui_draw::draw_rounded_rect(r, pcirc, psize / 2, theme.accent);
+                            int icon_sz = std::max(14, psize / 2);
+                            vector_icons::draw(r, IconKind::Play,
+                                               Rect{pcirc.x + (psize - icon_sz) / 2 + 2,
+                                                    pcirc.y + (psize - icon_sz) / 2,
+                                                    icon_sz, icon_sz},
+                                               theme.accent);
+                        }
+                    }
+
+                    // Video play badge pill (bottom-right) so videos stand out cleanly among photos
+                    if (item.kind == ItemKind::Video) {
+                        std::string vtag = path_to_utf8(item.path.extension());
+                        if (!vtag.empty() && vtag[0] == '.') vtag.erase(0, 1);
+                        for (char& ch : vtag) {
+                            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                        }
+                        if (vtag.empty() || vtag.size() > 5) vtag = "VID";
+
+                        int vtw = 0, vth = 0;
+                        fonts.measure(vtag, 11, vtw, vth);
+                        const int bh = 21;
+                        const int bw = 18 + vtw + 10;
+                        Rect vbadge{img_bounds.x + img_bounds.w - bw - 6,
+                                    img_bounds.y + img_bounds.h - bh - 6, bw, bh};
+                        if (vbadge.x >= img_bounds.x + 2 && vbadge.y >= img_bounds.y + 2) {
+                            ui_draw::fill_rounded_rect(r, vbadge, 6, theme.badge_bg.with_alpha(215));
+                            vector_icons::draw(r, IconKind::Play,
+                                               Rect{vbadge.x + 6, vbadge.y + 4, 12, 12},
+                                               theme.accent);
+                            fonts.draw_text(r, vtag, vbadge.x + 21, vbadge.y + (bh - vth) / 2,
+                                            11, theme.badge_text);
+                        }
                     }
 
                     if (frameless_img && (is_selected || is_hover)) {

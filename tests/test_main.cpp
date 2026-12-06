@@ -1453,6 +1453,68 @@ void test_delete_restore_thumb_and_lightbox_sync() {
     std::printf("[PASS] test_delete_restore_thumb_and_lightbox_sync\n");
 }
 
+void test_video_listing_and_import() {
+    CHECK(is_supported_video_name("clip.mp4"));
+    CHECK(is_supported_video_name("VID_20261206.MOV"));
+    CHECK(is_supported_video_name("family.mkv"));
+    CHECK(is_supported_video_name("sample.webm"));
+    CHECK(!is_supported_video_name("photo.jpg"));
+    CHECK(!is_supported_video_name("notes.txt"));
+    CHECK(is_supported_media_name("clip.mp4"));
+    CHECK(is_supported_media_name("photo.jpg"));
+
+    std::error_code ec;
+    fs::path tmp_root = fs::temp_directory_path() / "kujira_test_video";
+    fs::path src_dir = tmp_root / "src" / "DCIM" / "Camera";
+    fs::path dst_dir = tmp_root / "dst";
+    fs::remove_all(tmp_root, ec);
+    fs::create_directories(src_dir, ec);
+    fs::create_directories(dst_dir, ec);
+
+    SurfacePtr surf(SDL_CreateRGBSurfaceWithFormat(0, 32, 32, 32, SDL_PIXELFORMAT_RGBA32));
+    CHECK(surf != nullptr);
+    SDL_FillRect(surf.get(), nullptr, SDL_MapRGBA(surf->format, 60, 160, 220, 255));
+    CHECK(image_ops::save_surface(surf.get(), src_dir / "IMG_001.jpg"));
+
+    {
+        std::ofstream vout(src_dir / "VID_002.mp4", std::ios::binary | std::ios::trunc);
+        const char dummy_mp4[] = "fake-mp4-bytes-for-index-and-import-test";
+        vout.write(dummy_mp4, sizeof(dummy_mp4));
+    }
+
+    // 1. Gallery scan lists both photo and video interleaved in the same folder
+    auto items = LibraryIndex::scan_directory(src_dir, SortMode::Name);
+    CHECK(items.size() == 2);
+    if (items.size() == 2) {
+        CHECK(items[0].kind == ItemKind::Image && items[0].name == "IMG_001.jpg");
+        CHECK(items[1].kind == ItemKind::Video && items[1].name == "VID_002.mp4");
+    }
+
+    // 2. Camera Importer scans and imports both photo and video, and skips duplicates on rescan
+    auto scan1 = Importer::scan_source(tmp_root / "src", dst_dir);
+    CHECK(scan1.size() == 2);
+    bool saw_video = false;
+    for (const auto& it : scan1) {
+        if (it.kind == ItemKind::Video && it.name == "VID_002.mp4") saw_video = true;
+        CHECK(!it.already_imported);
+    }
+    CHECK(saw_video);
+
+    std::vector<bool> sel(scan1.size(), true);
+    ImportResult res = Importer::run_import(scan1, sel, dst_dir, ImportNaming::YearMonthDay);
+    CHECK(res.imported_count == 2);
+    CHECK(res.failed_count == 0);
+
+    auto scan2 = Importer::scan_source(tmp_root / "src", dst_dir);
+    CHECK(scan2.size() == 2);
+    for (const auto& it : scan2) {
+        CHECK(it.already_imported);
+    }
+
+    fs::remove_all(tmp_root, ec);
+    std::printf("[PASS] test_video_listing_and_import\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1478,6 +1540,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_exif_overflow_and_atomic_saves();
     test_expanded_date_interleaving();
     test_delete_restore_thumb_and_lightbox_sync();
+    test_video_listing_and_import();
 
     fixtures::cleanup();
 

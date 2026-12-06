@@ -93,6 +93,26 @@ bool is_supported_image_extension(const std::filesystem::path& p) {
     return is_supported_image_name(path_filename_utf8(p));
 }
 
+bool is_supported_video_name(const std::string& name) {
+    const std::string ext = lowercase_ext(name);
+    return ext == ".mp4" || ext == ".mov" || ext == ".mkv" || ext == ".webm" ||
+           ext == ".avi" || ext == ".m4v" || ext == ".wmv" || ext == ".3gp" ||
+           ext == ".mpg" || ext == ".mpeg" || ext == ".mts" || ext == ".m2ts" ||
+           ext == ".ogv" || ext == ".flv";
+}
+
+bool is_supported_video_extension(const std::filesystem::path& p) {
+    return is_supported_video_name(path_filename_utf8(p));
+}
+
+bool is_supported_media_name(const std::string& name) {
+    return is_supported_image_name(name) || is_supported_video_name(name);
+}
+
+bool is_supported_media_extension(const std::filesystem::path& p) {
+    return is_supported_media_name(path_filename_utf8(p));
+}
+
 bool is_supported_archive_extension(const std::filesystem::path& p) {
     const std::string ext = lowercase_ext(path_filename_utf8(p));
     return ext == ".cbz" || ext == ".zip";

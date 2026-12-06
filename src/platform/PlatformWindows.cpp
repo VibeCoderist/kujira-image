@@ -15,6 +15,7 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -65,7 +66,7 @@ bool dir_has_any_media(const fs::path& dir, int max_depth = 3) {
         }
         if (++scanned > 400) break;
         std::error_code eec;
-        if (it->is_regular_file(eec) && is_supported_image_extension(it->path())) {
+        if (it->is_regular_file(eec) && is_supported_media_extension(it->path())) {
             return true;
         }
     }
@@ -307,6 +308,86 @@ bool copy_image_to_clipboard(const fs::path& path) {
 bool print_image(const fs::path& path) {
     HINSTANCE res = ShellExecuteW(nullptr, L"print", path.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool open_with_default_app(const fs::path& path) {
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", path.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool extract_video_thumbnail(const fs::path& video_path,
+                             int max_dim,
+                             int& out_w,
+                             int& out_h,
+                             std::vector<uint8_t>& out_rgba) {
+    out_w = 0;
+    out_h = 0;
+    out_rgba.clear();
+
+    std::error_code ec;
+    if (!fs::is_regular_file(video_path, ec)) return false;
+    fs::path abs_path = fs::absolute(video_path, ec);
+    if (ec) abs_path = video_path;
+
+    HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool com_owned = (com_hr == S_OK || com_hr == S_FALSE);
+    if (FAILED(com_hr) && com_hr != RPC_E_CHANGED_MODE) {
+        return false;
+    }
+    struct ComGuard {
+        bool owned;
+        ~ComGuard() {
+            if (owned) CoUninitialize();
+        }
+    } com_guard{com_owned};
+
+    IShellItemImageFactory* factory = nullptr;
+    HRESULT hr = SHCreateItemFromParsingName(abs_path.wstring().c_str(), nullptr,
+                                             IID_IShellItemImageFactory,
+                                             reinterpret_cast<void**>(&factory));
+    if (FAILED(hr) || !factory) return false;
+
+    const int dim = std::clamp(max_dim, 64, 640);
+    HBITMAP hbmp = nullptr;
+    hr = factory->GetImage(SIZE{dim, dim}, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &hbmp);
+    factory->Release();
+    if (FAILED(hr) || !hbmp) return false;
+
+    BITMAP bm{};
+    bool ok = false;
+    if (GetObjectW(hbmp, sizeof(bm), &bm) != 0 && bm.bmWidth > 0 && bm.bmHeight > 0) {
+        const int w = bm.bmWidth;
+        const int h = bm.bmHeight;
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h; // Top-down DIB
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        std::vector<uint8_t> bgra(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        HDC hdc = GetDC(nullptr);
+        int lines = hdc ? GetDIBits(hdc, hbmp, 0, static_cast<UINT>(h), bgra.data(), &bmi, DIB_RGB_COLORS)
+                        : 0;
+        if (hdc) ReleaseDC(nullptr, hdc);
+
+        if (lines == h) {
+            out_w = w;
+            out_h = h;
+            out_rgba.resize(bgra.size());
+            const size_t px_count = static_cast<size_t>(w) * static_cast<size_t>(h);
+            for (size_t i = 0; i < px_count; ++i) {
+                out_rgba[i * 4 + 0] = bgra[i * 4 + 2]; // R
+                out_rgba[i * 4 + 1] = bgra[i * 4 + 1]; // G
+                out_rgba[i * 4 + 2] = bgra[i * 4 + 0]; // B
+                out_rgba[i * 4 + 3] = 255;             // Opaque video frame
+            }
+            ok = true;
+        }
+    }
+    DeleteObject(hbmp);
+    return ok;
 }
 
 std::string detect_system_language() {

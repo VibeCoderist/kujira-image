@@ -589,7 +589,7 @@ std::vector<WpdObjectInfo> enumerate_wpd_camera_images(
                 if (cur.depth < 2 && lower_ascii(ch.name) != "thumbnails") {
                     subdirs.push_back(FolderNode{std::move(ch.id), std::move(ch.name), cur.depth + 1});
                 }
-            } else if (is_supported_image_name(ch.name)) {
+            } else if (is_supported_media_name(ch.name)) {
                 imgs.push_back(std::move(ch));
             }
         }

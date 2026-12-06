@@ -66,9 +66,14 @@ enum class StripDirection {
 
 enum class ItemKind {
     Image,
+    Video,
     Directory,
     Archive,
 };
+
+inline bool is_media_kind(ItemKind kind) noexcept {
+    return kind == ItemKind::Image || kind == ItemKind::Video;
+}
 
 enum class ImportNaming {
     Flat,          // Straight into destination folder
@@ -192,7 +197,11 @@ struct EditParams {
 };
 
 bool is_supported_image_extension(const std::filesystem::path& p);
+bool is_supported_video_extension(const std::filesystem::path& p);
+bool is_supported_media_extension(const std::filesystem::path& p);
 bool is_supported_archive_extension(const std::filesystem::path& p);
 bool is_supported_image_name(const std::string& name);
+bool is_supported_video_name(const std::string& name);
+bool is_supported_media_name(const std::string& name);
 
 } // namespace kujira

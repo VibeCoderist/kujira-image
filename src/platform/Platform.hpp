@@ -71,6 +71,17 @@ bool copy_image_to_clipboard(const std::filesystem::path& path);
 // Hands an image off to the OS print dialog / spooler.
 bool print_image(const std::filesystem::path& path);
 
+// Opens a file (e.g. a video) in the user's default OS application.
+bool open_with_default_app(const std::filesystem::path& path);
+
+// Extracts a video frame thumbnail as tightly packed RGBA32 bytes using zero-bloat OS/system tools.
+// Returns false if no thumbnail could be generated (caller renders a clean video placeholder).
+bool extract_video_thumbnail(const std::filesystem::path& video_path,
+                             int max_dim,
+                             int& out_w,
+                             int& out_h,
+                             std::vector<uint8_t>& out_rgba);
+
 // Sets an image file as the user's desktop wallpaper.
 bool set_desktop_wallpaper(const std::filesystem::path& path);
 

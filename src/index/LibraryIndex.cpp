@@ -209,7 +209,7 @@ GalleryItem make_image_item(const fs::path& p,
                             bool favorite = false,
                             int64_t known_mtime = -1) {
     GalleryItem item;
-    item.kind = ItemKind::Image;
+    item.kind = is_supported_video_extension(p) ? ItemKind::Video : ItemKind::Image;
     item.name = path_filename_utf8(p);
     item.path = p;
     item.mtime = (known_mtime >= 0) ? known_mtime : platform::file_mtime_seconds(p);
@@ -335,7 +335,7 @@ void inspect_subdirectory(const fs::path& dir,
 
         std::error_code eec;
         if (entry.is_regular_file(eec)) {
-            if (is_supported_image_extension(entry.path())) {
+            if (is_supported_media_extension(entry.path())) {
                 img_entries.push_back(entry);
             } else if (is_supported_archive_extension(entry.path())) {
                 archives.push_back(entry);
@@ -494,8 +494,8 @@ void LibraryIndex::sort_items(std::vector<GalleryItem>& items, SortMode sort_mod
         // then Folders & CBZ books, or Folders first? Actually Folders/Books first is standard in OS galleries,
         // OR Images first so photos are immediately visible! Let's put Images first, then Folders & CBZs,
         // so family photos are always front-and-center while manga folders/CBZs sit neatly together!)
-        const bool a_container = (a.kind != ItemKind::Image);
-        const bool b_container = (b.kind != ItemKind::Image);
+        const bool a_container = !is_media_kind(a.kind);
+        const bool b_container = !is_media_kind(b.kind);
         if (a_container != b_container) {
             return !a_container; // Images first, then folders & CBZ books
         }
@@ -517,7 +517,7 @@ std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir, SortM
 
         std::error_code eec;
         if (entry.is_regular_file(eec)) {
-            if (is_supported_image_extension(p)) {
+            if (is_supported_media_extension(p)) {
                 items.push_back(make_image_item(p, entry.file_size(eec), sort_mode == SortMode::Date,
                                                 false, entry_mtime_seconds(entry)));
             } else if (is_supported_archive_extension(p)) {
@@ -613,7 +613,7 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
                 eec.clear();
             }
             if (entry.is_regular_file(eec)) {
-                if (is_supported_image_extension(p)) {
+                if (is_supported_media_extension(p)) {
                     root_loose.push_back(make_image_item(p, entry.file_size(eec),
                                                          sort_mode == SortMode::Date, false,
                                                          entry_mtime_seconds(entry)));
@@ -639,7 +639,7 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
                     if (is_hidden_name(sname)) continue;
 
                     if (sub.is_regular_file(sec_ec)) {
-                        if (is_supported_image_extension(sp)) {
+                        if (is_supported_media_extension(sp)) {
                             GalleryItem img = make_image_item(
                                 sp, sub.file_size(sec_ec), sort_mode == SortMode::Date, false,
                                 entry_mtime_seconds(sub));
@@ -801,7 +801,7 @@ std::vector<GalleryItem> LibraryIndex::scan_file_list(const std::vector<fs::path
     std::error_code ec;
     for (const auto& p : files) {
         if (!fs::is_regular_file(p, ec)) continue;
-        if (!is_supported_image_extension(p)) continue;
+        if (!is_supported_media_extension(p)) continue;
         items.push_back(make_image_item(p, fs::file_size(p, ec), sort_mode == SortMode::Date, true));
     }
     ExifDateCache::instance().flush();

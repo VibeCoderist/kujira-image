@@ -19,7 +19,9 @@ namespace {
 bool is_mtp_gvfs_path(const std::filesystem::path& p) {
     const std::string s = path_generic_utf8(p);
     return s.find("/gvfs/mtp:") != std::string::npos ||
-           s.find("/gvfs/gphoto2:") != std::string::npos;
+           s.find("/gvfs/gphoto2:") != std::string::npos ||
+           s.find("/gvfs/afc:") != std::string::npos ||
+           s.find("/kujira-mtp/") != std::string::npos;
 }
 
 std::mutex& mtp_io_mutex() {
@@ -79,6 +81,28 @@ SurfacePtr load_media_surface(const MediaKey& key) {
         SDL_RWops* rw = SDL_RWFromConstMem(bytes.data(), static_cast<int>(bytes.size()));
         if (!rw) return nullptr;
         raw.reset(IMG_Load_RW(rw, 1));
+    } else if (is_supported_video_extension(key.file_path)) {
+        std::unique_lock<std::mutex> mtp_lock;
+        if (is_mtp_gvfs_path(key.file_path)) {
+            mtp_lock = std::unique_lock<std::mutex>(mtp_io_mutex());
+        }
+        int vw = 0, vh = 0;
+        std::vector<uint8_t> rgba;
+        if (!platform::extract_video_thumbnail(key.file_path, 400, vw, vh, rgba) ||
+            vw <= 0 || vh <= 0 ||
+            rgba.size() < static_cast<size_t>(vw) * static_cast<size_t>(vh) * 4) {
+            return nullptr;
+        }
+        SurfacePtr out = create_rgba32(vw, vh);
+        if (!out) return nullptr;
+        const size_t row_bytes = static_cast<size_t>(vw) * 4;
+        for (int y = 0; y < vh; ++y) {
+            std::memcpy(static_cast<uint8_t*>(out->pixels) +
+                            static_cast<size_t>(y) * static_cast<size_t>(out->pitch),
+                        rgba.data() + static_cast<size_t>(y) * row_bytes,
+                        row_bytes);
+        }
+        return out;
     } else {
         // MTP/PTP USB devices are single-channel: serialize reads so we never lock up the phone
         std::unique_lock<std::mutex> mtp_lock;
