@@ -149,7 +149,7 @@ private:
     mutable int cached_layout_w_ = -1;
     mutable bool layout_dirty_ = true;
 
-    static constexpr double kScrollSettleDelaySec = 0.30;
+    static constexpr double kScrollSettleDelaySec = 0.12;
     static constexpr double kFastScrollSpeedPxPerSec = 1100.0;
     static constexpr double kFastScrollJumpPx = 96.0;
 

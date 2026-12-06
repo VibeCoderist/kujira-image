@@ -177,13 +177,10 @@ ThumbTexture ThumbCache::request_cached_only(const MediaKey& key, int priority) 
         return {};
     }
 
-    if (pool_.pending_count() > 64) {
-        return {};
-    }
-
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (in_flight_.count(id) || failed_.count(id)) {
+        // Cap only active viewport jobs (never let background pre-thumb jobs block cached thumbs!)
+        if (in_flight_.size() > 96 || in_flight_.count(id) || failed_.count(id)) {
             return {};
         }
         in_flight_.insert(id);
@@ -217,19 +214,18 @@ ThumbTexture ThumbCache::request_texture(const MediaKey& key, int priority) {
                         (id.find("/gvfs/mtp:") != std::string::npos ||
                          id.find("/gvfs/gphoto2:") != std::string::npos);
 
-    // Don't flood the worker queue with off-screen lookahead when scrolling through 2500+ photos
-    if (priority < 150 && (is_mtp || pool_.pending_count() > 48)) {
-        return {};
-    }
-
     // For single-channel USB MTP devices, allow only 1 active MTP read at a time so
     // worker threads never pile up blocked on USB I/O
-    if (is_mtp && mtp_in_flight_.load(std::memory_order_acquire) >= 1) {
+    if (is_mtp && (priority < 150 || mtp_in_flight_.load(std::memory_order_acquire) >= 1)) {
         return {};
     }
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        // Don't flood with off-screen lookahead (use in_flight_ so background pre-thumbs never starve it!)
+        if (priority < 150 && in_flight_.size() > 64) {
+            return {};
+        }
         if (in_flight_.count(id) || failed_.count(id)) {
             return {};
         }

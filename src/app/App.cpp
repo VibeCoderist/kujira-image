@@ -173,7 +173,9 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     }
 #endif
 
-    thumbs_ = std::make_unique<ThumbCache>(platform::cache_dir(), 420);
+    // Keep up to 2000 thumbnails resident on GPU (~500 4-thumb folder collages or 2000 photos)
+    // so scrolling down and back up never evicts and reloads recently seen folders.
+    thumbs_ = std::make_unique<ThumbCache>(platform::cache_dir(), 2000);
 
     int ww = 0, wh = 0;
     SDL_GetWindowSize(window_, &ww, &wh);
@@ -1793,20 +1795,25 @@ int App::run() {
             animating = animating || strip_reader_.is_animating();
         }
 
-        bool waiting_io = (thumbs_ && thumbs_->has_active_work()) ||
+        const bool thumbs_ready = (thumbs_ && thumbs_->pending_upload_count() > 0);
+        const bool thumbs_busy = (thumbs_ && thumbs_->has_active_work());
+        const bool gallery_settling =
+            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+             gallery_.is_scroll_settling());
+        bool waiting_io = thumbs_busy ||
                           gallery_scan_active ||
                           (active_prethumb_ != nullptr) ||
-                          ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
-                           gallery_.is_scroll_settling()) ||
+                          gallery_settling ||
                           (view_state_ == ViewState::Lightbox &&
                            (lightbox_.is_loading() || lightbox_.slideshow_waiting())) ||
                           (view_state_ == ViewState::StripReader && strip_reader_.has_pending_pages());
 
         // Event-driven sleep when idle: drops CPU usage to ~0% instead of spinning every frame!
+        // Never sleep when decoded thumbnails are already sitting in RAM ready to upload.
         SDL_Event first_event{};
         bool have_first_event = false;
-        if (!needs_redraw && !animating) {
-            int wait_ms = waiting_io ? 50 : 250;
+        if (!needs_redraw && !animating && !thumbs_ready) {
+            int wait_ms = (thumbs_busy || gallery_settling) ? 10 : (waiting_io ? 50 : 250);
             if (SDL_WaitEventTimeout(&first_event, wait_ms) != 0) {
                 have_first_event = true;
                 needs_redraw = true;
@@ -2301,7 +2308,7 @@ int App::run() {
             ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
              gallery_.is_animating());
         if (thumbs_ && !strip_coasting) {
-            const double budget_ms = gallery_coasting ? 0.6 : (animating ? 1.5 : 5.0);
+            const double budget_ms = gallery_coasting ? 2.5 : (animating ? 3.5 : 10.0);
             if (thumbs_->pump_uploads(renderer_, budget_ms) > 0) {
                 needs_redraw = true;
             }
