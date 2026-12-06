@@ -190,7 +190,8 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     wire_callbacks();
 
     // Trigger initial async camera / SD device check (never blocks startup)
-    device_poll_timer_ = 3.0;
+    // Trigger immediate startup baseline poll so pre-connected devices are recorded right at launch
+    device_poll_timer_ = 2.5;
     poll_devices_if_due(0.0);
 
     reload_gallery(true);
@@ -455,6 +456,7 @@ void App::wire_callbacks() {
         import_dest_dir_ = *picked;
         if (view_state_ == ViewState::Import &&
             (!import_source_dir_.empty() || !import_wpd_device_id_.empty())) {
+            gallery_.set_items({}, true);
             start_async_import_scan();
         }
         sync_topbar();
@@ -479,6 +481,7 @@ void App::wire_callbacks() {
             bool now_fav = favorites_.toggle(mk->file_path);
             favorites_.save(Favorites::default_file_path());
             topbar_.set_favorite_active(now_fav);
+            lightbox_.set_favorite_active(now_fav);
             show_toast(now_fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
         }
     };
@@ -769,13 +772,82 @@ void App::wire_callbacks() {
         topbar_.set_compare_active(lightbox_.compare_original());
         topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
-            topbar_.set_favorite_active(favorites_.is_favorite(mk->file_path));
+            bool fav = favorites_.is_favorite(mk->file_path);
+            topbar_.set_favorite_active(fav);
+            lightbox_.set_favorite_active(fav);
         } else {
             topbar_.set_favorite_active(false);
+            lightbox_.set_favorite_active(false);
         }
     });
     lightbox_.set_on_reveal_folder([](const fs::path& p) {
         platform::reveal_in_file_manager(p);
+    });
+    lightbox_.set_on_context_action([this](LightboxContextAction act) {
+        switch (act) {
+            case LightboxContextAction::ToggleFavorite:
+                if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+                    bool now_fav = favorites_.toggle(mk->file_path);
+                    favorites_.save(Favorites::default_file_path());
+                    topbar_.set_favorite_active(now_fav);
+                    lightbox_.set_favorite_active(now_fav);
+                    show_toast(now_fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
+                }
+                break;
+            case LightboxContextAction::ToggleEdit: {
+                bool next = !lightbox_.edit_mode();
+                lightbox_.set_edit_mode(next);
+                topbar_.set_edit_open(next);
+                topbar_.sync_edit_params(lightbox_.edit_params());
+                topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
+                topbar_.set_compare_active(lightbox_.compare_original());
+                break;
+            }
+            case LightboxContextAction::ToggleInfo:
+                lightbox_.toggle_info();
+                topbar_.set_info_active(lightbox_.info_open());
+                break;
+            case LightboxContextAction::RotateCW:
+                lightbox_.rotate_cw();
+                break;
+            case LightboxContextAction::CopyImage:
+                if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+                    bool ok = platform::copy_image_to_clipboard(mk->file_path);
+                    show_toast(ok ? tr("toast.clipboard_copied") : tr("toast.clipboard_unavailable"));
+                }
+                break;
+            case LightboxContextAction::SaveEmailCopy: {
+                fs::path saved = lightbox_.save_email_copy(1920);
+                if (!saved.empty()) {
+                    show_toast(tr_fmt("toast.saved_email_copy", path_filename_utf8(saved)), 3.6);
+                    monitor_.trigger_now();
+                    monitor_dirty_.store(true, std::memory_order_release);
+                } else {
+                    show_toast(tr("toast.save_failed"), 3.0);
+                }
+                break;
+            }
+            case LightboxContextAction::PrintImage:
+                if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+                    platform::print_image(mk->file_path);
+                    show_toast(tr("toast.sent_print"));
+                }
+                break;
+            case LightboxContextAction::SetWallpaper:
+                if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
+                    bool ok = platform::set_desktop_wallpaper(mk->file_path);
+                    show_toast(ok ? tr("toast.wallpaper_set") : tr("toast.wallpaper_failed"), 3.0);
+                }
+                break;
+            case LightboxContextAction::RevealInFolder:
+                if (const MediaKey* mk = lightbox_.current_media()) {
+                    platform::reveal_in_file_manager(mk->file_path);
+                }
+                break;
+            case LightboxContextAction::TrashImage:
+                trash_current_lightbox_image();
+                break;
+        }
     });
 }
 
@@ -972,9 +1044,12 @@ void App::sync_topbar() {
         topbar_.set_compare_active(lightbox_.compare_original());
         topbar_.set_info_active(lightbox_.info_open());
         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
-            topbar_.set_favorite_active(favorites_.is_favorite(mk->file_path));
+            bool fav = favorites_.is_favorite(mk->file_path);
+            topbar_.set_favorite_active(fav);
+            lightbox_.set_favorite_active(fav);
         } else {
             topbar_.set_favorite_active(false);
+            lightbox_.set_favorite_active(false);
         }
     } else if (view_state_ == ViewState::StripReader) {
         topbar_.set_mode(TopBarMode::StripReader);
@@ -1118,7 +1193,7 @@ bool App::poll_devices_if_due(double dt) {
     }
 
     device_poll_timer_ += dt;
-    if (device_poll_timer_ < 3.5 || active_device_poll_) return changed;
+    if (device_poll_timer_ < 2.5 || active_device_poll_) return changed;
     if ((active_scan_ && active_scan_->running.load(std::memory_order_acquire)) ||
         import_running_.load()) {
         return changed;
@@ -2008,7 +2083,10 @@ int App::run() {
                     return;
                 }
                 if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_BACKSPACE) {
-                    if (topbar_.dropdown_open()) {
+                    if (view_state_ == ViewState::Lightbox && lightbox_.has_context_menu() &&
+                        e.key.keysym.sym == SDLK_ESCAPE) {
+                        lightbox_.close_context_menu();
+                    } else if (topbar_.dropdown_open()) {
                         topbar_.close_dropdown();
                     } else if (view_state_ != ViewState::Gallery || gallery_select_mode_ ||
                                !nav_stack_.empty()) {
@@ -2050,6 +2128,7 @@ int App::run() {
                             bool fav = favorites_.toggle(mk->file_path);
                             favorites_.save(Favorites::default_file_path());
                             topbar_.set_favorite_active(fav);
+                            lightbox_.set_favorite_active(fav);
                             show_toast(fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
                         }
                         return;
@@ -2157,6 +2236,9 @@ int App::run() {
             }
 
             if (!slideshow_chrome_hidden_ && topbar_.handle_event(e)) {
+                if (e.type == SDL_MOUSEBUTTONDOWN && view_state_ == ViewState::Lightbox) {
+                    lightbox_.close_context_menu();
+                }
                 return;
             }
 

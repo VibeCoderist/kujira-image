@@ -348,6 +348,7 @@ void TopBar::set_callbacks(TopBarCallbacks cb) {
 }
 
 void TopBar::set_mode(TopBarMode mode) {
+    if (mode_ == mode) return;
     mode_ = mode;
     close_dropdown();
     if (mode_ != TopBarMode::Lightbox) {

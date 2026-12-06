@@ -143,6 +143,8 @@ private:
     bool group_by_date_ = false;
     bool use_item_sections_ = false;
     bool selection_mode_ = false;
+    enum class StreamSelectionPolicy { NewOnly, All, None };
+    StreamSelectionPolicy stream_sel_policy_ = StreamSelectionPolicy::NewOnly;
     bool frameless_tiles_ = false;
 
     mutable GridLayout cached_layout_{};

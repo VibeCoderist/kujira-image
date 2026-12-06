@@ -27,7 +27,9 @@ std::string make_sig(const std::string& filename, uint64_t size) {
 bool is_slow_mtp_path(const fs::path& p) {
     const std::string s = path_generic_utf8(p);
     return s.find("/gvfs/mtp:") != std::string::npos ||
-           s.find("/gvfs/gphoto2:") != std::string::npos;
+           s.find("/gvfs/gphoto2:") != std::string::npos ||
+           s.find("/gvfs/afc:") != std::string::npos ||
+           s.find("/kujira-mtp/") != std::string::npos;
 }
 
 // Case-insensitive lookup for a direct child directory (e.g. "DCIM", "Camera").

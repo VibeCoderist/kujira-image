@@ -59,6 +59,7 @@ void LightboxView::close() {
     slideshow_active_ = false;
     slideshow_paused_ = false;
     info_open_ = false;
+    close_context_menu();
     edit_params_.reset();
     history_.reset();
 }
@@ -103,6 +104,7 @@ void LightboxView::open(std::vector<MediaKey> images, size_t start_index) {
     if (images_.empty()) return;
     index_ = std::min(start_index, images_.size() - 1);
     reset_zoom();
+    close_context_menu();
     edit_params_.reset();
     history_.reset(edit_params_);
     last_click_ticks_ = 0;
@@ -123,6 +125,7 @@ bool LightboxView::next_image(bool wrap) {
         ++index_;
     }
     reset_zoom();
+    close_context_menu();
     edit_params_.reset();
     history_.reset(edit_params_);
     crop_mode_ = false;
@@ -138,6 +141,7 @@ bool LightboxView::prev_image() {
     if (images_.empty() || index_ == 0) return false;
     --index_;
     reset_zoom();
+    close_context_menu();
     edit_params_.reset();
     history_.reset(edit_params_);
     crop_mode_ = false;
@@ -158,6 +162,7 @@ bool LightboxView::remove_current_image() {
     }
     if (index_ >= images_.size()) index_ = images_.size() - 1;
     reset_zoom();
+    close_context_menu();
     edit_params_.reset();
     history_.reset(edit_params_);
     crop_mode_ = false;
@@ -622,10 +627,134 @@ LightboxView::CropHandle LightboxView::hit_test_crop(int mx, int my, const Rect&
     return CropHandle::None;
 }
 
+void LightboxView::open_context_menu(int mx, int my, const Rect& viewport) {
+    const MediaKey* mk = current_media();
+    if (!mk) {
+        close_context_menu();
+        return;
+    }
+    const bool is_archive = mk->is_archive_member();
+
+    ctx_rows_.clear();
+    auto add = [&](LightboxContextAction act, std::string label, IconKind icon,
+                   bool danger = false, bool sep = false) {
+        ContextMenuRow row;
+        row.action = act;
+        row.label = std::move(label);
+        row.icon = icon;
+        row.danger = danger;
+        row.separator_before = sep;
+        ctx_rows_.push_back(std::move(row));
+    };
+
+    if (!is_archive) {
+        add(LightboxContextAction::ToggleFavorite, tr("btn.favorite"),
+            is_favorite_ ? IconKind::HeartFilled : IconKind::Heart);
+    }
+    add(LightboxContextAction::ToggleEdit, tr("btn.edit"), IconKind::Edit);
+    add(LightboxContextAction::ToggleInfo, tr("btn.info"), IconKind::Info);
+    add(LightboxContextAction::RotateCW, tr("btn.rot_cw"), IconKind::RotateCW);
+
+    bool first_file_act = true;
+    if (!is_archive) {
+        add(LightboxContextAction::CopyImage, tr("menu.copy_image"), IconKind::None, false, first_file_act);
+        first_file_act = false;
+    }
+    add(LightboxContextAction::SaveEmailCopy, tr("menu.save_email"), IconKind::Save, false, first_file_act);
+    if (!is_archive) {
+        add(LightboxContextAction::PrintImage, tr("menu.print_image"), IconKind::None);
+        add(LightboxContextAction::SetWallpaper, tr("menu.set_wallpaper"), IconKind::None);
+    }
+    add(LightboxContextAction::RevealInFolder, tr("menu.open_folder"), IconKind::Folder);
+
+    if (!is_archive) {
+        add(LightboxContextAction::TrashImage, tr("menu.trash_image"), IconKind::Trash, true, true);
+    }
+
+    const int menu_w = 268;
+    const int pad_y = 6;
+    const int row_h = 32;
+    const int row_gap = 2;
+    const int sep_extra = 9;
+
+    int total_h = pad_y * 2;
+    for (size_t i = 0; i < ctx_rows_.size(); ++i) {
+        if (ctx_rows_[i].separator_before) total_h += sep_extra;
+        total_h += row_h;
+        if (i + 1 < ctx_rows_.size()) total_h += row_gap;
+    }
+
+    int x = mx;
+    int y = my;
+    if (x + menu_w > viewport.x + viewport.w - 8) x = mx - menu_w;
+    if (y + total_h > viewport.y + viewport.h - 8) y = my - total_h;
+    x = std::clamp(x, viewport.x + 8, std::max(viewport.x + 8, viewport.x + viewport.w - menu_w - 8));
+    y = std::clamp(y, viewport.y + 8, std::max(viewport.y + 8, viewport.y + viewport.h - total_h - 8));
+
+    ctx_rect_ = Rect{x, y, menu_w, total_h};
+    int cy = y + pad_y;
+    for (auto& row : ctx_rows_) {
+        if (row.separator_before) cy += sep_extra;
+        row.rect = Rect{x + 6, cy, menu_w - 12, row_h};
+        cy += row_h + row_gap;
+    }
+    ctx_open_ = true;
+    ctx_hover_ = -1;
+}
+
 bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
     const int bw = 44, bh = 72;
     prev_btn_rect_ = Rect{viewport.x + 16, viewport.y + (viewport.h - bh) / 2, bw, bh};
     next_btn_rect_ = Rect{viewport.x + viewport.w - bw - 16, viewport.y + (viewport.h - bh) / 2, bw, bh};
+
+    // Right-click context menu interaction (captures clicks & hover while open)
+    if (ctx_open_) {
+        if (e.type == SDL_MOUSEMOTION) {
+            ctx_hover_ = -1;
+            for (size_t i = 0; i < ctx_rows_.size(); ++i) {
+                if (ctx_rows_[i].rect.contains(e.motion.x, e.motion.y)) {
+                    ctx_hover_ = static_cast<int>(i);
+                    break;
+                }
+            }
+            hover_prev_ = false;
+            hover_next_ = false;
+            return ctx_rect_.contains(e.motion.x, e.motion.y);
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+            for (const auto& row : ctx_rows_) {
+                if (row.rect.contains(e.button.x, e.button.y)) {
+                    LightboxContextAction act = row.action;
+                    close_context_menu();
+                    if (on_context_action_) on_context_action_(act);
+                    return true;
+                }
+            }
+            close_context_menu();
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) {
+            if (viewport.contains(e.button.x, e.button.y)) {
+                open_context_menu(e.button.x, e.button.y, viewport);
+                return true;
+            }
+            close_context_menu();
+            return true;
+        }
+        if (e.type == SDL_MOUSEWHEEL || e.type == SDL_FINGERDOWN) {
+            close_context_menu();
+        }
+    }
+
+    // Open context menu on right-click anywhere inside the single-image viewport
+    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) {
+        if (viewport.contains(e.button.x, e.button.y) &&
+            active_crop_handle_ == CropHandle::None && current_media() != nullptr) {
+            panning_ = false;
+            open_context_menu(e.button.x, e.button.y, viewport);
+            return true;
+        }
+    }
 
     // Photo Info popover "Open Folder" button click
     if (info_open_) {
@@ -959,6 +1088,7 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
 }
 
 bool LightboxView::wants_hand_cursor() const noexcept {
+    if (ctx_open_) return ctx_hover_ >= 0;
     return hover_prev_ || hover_next_ || hover_info_reveal_ ||
            hover_crop_handle_ != CropHandle::None ||
            active_crop_handle_ != CropHandle::None || panning_;
@@ -1189,6 +1319,50 @@ void LightboxView::render(SDL_Renderer* r,
     } else {
         info_reveal_rect_ = Rect{};
         hover_info_reveal_ = false;
+    }
+
+    // Floating Right-Click Context Menu
+    if (ctx_open_ && !ctx_rows_.empty()) {
+        const bool dark_theme = (theme.bg.r < 128);
+        ui_draw::fill_rounded_rect(
+            r, Rect{ctx_rect_.x + 2, ctx_rect_.y + 4, ctx_rect_.w, ctx_rect_.h},
+            9, Color{0, 0, 0, 115});
+        ui_draw::fill_rounded_rect(r, ctx_rect_, 9, theme.topbar_bg);
+        ui_draw::draw_rounded_rect(r, ctx_rect_, 9, theme.card_border);
+
+        const Color danger_fg = dark_theme ? Color{245, 115, 115, 255} : Color{195, 42, 48, 255};
+        const Color danger_hover = dark_theme ? Color{195, 55, 65, 58} : Color{220, 60, 70, 34};
+
+        for (size_t i = 0; i < ctx_rows_.size(); ++i) {
+            const auto& row = ctx_rows_[i];
+            if (row.separator_before) {
+                int sy = row.rect.y - 5;
+                ui_draw::fill_rect(r, Rect{ctx_rect_.x + 10, sy, ctx_rect_.w - 20, 1},
+                                   theme.topbar_border);
+            }
+
+            const bool hovered = (static_cast<int>(i) == ctx_hover_);
+            if (hovered) {
+                ui_draw::fill_rounded_rect(r, row.rect, 6,
+                                           row.danger ? danger_hover : theme.button_hover);
+            }
+
+            Color fg = row.danger ? danger_fg : theme.text;
+            Color icon_c = row.danger
+                               ? danger_fg
+                               : (row.icon == IconKind::HeartFilled ? theme.accent : theme.text_muted);
+            if (row.icon != IconKind::None) {
+                Rect ibox{row.rect.x + 10, row.rect.y + (row.rect.h - 15) / 2, 15, 15};
+                vector_icons::draw(r, row.icon, ibox, icon_c);
+            }
+
+            int tx = row.rect.x + 34;
+            int max_w = (row.rect.x + row.rect.w) - tx - 10;
+            int tw = 0, th = 0;
+            fonts.measure(row.label, 14, tw, th);
+            fonts.draw_text_ellipsized(r, row.label, tx,
+                                       row.rect.y + (row.rect.h - th) / 2, max_w, 14, fg);
+        }
     }
 
     SDL_RenderSetClipRect(r, nullptr);

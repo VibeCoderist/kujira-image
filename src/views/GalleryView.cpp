@@ -77,7 +77,12 @@ void GalleryView::append_items(std::vector<GalleryItem> batch) {
         int64_t ts = item.date_taken > 0 ? item.date_taken : item.mtime;
         item_month_keys_.push_back(epoch_to_month_key(ts));
         if (selection_mode_) {
-            selected_.push_back(!item.already_imported);
+            bool sel = false;
+            if (item.kind == ItemKind::Image) {
+                if (stream_sel_policy_ == StreamSelectionPolicy::All) sel = true;
+                else if (stream_sel_policy_ == StreamSelectionPolicy::NewOnly) sel = !item.already_imported;
+            }
+            selected_.push_back(sel);
         }
         items_.push_back(std::move(item));
     }
@@ -110,8 +115,10 @@ void GalleryView::replace_items_preserving_selection(std::vector<GalleryItem> so
             auto it = prev_sel.find(item_sel_key(items_[i]));
             if (it != prev_sel.end()) {
                 selected_[i] = it->second;
-            } else {
-                selected_[i] = !items_[i].already_imported;
+            } else if (items_[i].kind == ItemKind::Image) {
+                if (stream_sel_policy_ == StreamSelectionPolicy::All) selected_[i] = true;
+                else if (stream_sel_policy_ == StreamSelectionPolicy::NewOnly) selected_[i] = !items_[i].already_imported;
+                else selected_[i] = false;
             }
         }
     } else {
@@ -143,6 +150,7 @@ void GalleryView::clear_collapsed_sections() {
 
 void GalleryView::set_selection_mode(bool enabled, bool auto_select_new) {
     selection_mode_ = enabled;
+    stream_sel_policy_ = auto_select_new ? StreamSelectionPolicy::NewOnly : StreamSelectionPolicy::None;
     if (selection_mode_) {
         selected_.assign(items_.size(), false);
         if (auto_select_new) {
@@ -156,6 +164,7 @@ void GalleryView::set_selection_mode(bool enabled, bool auto_select_new) {
 }
 
 void GalleryView::select_new_only() {
+    stream_sel_policy_ = StreamSelectionPolicy::NewOnly;
     selected_.resize(items_.size(), false);
     for (size_t i = 0; i < items_.size(); ++i) {
         selected_[i] = (items_[i].kind == ItemKind::Image && !items_[i].already_imported);
@@ -164,6 +173,7 @@ void GalleryView::select_new_only() {
 }
 
 void GalleryView::select_all() {
+    stream_sel_policy_ = StreamSelectionPolicy::All;
     selected_.assign(items_.size(), false);
     for (size_t i = 0; i < items_.size(); ++i) {
         if (items_[i].kind == ItemKind::Image) selected_[i] = true;
@@ -172,6 +182,7 @@ void GalleryView::select_all() {
 }
 
 void GalleryView::select_none() {
+    stream_sel_policy_ = StreamSelectionPolicy::None;
     selected_.assign(items_.size(), false);
     if (on_selection_changed_) on_selection_changed_(selected_count());
 }

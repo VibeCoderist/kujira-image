@@ -5,6 +5,7 @@
 
 #include <SDL2/SDL.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -647,9 +648,23 @@ bool is_mountable_fstype(const std::string& fstype) {
 }
 
 struct GioVolumeInfo {
-    std::string activation_root;
+    std::string key;             // Stable identifier (activation_root or unix_device)
+    std::string activation_root; // mtp://..., gphoto2://..., afc://...
+    std::string unix_device;     // /dev/bus/usb/BBB/DDD
     bool mounted = false;
 };
+
+std::string to_lower_ascii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+bool is_camera_gio_uri(const std::string& uri) {
+    return uri.rfind("mtp://", 0) == 0 || uri.rfind("gphoto2://", 0) == 0 ||
+           uri.rfind("afc://", 0) == 0;
+}
 
 std::vector<GioVolumeInfo> query_gio_camera_volumes() {
     std::vector<GioVolumeInfo> vols;
@@ -663,12 +678,20 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
     std::string line;
     GioVolumeInfo cur;
     bool in_vol = false;
+    bool type_is_camera = false;
     auto flush = [&]() {
-        if (in_vol && !cur.activation_root.empty()) {
-            vols.push_back(std::move(cur));
+        if (in_vol) {
+            if (!cur.activation_root.empty()) {
+                cur.key = cur.activation_root;
+                vols.push_back(std::move(cur));
+            } else if (type_is_camera && !cur.unix_device.empty()) {
+                cur.key = cur.unix_device;
+                vols.push_back(std::move(cur));
+            }
         }
         cur = GioVolumeInfo{};
         in_vol = false;
+        type_is_camera = false;
     };
 
     while (std::getline(iss, line)) {
@@ -683,11 +706,30 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
             cur.mounted = true;
             continue;
         }
-        const std::string prefix = "activation_root=";
-        if (t.rfind(prefix, 0) == 0) {
-            std::string uri = trim(t.substr(prefix.size()));
-            if (uri.rfind("mtp://", 0) == 0 || uri.rfind("gphoto2://", 0) == 0) {
+        if (t.rfind("Type:", 0) == 0) {
+            std::string tl = to_lower_ascii(t);
+            if (tl.find("mtp") != std::string::npos || tl.find("gphoto2") != std::string::npos ||
+                tl.find("afc") != std::string::npos) {
+                type_is_camera = true;
+            }
+            continue;
+        }
+        const std::string ar_prefix = "activation_root=";
+        if (t.rfind(ar_prefix, 0) == 0) {
+            std::string uri = trim(t.substr(ar_prefix.size()));
+            if (is_camera_gio_uri(uri)) {
                 cur.activation_root = std::move(uri);
+            }
+            continue;
+        }
+        const std::string ud_prefix = "unix-device:";
+        if (t.rfind(ud_prefix, 0) == 0) {
+            std::string dev = trim(t.substr(ud_prefix.size()));
+            if (dev.size() >= 2 && dev.front() == '\'' && dev.back() == '\'') {
+                dev = dev.substr(1, dev.size() - 2);
+            }
+            if (dev.rfind("/dev/bus/usb/", 0) == 0) {
+                cur.unix_device = std::move(dev);
             }
         }
     }
@@ -695,15 +737,163 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
     return vols;
 }
 
-// Auto-mounts ONLY newly connected removable block devices (via udisksctl) and MTP/PTP cameras
-// (via gio mount) that appear AFTER app startup. Pre-connected devices are baselined and untouched.
+std::string read_sysfs_small_file(const fs::path& p) {
+    std::ifstream in(p);
+    if (!in) return {};
+    std::string line;
+    std::getline(in, line);
+    return trim(line);
+}
+
+struct UsbCameraDevice {
+    std::string key;      // e.g. "usb:001,012"
+    std::string dev_node; // e.g. "/dev/bus/usb/001/012"
+    std::string product;
+    bool is_mtp = false;
+    bool is_ptp = false;
+    bool is_afc = false;
+};
+
+// Direct sysfs scan of USB MTP / PTP / Apple phones so devices work even if libmtp udev rules
+// or gvfs-mtp-volume-monitor didn't classify the phone's VID/PID.
+std::vector<UsbCameraDevice> query_sysfs_usb_cameras() {
+    std::vector<UsbCameraDevice> out;
+    std::error_code ec;
+    const fs::path usb_root("/sys/bus/usb/devices");
+    if (!fs::is_directory(usb_root, ec)) return out;
+
+    for (const auto& entry :
+         fs::directory_iterator(usb_root, fs::directory_options::skip_permission_denied, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        std::string dname = entry.path().filename().string();
+        // Skip interfaces (contain ':') and root hubs ("usb1", "usb2", ...)
+        if (dname.find(':') != std::string::npos || dname.rfind("usb", 0) == 0) continue;
+
+        std::string bus_s = read_sysfs_small_file(entry.path() / "busnum");
+        std::string dev_s = read_sysfs_small_file(entry.path() / "devnum");
+        if (bus_s.empty() || dev_s.empty()) continue;
+        int bus = 0, dev = 0;
+        try {
+            bus = std::stoi(bus_s);
+            dev = std::stoi(dev_s);
+        } catch (...) {
+            continue;
+        }
+        if (bus <= 0 || bus > 999 || dev <= 0 || dev > 999) continue;
+
+        std::string vendor = to_lower_ascii(read_sysfs_small_file(entry.path() / "idVendor"));
+        bool has_mtp = false;
+        bool has_ptp = false;
+        bool has_afc = false;
+
+        std::error_code iec;
+        for (const auto& sub :
+             fs::directory_iterator(entry.path(), fs::directory_options::skip_permission_denied, iec)) {
+            if (!sub.is_directory(iec)) continue;
+            std::string sname = sub.path().filename().string();
+            if (sname.rfind(dname + ":", 0) != 0) continue;
+
+            std::string cls = to_lower_ascii(read_sysfs_small_file(sub.path() / "bInterfaceClass"));
+            std::string subcls =
+                to_lower_ascii(read_sysfs_small_file(sub.path() / "bInterfaceSubClass"));
+            std::string proto =
+                to_lower_ascii(read_sysfs_small_file(sub.path() / "bInterfaceProtocol"));
+            std::string ifname = to_lower_ascii(read_sysfs_small_file(sub.path() / "interface"));
+
+            if (ifname.find("mtp") != std::string::npos) {
+                has_mtp = true;
+            }
+            if (cls == "06") { // USB Still Imaging (PTP / MTP)
+                has_ptp = true;
+                if (vendor != "05ac" && ifname.find("ptp") == std::string::npos) {
+                    has_mtp = true;
+                }
+            }
+            if (vendor == "05ac" && (cls == "06" || (cls == "ff" && subcls == "fe" && proto == "02"))) {
+                has_afc = true;
+            }
+        }
+
+        if (!has_mtp && !has_ptp && !has_afc) continue;
+
+        char key_buf[32];
+        char node_buf[48];
+        std::snprintf(key_buf, sizeof(key_buf), "usb:%03d,%03d", bus, dev);
+        std::snprintf(node_buf, sizeof(node_buf), "/dev/bus/usb/%03d/%03d", bus, dev);
+
+        UsbCameraDevice cam;
+        cam.key = key_buf;
+        cam.dev_node = node_buf;
+        cam.product = read_sysfs_small_file(entry.path() / "product");
+        cam.is_mtp = has_mtp;
+        cam.is_ptp = has_ptp;
+        cam.is_afc = has_afc;
+        out.push_back(std::move(cam));
+    }
+    return out;
+}
+
+std::vector<fs::path> collect_gvfs_mount_dirs() {
+    std::vector<fs::path> dirs;
+    std::unordered_set<std::string> seen;
+    auto push_dir = [&](const fs::path& p) {
+        if (p.empty()) return;
+        std::error_code ec;
+        if (!fs::is_directory(p, ec)) return;
+        fs::path canon = fs::weakly_canonical(p, ec);
+        std::string k = ec ? p.generic_string() : canon.generic_string();
+        if (seen.insert(k).second) dirs.push_back(p);
+    };
+    if (const char* xdg = std::getenv("XDG_RUNTIME_DIR"); xdg && *xdg) {
+        push_dir(fs::path(xdg) / "gvfs");
+    }
+    push_dir(fs::path("/run/user") / std::to_string(static_cast<unsigned long>(getuid())) / "gvfs");
+    push_dir(home_dir() / ".gvfs");
+    return dirs;
+}
+
+fs::path kujira_fuse_mtp_root() {
+    if (const char* xdg = std::getenv("XDG_RUNTIME_DIR"); xdg && *xdg) {
+        return fs::path(xdg) / "kujira-mtp";
+    }
+    return fs::path("/run/user") / std::to_string(static_cast<unsigned long>(getuid())) / "kujira-mtp";
+}
+
+bool gvfs_already_has_camera_mount(const std::string& usb_key = {}) {
+    std::error_code ec;
+    std::string alt_usb = usb_key; // e.g. "usb:001,012" -> also match "001,012"
+    if (alt_usb.rfind("usb:", 0) == 0) alt_usb = alt_usb.substr(4);
+    for (const auto& base : collect_gvfs_mount_dirs()) {
+        for (const auto& entry :
+             fs::directory_iterator(base, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            std::string fname = entry.path().filename().string();
+            if (fname.rfind("mtp:", 0) == 0 || fname.rfind("gphoto2:", 0) == 0 ||
+                fname.rfind("afc:", 0) == 0) {
+                if (usb_key.empty() || fname.find(usb_key) != std::string::npos ||
+                    (!alt_usb.empty() && fname.find(alt_usb) != std::string::npos)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Auto-mounts ONLY newly connected removable block devices (via udisksctl) and MTP/PTP/AFC phones
+// (via gio mount or unprivileged FUSE fallback) that appear AFTER app startup.
+// Pre-connected devices are baselined on first poll and never auto-mounted.
 void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
     static std::mutex mu;
     static bool initialized = false;
     static std::unordered_set<std::string> known_block_devs;
     static std::unordered_set<std::string> attempted_block_mounts;
-    static std::unordered_set<std::string> known_gio_uris;
-    static std::unordered_set<std::string> attempted_gio_mounts;
+    static std::unordered_set<std::string> baseline_gio_keys;
+    static std::unordered_set<std::string> handled_gio_keys;
+    static std::unordered_map<std::string, int> gio_fail_counts;
+    static std::unordered_set<std::string> baseline_usb_keys;
+    static std::unordered_set<std::string> handled_usb_keys;
+    static std::unordered_map<std::string, int> usb_fail_counts;
 
     std::lock_guard<std::mutex> lock(mu);
 
@@ -720,14 +910,21 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
     }
 
     auto gio_vols = query_gio_camera_volumes();
-    std::unordered_set<std::string> cur_gio_uris;
+    std::unordered_set<std::string> cur_gio_keys;
     for (const auto& v : gio_vols) {
-        cur_gio_uris.insert(v.activation_root);
+        cur_gio_keys.insert(v.key);
+    }
+
+    auto usb_cams = query_sysfs_usb_cameras();
+    std::unordered_set<std::string> cur_usb_keys;
+    for (const auto& u : usb_cams) {
+        cur_usb_keys.insert(u.key);
     }
 
     if (!initialized) {
         known_block_devs = std::move(cur_block_names);
-        known_gio_uris = std::move(cur_gio_uris);
+        baseline_gio_keys = std::move(cur_gio_keys);
+        baseline_usb_keys = std::move(cur_usb_keys);
         initialized = true;
         return; // Startup baseline: never auto-mount already-connected drives/devices!
     }
@@ -741,15 +938,33 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
             ++it;
         }
     }
-    for (auto it = known_gio_uris.begin(); it != known_gio_uris.end();) {
-        if (!cur_gio_uris.count(*it)) {
-            attempted_gio_mounts.erase(*it);
-            it = known_gio_uris.erase(it);
-        } else {
-            ++it;
+    auto prune_set = [](std::unordered_set<std::string>& s,
+                        const std::unordered_set<std::string>& cur) {
+        for (auto it = s.begin(); it != s.end();) {
+            if (!cur.count(*it)) it = s.erase(it);
+            else ++it;
         }
-    }
+    };
+    auto prune_map = [](std::unordered_map<std::string, int>& m,
+                        const std::unordered_set<std::string>& cur) {
+        for (auto it = m.begin(); it != m.end();) {
+            if (!cur.count(it->first)) it = m.erase(it);
+            else ++it;
+        }
+    };
+    prune_set(baseline_gio_keys, cur_gio_keys);
+    prune_set(handled_gio_keys, cur_gio_keys);
+    prune_map(gio_fail_counts, cur_gio_keys);
+    prune_set(baseline_usb_keys, cur_usb_keys);
+    prune_set(handled_usb_keys, cur_usb_keys);
+    prune_map(usb_fail_counts, cur_usb_keys);
 
+    static const bool has_timeout = (std::system("command -v timeout >/dev/null 2>&1") == 0);
+    auto wrap_timeout = [](const std::string& cmd, int sec) -> std::string {
+        return has_timeout ? ("timeout " + std::to_string(sec) + " " + cmd) : cmd;
+    };
+
+    // 1. Removable USB / SD block devices via udisksctl (unprivileged)
     static const bool has_udisksctl = (std::system("command -v udisksctl >/dev/null 2>&1") == 0);
     bool mounted_any_block = false;
     for (const auto& r : rows) {
@@ -775,10 +990,14 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
 
         if (!attempted_block_mounts.insert(r.name).second) continue;
         std::string dev_path = "/dev/" + r.name;
-        std::string cmd = "udisksctl mount -b " + shell_quote(dev_path) +
-                          " --no-user-interaction >/dev/null 2>&1";
-        if (std::system(cmd.c_str()) == 0) {
+        std::string cmd = wrap_timeout(
+            "udisksctl mount -b " + shell_quote(dev_path) + " --no-user-interaction 2>&1", 8);
+        PipeResult pr = run_pipe_command_status(cmd);
+        if (pr.exit_code == 0) {
             mounted_any_block = true;
+        } else if (!pr.output.empty()) {
+            std::fprintf(stderr, "[kujira] udisksctl mount %s failed: %s\n",
+                         dev_path.c_str(), pr.output.c_str());
         }
     }
 
@@ -786,16 +1005,133 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
         rows = query_lsblk_rows();
     }
 
+    // 2. GVFS camera / phone volumes (MTP, PTP/gphoto2, Apple AFC) — retries if phone is locked
     static const bool has_gio = (std::system("command -v gio >/dev/null 2>&1") == 0);
+    constexpr int kMaxPhoneMountRetries = 24; // ~60s while user unlocks phone / taps Allow
+    bool any_gio_handled_this_poll = false;
     for (const auto& v : gio_vols) {
-        if (known_gio_uris.count(v.activation_root)) continue;
-        known_gio_uris.insert(v.activation_root);
-        if (!has_gio || v.mounted) continue;
-        if (!attempted_gio_mounts.insert(v.activation_root).second) continue;
+        if (baseline_gio_keys.count(v.key) || handled_gio_keys.count(v.key)) continue;
+        if (v.mounted) {
+            handled_gio_keys.insert(v.key);
+            any_gio_handled_this_poll = true;
+            continue;
+        }
+        if (!has_gio) continue;
+        int& fails = gio_fail_counts[v.key];
+        if (fails >= kMaxPhoneMountRetries) continue;
 
-        std::string cmd = "gio mount " + shell_quote(v.activation_root) + " >/dev/null 2>&1";
-        const int rc = std::system(cmd.c_str());
-        (void)rc;
+        std::string mount_cmd;
+        if (!v.activation_root.empty()) {
+            mount_cmd = "gio mount " + shell_quote(v.activation_root) + " 2>&1";
+        } else if (!v.unix_device.empty()) {
+            mount_cmd = "gio mount -d " + shell_quote(v.unix_device) + " 2>&1";
+        } else {
+            continue;
+        }
+        PipeResult pr = run_pipe_command_status(wrap_timeout(mount_cmd, 8));
+        if (pr.exit_code == 0) {
+            handled_gio_keys.insert(v.key);
+            any_gio_handled_this_poll = true;
+        } else {
+            ++fails;
+            if (fails == 1) {
+                std::fprintf(stderr,
+                             "[kujira] gio mount %s waiting/failed (will retry while connected): %s\n",
+                             v.key.c_str(), pr.output.c_str());
+            }
+        }
+    }
+
+    // 3. Direct sysfs USB MTP/PTP/AFC fallback (catches phones missed by gvfs-mtp-volume-monitor)
+    static const bool has_simple_mtpfs = (std::system("command -v simple-mtpfs >/dev/null 2>&1") == 0);
+    static const bool has_jmtpfs = (std::system("command -v jmtpfs >/dev/null 2>&1") == 0);
+    static const bool has_aft_mtp = (std::system("command -v aft-mtp-mount >/dev/null 2>&1") == 0);
+
+    for (const auto& u : usb_cams) {
+        if (baseline_usb_keys.count(u.key) || handled_usb_keys.count(u.key)) continue;
+        if (any_gio_handled_this_poll || gvfs_already_has_camera_mount(u.key)) {
+            handled_usb_keys.insert(u.key);
+            continue;
+        }
+        // Skip if a gio volume already covers this exact unix device node
+        bool covered_by_gio = false;
+        for (const auto& v : gio_vols) {
+            if (v.unix_device == u.dev_node) {
+                covered_by_gio = true;
+                break;
+            }
+        }
+        if (covered_by_gio) continue;
+
+        int& fails = usb_fail_counts[u.key];
+        if (fails >= kMaxPhoneMountRetries) continue;
+
+        // Check regular-user USB ACL before attempting mount (no sudo required when udev grants uaccess)
+        if (::access(u.dev_node.c_str(), R_OK | W_OK) != 0) {
+            ++fails;
+            if (fails == 1) {
+                std::fprintf(stderr,
+                             "[kujira] USB phone/camera %s (%s) is not readable by current user "
+                             "(check udev/libmtp rules; sudo is not required).\n",
+                             u.dev_node.c_str(), u.product.c_str());
+            }
+            continue;
+        }
+
+        bool mounted = false;
+        std::string last_err;
+        if (has_gio) {
+            std::vector<std::string> uris;
+            if (u.is_mtp) uris.push_back("mtp://[" + u.key + "]/");
+            if (u.is_ptp) uris.push_back("gphoto2://[" + u.key + "]/");
+            for (const auto& uri : uris) {
+                PipeResult pr = run_pipe_command_status(
+                    wrap_timeout("gio mount " + shell_quote(uri) + " 2>&1", 8));
+                if (pr.exit_code == 0) {
+                    mounted = true;
+                    break;
+                }
+                if (!pr.output.empty()) last_err = pr.output;
+            }
+        }
+
+        // Unprivileged FUSE fallback if GVFS MTP backend isn't installed/available
+        if (!mounted && u.is_mtp && (has_simple_mtpfs || has_jmtpfs || has_aft_mtp)) {
+            std::error_code fec;
+            std::string safe_tag = u.key;
+            std::replace(safe_tag.begin(), safe_tag.end(), ':', '_');
+            std::replace(safe_tag.begin(), safe_tag.end(), ',', '_');
+            fs::path mnt = kujira_fuse_mtp_root() / safe_tag;
+            fs::create_directories(mnt, fec);
+            if (!fec) {
+                std::string fcmd;
+                if (has_simple_mtpfs) {
+                    fcmd = "simple-mtpfs " + shell_quote(mnt.string()) + " 2>&1";
+                } else if (has_jmtpfs) {
+                    fcmd = "jmtpfs " + shell_quote(mnt.string()) + " 2>&1";
+                } else {
+                    fcmd = "aft-mtp-mount " + shell_quote(mnt.string()) + " 2>&1";
+                }
+                PipeResult pr = run_pipe_command_status(wrap_timeout(fcmd, 8));
+                if (pr.exit_code == 0) {
+                    mounted = true;
+                } else if (!pr.output.empty()) {
+                    last_err = pr.output;
+                }
+            }
+        }
+
+        if (mounted) {
+            handled_usb_keys.insert(u.key);
+        } else {
+            ++fails;
+            if (fails == 1) {
+                std::fprintf(stderr,
+                             "[kujira] Auto-mount for USB phone/camera %s (%s) failed%s%s\n",
+                             u.key.c_str(), u.product.c_str(),
+                             last_err.empty() ? "" : ": ", last_err.c_str());
+            }
+        }
     }
 }
 
@@ -865,13 +1201,19 @@ std::vector<MediaDevice> detect_camera_devices() {
         }
     }
 
-    // 2. GVFS MTP / PTP camera & smartphone mounts (/run/user/$UID/gvfs/mtp:* or gphoto2:*)
-    fs::path gvfs_dir = fs::path("/run/user") / std::to_string(static_cast<unsigned long>(getuid())) / "gvfs";
-    if (fs::exists(gvfs_dir, ec) && fs::is_directory(gvfs_dir, ec)) {
-        for (const auto& entry : fs::directory_iterator(gvfs_dir, fs::directory_options::skip_permission_denied, ec)) {
+    // 2. GVFS MTP / PTP / AFC smartphone & camera mounts ($XDG_RUNTIME_DIR/gvfs, /run/user/$UID/gvfs, ~/.gvfs)
+    for (const auto& gvfs_dir : collect_gvfs_mount_dirs()) {
+        for (const auto& entry :
+             fs::directory_iterator(gvfs_dir, fs::directory_options::skip_permission_denied, ec)) {
             if (!entry.is_directory(ec)) continue;
             std::string fname = entry.path().filename().string();
-            if (fname.rfind("mtp:", 0) == 0 || fname.rfind("gphoto2:", 0) == 0) {
+            if (fname.rfind("mtp:", 0) == 0 || fname.rfind("gphoto2:", 0) == 0 ||
+                fname.rfind("afc:", 0) == 0) {
+                std::error_code mec;
+                fs::path canon = fs::weakly_canonical(entry.path(), mec);
+                std::string key = mec ? entry.path().generic_string() : canon.generic_string();
+                if (!seen_mounts.insert(key).second) continue;
+
                 MediaDevice dev;
                 dev.id = entry.path().generic_string();
                 dev.kind = (fname.rfind("gphoto2:", 0) == 0) ? DeviceKind::UsbCameraPtp
@@ -881,6 +1223,28 @@ std::vector<MediaDevice> detect_camera_devices() {
                 dev.is_mtp = true;
                 devices.push_back(std::move(dev));
             }
+        }
+    }
+
+    // 3. Unprivileged FUSE MTP mounts created by Kujira fallback ($XDG_RUNTIME_DIR/kujira-mtp/*)
+    const fs::path fuse_root = kujira_fuse_mtp_root();
+    if (fs::exists(fuse_root, ec) && fs::is_directory(fuse_root, ec)) {
+        for (const auto& entry :
+             fs::directory_iterator(fuse_root, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            std::error_code it_ec;
+            auto it = fs::directory_iterator(
+                entry.path(), fs::directory_options::skip_permission_denied, it_ec);
+            if (it_ec || it == fs::directory_iterator()) continue; // Skip empty / unmounted dir
+            if (!seen_mounts.insert(entry.path().generic_string()).second) continue;
+
+            MediaDevice dev;
+            dev.id = entry.path().generic_string();
+            dev.kind = DeviceKind::UsbPhoneMtp;
+            dev.name = device_display_name(dev);
+            dev.mount_path = entry.path();
+            dev.is_mtp = true;
+            devices.push_back(std::move(dev));
         }
     }
 

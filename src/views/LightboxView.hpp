@@ -6,6 +6,7 @@
 #include "media/ImageOps.hpp"
 #include "media/PhotoEngine.hpp"
 #include "ui/TouchTracker.hpp"
+#include "ui/VectorIcons.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -31,10 +32,24 @@ enum class CropAspect {
     Wide16x9,
 };
 
+enum class LightboxContextAction {
+    ToggleFavorite,
+    ToggleEdit,
+    ToggleInfo,
+    RotateCW,
+    CopyImage,
+    SaveEmailCopy,
+    PrintImage,
+    SetWallpaper,
+    RevealInFolder,
+    TrashImage,
+};
+
 class LightboxView {
 public:
     using NavCallback = std::function<void()>;
     using RevealCallback = std::function<void(const std::filesystem::path&)>;
+    using ContextActionCallback = std::function<void(LightboxContextAction)>;
 
     LightboxView();
     ~LightboxView();
@@ -105,6 +120,13 @@ public:
 
     void set_on_changed(NavCallback cb) { on_changed_ = std::move(cb); }
     void set_on_reveal_folder(RevealCallback cb) { on_reveal_folder_ = std::move(cb); }
+    void set_on_context_action(ContextActionCallback cb) { on_context_action_ = std::move(cb); }
+    void set_favorite_active(bool fav) noexcept { is_favorite_ = fav; }
+    bool has_context_menu() const noexcept { return ctx_open_; }
+    void close_context_menu() noexcept {
+        ctx_open_ = false;
+        ctx_hover_ = -1;
+    }
 
     bool handle_event(const SDL_Event& e, const Rect& viewport);
     bool update(double dt_seconds, SDL_Renderer* r);
@@ -142,6 +164,16 @@ private:
     void enforce_crop_aspect(CropHandle anchor);
     void destroy_textures(bool keep_fade = false);
     void load_current_exif();
+    void open_context_menu(int mx, int my, const Rect& viewport);
+
+    struct ContextMenuRow {
+        LightboxContextAction action = LightboxContextAction::ToggleInfo;
+        std::string label;
+        IconKind icon = IconKind::None;
+        bool danger = false;
+        bool separator_before = false;
+        Rect rect{};
+    };
 
     std::vector<MediaKey> images_;
     size_t index_ = 0;
@@ -224,6 +256,14 @@ private:
 
     NavCallback on_changed_;
     RevealCallback on_reveal_folder_;
+    ContextActionCallback on_context_action_;
+
+    // Right-click context menu state
+    bool is_favorite_ = false;
+    bool ctx_open_ = false;
+    Rect ctx_rect_{};
+    std::vector<ContextMenuRow> ctx_rows_;
+    int ctx_hover_ = -1;
 
     // Declared LAST so the loader worker always joins before mutex/state members destroy.
     ThreadPool loader_pool_{1};
