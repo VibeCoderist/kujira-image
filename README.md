@@ -1,6 +1,6 @@
 # Kujira Image
 
-**A calm, fast photo gallery, comic (`.cbz`) reader, and everyday photo studio for Windows and Linux.**
+**A calm, fast offline photo & video gallery app, image viewer software, `.cbz` comic reader, and everyday photo studio for Windows and Linux.**
 Completely offline, lightweight, open source (MIT), and written in C++20 with SDL2 — with a subtle
 ocean / whale theme.
 
@@ -38,13 +38,15 @@ an account or sends telemetry.
   maximize/restore.
 - **Dark Ocean** and **Light Sea Mist** themes (`Ctrl+T`), remembered between runs.
 
-### Fast photo & comic gallery
-- Aspect-preserving photo grid with smooth momentum scrolling, **touch drag/flick inertia**,
+### Fast photo, video & comic gallery
+- Aspect-preserving photo & video grid with smooth VSync momentum scrolling, **touch drag/flick inertia**,
   **middle-click autoscroll**, and `Ctrl + Scroll` / **touch pinch-to-zoom** tile scaling.
-- Optional **Borderless gallery tiles** toggle (`≡`) for clean frameless photos with tighter spacing.
-- **Card mode** shows folders and `.cbz` archives as 2×2 preview collages with item counts.
-- **Expanded / Split mode** unfolds folders inline under clean date / folder headers, including
-  nested `.cbz` series folders and folders-of-folders.
+- Zero-bloat **video listing & cached thumbnails** (`.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`, `.m4v`, `.wmv`, `.3gp`, etc.) interleaved right alongside photos with Play badges; clicking opens your OS default video player.
+- Optional **Borderless gallery tiles** toggle (`≡`) for clean frameless tiles with tighter spacing.
+- Three-way folder view toggle (**Card** / **Line** / **Flat**):
+  - **Card** shows folders and `.cbz` archives as 2×2 preview collages with item counts.
+  - **Line** unfolds folders inline under chronological date / folder headers.
+  - **Flat** recursively collects all photos and videos across subfolders into one continuous thumbnail grid.
 - Date timelines from EXIF `DateTimeOriginal` (fast header parsing + persistent cache), a floating
   timeline date pill while scrubbing the scrollbar, and a persistent LRU-pruned disk thumbnail cache.
 - Favorites (`♥`), live inline search (`Ctrl+F`), and multi-select batch mode
@@ -66,6 +68,7 @@ an account or sends telemetry.
 
 ### Lightbox & Kujira PhotoEngine
 - Smooth wheel & **touch pinch-to-zoom** (anchored to cursor or pinch center), touch & mouse pan,
+  **right-click context menu** (favorite, edit, info, rotate, copy, save email copy, print, wallpaper, reveal in folder, move to trash),
   EXIF info popover (`I`), fullscreen crossfade slideshow (`S`), copy to clipboard (`Ctrl+C`),
   print (`Ctrl+P`), save an email-sized copy (1920 px), set desktop wallpaper, and safe move to
   trash (`Del`).
@@ -75,8 +78,8 @@ an account or sends telemetry.
 
 ### Camera, phone & SD card import
 - Auto-detects removable SD drives, native Windows Portable Devices (WPD / MTP / PTP) on Windows,
-  and GVFS mounts on Linux.
-- Streams photos into the gallery grid as they are found, auto-excludes already-imported items, and
+  and auto-mounts newly plugged removable drives & MTP/PTP phones via `udisksctl` / `gio` on Linux (without `sudo`).
+- Streams photos and videos into the gallery grid as they are found, auto-excludes already-imported items, and
   can organize imports into date subfolders (`YYYY-MM-DD`, `YYYY-MM`, `YYYY/YYYY-MM-DD`).
 
 ### Six languages, first-launch auto-detect

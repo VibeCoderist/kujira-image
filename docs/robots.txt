@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://vibecoderist.github.io/kujira-image/sitemap.xml

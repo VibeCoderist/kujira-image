@@ -3,12 +3,110 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kujira Image — a calm photo gallery, comic reader &amp; photo studio</title>
-<meta name="description" content="Kujira Image is a fast, offline photo gallery, .cbz comic reader and lightweight photo studio for Windows and Linux. Free, open source, no account, no telemetry.">
+<title>Kujira Image — Offline Photo &amp; Video Gallery App, Image Viewer &amp; CBZ Reader</title>
+<meta name="description" content="Kujira Image is a fast, free, open-source offline photo and video gallery software, image viewer app, .cbz comic reader, and lightweight photo editor for Windows and Linux. No account, no cloud, no telemetry.">
+<meta name="keywords" content="Kujira Image, image gallery software, photo gallery app, offline photo manager, fast image viewer, video thumbnail gallery, CBZ comic reader, manga reader, photo editor, Windows, Linux, open source, SDL2">
+<meta name="author" content="VibeCoderist">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://vibecoderist.github.io/kujira-image/">
 <meta name="theme-color" content="#0D1520" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#F0F5F9" media="(prefers-color-scheme: light)">
+
+<!-- Open Graph / Social preview -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kujira Image">
+<meta property="og:title" content="Kujira Image — Offline Photo &amp; Video Gallery App, Image Viewer &amp; CBZ Reader">
+<meta property="og:description" content="A fast, calm, 100% offline photo and video gallery software, .cbz comic reader and everyday photo studio for Windows and Linux. Free and open source (MIT).">
+<meta property="og:url" content="https://vibecoderist.github.io/kujira-image/">
+<meta property="og:image" content="https://vibecoderist.github.io/kujira-image/img/gallery.jpg">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="1000">
+<meta property="og:image:alt" content="Kujira Image offline photo and video gallery app in the Dark Ocean theme">
+
+<!-- Twitter / X Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kujira Image — Offline Photo &amp; Video Gallery App &amp; CBZ Reader">
+<meta name="twitter:description" content="Fast, offline photo and video gallery software, image viewer, .cbz comic reader and lightweight photo editor for Windows and Linux.">
+<meta name="twitter:image" content="https://vibecoderist.github.io/kujira-image/img/gallery.jpg">
+<meta name="twitter:image:alt" content="Kujira Image photo and video gallery screenshot">
+
 <link rel="icon" href="img/kujira.png" type="image/png">
 <link rel="stylesheet" href="style.css">
+
+<!-- Structured Data (SoftwareApplication + FAQPage) -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Kujira Image",
+      "alternateName": ["Kujira Image Gallery", "Kujira Photo Gallery App"],
+      "description": "Fast, completely offline photo and video gallery software, image viewer app, .cbz comic reader, and non-destructive photo studio for Windows and Linux.",
+      "url": "https://vibecoderist.github.io/kujira-image/",
+      "downloadUrl": "https://github.com/VibeCoderist/kujira-image/releases/latest",
+      "installUrl": "https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-setup.exe",
+      "softwareVersion": "0.3.4",
+      "applicationCategory": "MultimediaApplication",
+      "applicationSubCategory": "Photo Gallery, Image Viewer, Comic Reader",
+      "operatingSystem": ["Windows 10", "Windows 11", "Linux"],
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "screenshot": [
+        "https://vibecoderist.github.io/kujira-image/img/gallery.jpg",
+        "https://vibecoderist.github.io/kujira-image/img/lightbox.jpg",
+        "https://vibecoderist.github.io/kujira-image/img/reader-vertical.jpg",
+        "https://vibecoderist.github.io/kujira-image/img/reader-horizontal.jpg"
+      ],
+      "sameAs": "https://github.com/VibeCoderist/kujira-image",
+      "featureList": [
+        "Offline photo and video gallery with cached thumbnails",
+        "Card, Line, and Flat recursive folder views",
+        "EXIF date timelines, favorites, live search, and batch actions",
+        "CBZ and ZIP comic and manga strip reader with vertical, horizontal, and right-to-left modes",
+        "Lightbox image viewer with touch pinch-to-zoom, slideshow, and right-click context menu",
+        "Non-destructive photo editor with auto-enhance, crop, presets, and email-sized copies",
+        "Camera, phone (MTP/PTP/WPD), and SD card photo and video import"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is Kujira Image?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Kujira Image is a free, open-source offline photo and video gallery app, image viewer software, .cbz comic reader, and lightweight photo editor built in C++20 and SDL2 for Windows and Linux."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Kujira Image support videos and camera/phone import?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Kujira Image lists videos alongside photos with cached thumbnails (MP4, MOV, MKV, WebM, AVI, and more), opens videos in your default player, and imports both photos and videos from cameras, SD cards, and Android/iOS phones via Windows WPD and Linux GVFS/udisks."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Kujira Image require an account, cloud storage, or admin rights?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Kujira Image is 100% offline with zero telemetry, no account, and no cloud sync. The Windows installer is per-user (no admin rights needed), and portable builds are available for both Windows and Linux."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
+
 <script>
   // Apply the saved theme (or the OS preference) before first paint.
   try {
@@ -27,10 +125,12 @@
 
 <header class="site-header">
   <a class="brand" href="#top" aria-label="Kujira Image home">
-    <img src="img/kujira.png" alt="" width="32" height="32">
+    <img src="img/kujira.png" alt="Kujira Image whale fluke icon" width="32" height="32">
     <span>Kujira Image</span>
   </a>
   <nav class="site-nav" aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#faq">FAQ</a>
     <a href="https://github.com/VibeCoderist/kujira-image">GitHub</a>
     <a href="https://github.com/VibeCoderist/kujira-image/releases">Releases</a>
     <button id="theme-toggle" type="button" aria-label="Switch colour theme" title="Switch colour theme">
@@ -48,12 +148,12 @@
 <main>
 
   <section class="hero">
-    <p class="eyebrow">v0.3.4 beta · Windows &amp; Linux · MIT</p>
-    <h1>A calm place for your photos and comics.</h1>
+    <p class="eyebrow">v0.3.4 beta · Windows &amp; Linux · MIT Open Source</p>
+    <h1>Kujira Image — a calm photo &amp; video gallery app.</h1>
     <p class="lede">
-      A fast, completely offline photo gallery, <code>.cbz</code> comic reader and
-      everyday photo studio. No account, no cloud, no telemetry — just your files,
-      at home on any Windows or Linux desktop.
+      Fast, completely offline image gallery software, video thumbnail browser,
+      <code>.cbz</code> comic reader, and everyday photo studio. No account, no cloud,
+      no telemetry — just your files, at home on any Windows or Linux desktop.
     </p>
 
     <div class="downloads" id="downloads">
@@ -79,56 +179,76 @@
     </p>
   </section>
 
-  <section class="preview" aria-label="Screenshot of Kujira Image">
+  <section class="preview" aria-label="Screenshot of Kujira Image gallery">
     <figure class="frame">
       <img src="img/gallery.jpg" width="1600" height="1000"
-           alt="Kujira Image showing a photo gallery of whale pictures in the Dark Ocean theme">
-      <figcaption>Your whole library, calm and quick — date timelines, favourites, search and camera import.</figcaption>
+           alt="Kujira Image desktop photo gallery software showing whale photos in the Dark Ocean theme">
+      <figcaption>Your whole photo &amp; video library, calm and quick — Card, Line, or Flat folder views, date timelines, favourites, search, and phone/camera import.</figcaption>
     </figure>
   </section>
 
-  <section class="screens" aria-label="Reader modes">
+  <section class="screens" aria-label="Comic and strip reader modes">
     <figure class="frame">
       <img src="img/reader-vertical.jpg" width="1600" height="1000" loading="lazy"
-           alt="Kujira Image reader in vertical mode showing two photos stacked one above the other">
+           alt="Kujira Image vertical CBZ comic and photo reader showing stacked pages">
       <figcaption>Vertical reader — flip through a photo folder or a comic chapter like a calm feed.</figcaption>
     </figure>
     <figure class="frame">
       <img src="img/reader-horizontal.jpg" width="1600" height="1000" loading="lazy"
-           alt="Kujira Image reader in horizontal mode showing two photos side by side">
+           alt="Kujira Image horizontal manga and comic reader showing pages side by side">
       <figcaption>Horizontal reader — pages side by side, with manga right-to-left and auto-resume.</figcaption>
     </figure>
   </section>
 
-  <section class="preview" aria-label="Lightbox">
+  <section class="preview" aria-label="Lightbox single image viewer and editor">
     <figure class="frame">
       <img src="img/lightbox.jpg" width="1600" height="1000" loading="lazy"
-           alt="A whale photo shown full size in the Kujira lightbox">
-      <figcaption>Lightbox with wheel &amp; touch pinch-to-zoom, EXIF info, slideshow and the non-destructive edit studio.</figcaption>
+           alt="Kujira Image lightbox single-photo viewer displaying a whale picture with edit studio">
+      <figcaption>Lightbox with wheel &amp; touch pinch-to-zoom, right-click menu, EXIF info, slideshow, and the non-destructive edit studio.</figcaption>
     </figure>
   </section>
 
-  <section class="highlights" aria-label="Highlights">
+  <section class="highlights" id="features" aria-label="Key features of Kujira Image">
     <article class="card">
-      <h2>Calm photo gallery</h2>
-      <p>Instant scrolling, date timelines from EXIF, favourites, live search and batch copy, favourite or trash.</p>
+      <h2>Calm photo &amp; video gallery</h2>
+      <p>Smooth VSync scrolling, cached video thumbnails, Card / Line / Flat folder views, EXIF date timelines, favourites, live search, and batch copy or trash.</p>
     </article>
     <article class="card">
       <h2>Comic &amp; <code>.cbz</code> reader</h2>
-      <p>Vertical, horizontal and manga right-to-left modes, chapter navigation, page-anchored zoom and auto-resume.</p>
+      <p>Vertical, horizontal, and manga right-to-left modes, chapter navigation, page-anchored zoom, middle-click autoscroll, and auto-resume.</p>
     </article>
     <article class="card">
       <h2>Lightweight photo studio</h2>
-      <p>Non-destructive edits: auto-enhance, crop, straighten, presets, sharpen, vignette and email-sized copies.</p>
+      <p>Non-destructive edits: auto-enhance, crop, straighten, presets, sharpen, vignette, email-sized copies, and right-click quick actions.</p>
     </article>
     <article class="card">
-      <h2>Native &amp; private</h2>
-      <p>About 3&nbsp;MB, written in C++20 with SDL2. Six languages, camera/SD import, zero telemetry.</p>
+      <h2>Native, fast &amp; private</h2>
+      <p>Built in C++20 with SDL2. Six languages, auto-detecting phone/camera/SD import on Windows &amp; Linux, and zero telemetry.</p>
     </article>
   </section>
 
+  <section class="faq" id="faq" aria-label="Frequently asked questions">
+    <h2>Frequently asked questions</h2>
+    <details>
+      <summary>What file formats does Kujira Image support?</summary>
+      <p>Kujira Image views JPG, PNG, WebP, BMP, GIF, and TIFF photos; generates cached thumbnails for MP4, MOV, MKV, WebM, AVI, M4V, WMV, and 3GP videos (opening them in your default player); and reads <code>.cbz</code> and <code>.zip</code> comic archives.</p>
+    </details>
+    <details>
+      <summary>How do Card, Line, and Flat folder views work?</summary>
+      <p><strong>Card</strong> shows each subfolder as a 2×2 preview card. <strong>Line</strong> unfolds subfolders inline under chronological date or folder headers. <strong>Flat</strong> gathers every photo and video recursively across nested folders into one continuous thumbnail grid.</p>
+    </details>
+    <details>
+      <summary>How does camera, phone, and SD card import work?</summary>
+      <p>Plug in an SD card, digital camera, or smartphone after launching Kujira Image. On Windows it uses native WPD (MTP/PTP) and removable drives; on Linux it auto-mounts newly connected drives and MTP/PTP phones via udisks and GVFS without needing sudo, skips duplicates, and can sort imports into <code>YYYY-MM-DD</code> folders.</p>
+    </details>
+    <details>
+      <summary>Is Kujira Image really offline and free?</summary>
+      <p>Yes. Kujira Image is MIT-licensed open-source software with no accounts, no cloud uploads, no ads, and no analytics.</p>
+    </details>
+  </section>
+
   <section class="snap-note" id="snap">
-    <h2>Prefer Snap?</h2>
+    <h2>Prefer Snap on Ubuntu?</h2>
     <p>
       On Ubuntu 24.04 or newer you can also install the snap package:
       <a class="mono" href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.4_amd64.snap">kujira-image_0.3.4_amd64.snap</a>

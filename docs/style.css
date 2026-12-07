@@ -307,6 +307,55 @@ h1 {
 }
 .card code { color: var(--text); }
 
+/* ---------- FAQ ---------- */
+
+.faq {
+  margin-bottom: 48px;
+}
+.faq h2 {
+  margin: 0 0 16px;
+  font-size: 1.12rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.faq details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  padding: 16px 20px;
+  margin-bottom: 10px;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.faq details:hover,
+.faq details[open] {
+  border-color: var(--accent);
+}
+.faq summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.96rem;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after {
+  content: "+";
+  color: var(--accent);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+.faq details[open] summary::after { content: "−"; }
+.faq details p {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.65;
+}
+.faq details code { color: var(--text); }
+
 /* ---------- Snap ---------- */
 
 .snap-note {
