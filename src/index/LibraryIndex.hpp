@@ -27,6 +27,14 @@ public:
         const std::vector<std::filesystem::path>& roots,
         SortMode sort_mode);
 
+    // Flat gallery mode: recursively collects all media across subfolders into a single
+    // continuous thumbnail grid with no folder cards or section header lines.
+    static std::vector<GalleryItem> scan_directory_flat(const std::filesystem::path& dir,
+                                                        SortMode sort_mode);
+    static std::vector<GalleryItem> scan_roots_flat(
+        const std::vector<std::filesystem::path>& roots,
+        SortMode sort_mode);
+
     // Builds sorted GalleryItems from an explicit list of image paths (e.g. Favorites view).
     static std::vector<GalleryItem> scan_file_list(const std::vector<std::filesystem::path>& files,
                                                    SortMode sort_mode);

@@ -83,7 +83,7 @@ void test_settings_roundtrip() {
     s.theme = ThemeMode::LightSeaMist;
     s.sort_mode = SortMode::Date;
     s.language = "nb";
-    s.expand_folders = true;
+    s.folder_mode = FolderDisplayMode::Flat;
     s.frameless_gallery_tiles = true;
     s.thumb_size = 280;
     s.strip_zoom = 1.45f;
@@ -110,7 +110,7 @@ void test_settings_roundtrip() {
     CHECK(loaded.theme == ThemeMode::LightSeaMist);
     CHECK(loaded.sort_mode == SortMode::Date);
     CHECK(loaded.language == "nb");
-    CHECK(loaded.expand_folders == true);
+    CHECK(loaded.folder_mode == FolderDisplayMode::Flat);
     CHECK(loaded.frameless_gallery_tiles == true);
     CHECK(loaded.thumb_size == 280);
     CHECK(std::abs(loaded.strip_zoom - 1.45f) < 0.01f);
@@ -1515,6 +1515,52 @@ void test_video_listing_and_import() {
     std::printf("[PASS] test_video_listing_and_import\n");
 }
 
+void test_flat_folder_scan() {
+    std::error_code ec;
+    fs::path tmp_root = fs::temp_directory_path() / "kujira_test_flat_scan";
+    fs::remove_all(tmp_root, ec);
+    fs::create_directories(tmp_root / "trip_a", ec);
+    fs::create_directories(tmp_root / "trip_b" / "nested", ec);
+
+    SurfacePtr surf(SDL_CreateRGBSurfaceWithFormat(0, 16, 16, 32, SDL_PIXELFORMAT_RGBA32));
+    CHECK(surf != nullptr);
+    SDL_FillRect(surf.get(), nullptr, SDL_MapRGBA(surf->format, 90, 180, 220, 255));
+    CHECK(image_ops::save_surface(surf.get(), tmp_root / "a_root.png"));
+
+    auto write_dummy_video = [](const fs::path& p) {
+        std::ofstream out(p, std::ios::binary | std::ios::trunc);
+        const char data[] = "dummy-video-bytes";
+        out.write(data, sizeof(data));
+    };
+    write_dummy_video(tmp_root / "trip_a" / "b_clip.mp4");
+    write_dummy_video(tmp_root / "trip_b" / "nested" / "c_clip.mkv");
+
+    auto flat = LibraryIndex::scan_directory_flat(tmp_root, SortMode::Name);
+    CHECK(flat.size() == 3);
+    if (flat.size() == 3) {
+        CHECK(flat[0].kind == ItemKind::Image && flat[0].name == "a_root.png");
+        CHECK(flat[1].kind == ItemKind::Video && flat[1].name == "b_clip.mp4");
+        CHECK(flat[2].kind == ItemKind::Video && flat[2].name == "c_clip.mkv");
+        for (const auto& item : flat) {
+            CHECK(item.section_header.empty());
+            CHECK(item.kind != ItemKind::Directory);
+        }
+    }
+
+    // Legacy settings migration: expand_folders = true without folder_mode loads as Line
+    fs::path legacy_ini = tmp_root / "legacy.ini";
+    {
+        std::ofstream out(legacy_ini, std::ios::trunc);
+        out << "[general]\nexpand_folders = true\n";
+    }
+    Settings legacy_s;
+    CHECK(legacy_s.load(legacy_ini));
+    CHECK(legacy_s.folder_mode == FolderDisplayMode::Line);
+
+    fs::remove_all(tmp_root, ec);
+    std::printf("[PASS] test_flat_folder_scan\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1541,6 +1587,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_expanded_date_interleaving();
     test_delete_restore_thumb_and_lightbox_sync();
     test_video_listing_and_import();
+    test_flat_folder_scan();
 
     fixtures::cleanup();
 

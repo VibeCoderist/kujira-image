@@ -12,6 +12,7 @@ btn.sort_name = Name
 btn.sort_date = Datum
 btn.folders_card = Ordner: Karte
 btn.folders_line = Ordner: Linie
+btn.folders_flat = Ordner: Flach
 btn.strip = Comic
 btn.flow_vertical = Vertikal
 btn.flow_horizontal = Horizontal
@@ -127,6 +128,7 @@ strip.loading_page = Lade Seite {0}...
 strip.empty = Keine lesbaren Seiten im Archiv gefunden.
 
 toast.folders_line = Ordner durch Trennlinien gegliedert
+toast.folders_flat = Alle Vorschaubilder flach über Ordner angezeigt
 toast.comic_vertical = Comic-Ansicht: Vertikal
 toast.comic_horizontal = Comic-Ansicht: Horizontal
 toast.comic_rtl = Comic-Ansicht: Manga (rechts nach links)

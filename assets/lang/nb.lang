@@ -12,6 +12,7 @@ btn.sort_name = Navn
 btn.sort_date = Dato
 btn.folders_card = Mapper: Kort
 btn.folders_line = Mapper: Linje
+btn.folders_flat = Mapper: Flatt
 btn.strip = Tegneserie
 btn.flow_vertical = Vertikal
 btn.flow_horizontal = Horisontal
@@ -127,6 +128,7 @@ strip.loading_page = Laster side {0}...
 strip.empty = Ingen lesbare sider funnet i arkivet.
 
 toast.folders_line = Mapper adskilt med dato-/mappelinjer
+toast.folders_flat = Alle miniatyrbilder vist flatt på tvers av mapper
 toast.comic_vertical = Tegneserievisning: Vertikal
 toast.comic_horizontal = Tegneserievisning: Horisontal
 toast.comic_rtl = Tegneserievisning: Manga (høyre til venstre)

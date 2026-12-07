@@ -164,8 +164,7 @@ void TopBar::apply_language() {
                                    : tr("btn.flow_horizontal"));
     btn_reader_margin_.set_label(tr_fmt("btn.gap", std::to_string(reader_page_margin_)));
     btn_sort_.set_label(sort_mode_ == SortMode::Date ? tr("btn.sort_date") : tr("btn.sort_name"));
-    btn_expand_folders_.set_label(btn_expand_folders_.active() ? tr("btn.folders_line")
-                                                               : tr("btn.folders_card"));
+    set_folder_mode(folder_mode_);
     btn_root_switcher_.set_label(active_root_label());
     if (!devices_.empty()) {
         btn_device_import_.set_label(
@@ -367,9 +366,16 @@ void TopBar::set_sort_mode(SortMode sort) {
     btn_sort_.set_label(sort == SortMode::Date ? tr("btn.sort_date") : tr("btn.sort_name"));
 }
 
-void TopBar::set_expand_folders(bool expanded) {
-    btn_expand_folders_.set_active(expanded);
-    btn_expand_folders_.set_label(expanded ? tr("btn.folders_line") : tr("btn.folders_card"));
+void TopBar::set_folder_mode(FolderDisplayMode mode) {
+    folder_mode_ = mode;
+    btn_expand_folders_.set_active(mode != FolderDisplayMode::Card);
+    if (mode == FolderDisplayMode::Line) {
+        btn_expand_folders_.set_label(tr("btn.folders_line"));
+    } else if (mode == FolderDisplayMode::Flat) {
+        btn_expand_folders_.set_label(tr("btn.folders_flat"));
+    } else {
+        btn_expand_folders_.set_label(tr("btn.folders_card"));
+    }
 }
 
 void TopBar::set_thumb_size(int px) {

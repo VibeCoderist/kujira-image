@@ -795,6 +795,89 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
     return result;
 }
 
+std::vector<GalleryItem> LibraryIndex::scan_directory_flat(const fs::path& dir,
+                                                           SortMode sort_mode) {
+    return scan_roots_flat({dir}, sort_mode);
+}
+
+std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::path>& roots,
+                                                       SortMode sort_mode) {
+    static constexpr int kMaxFlatDepth = 8;
+    std::vector<GalleryItem> items;
+    std::unordered_set<std::string> seen_dirs;
+    std::unordered_set<std::string> seen_files;
+
+    struct Frame {
+        fs::path dir;
+        int depth = 0;
+    };
+    std::vector<Frame> stack;
+    std::error_code ec;
+
+    for (auto it = roots.rbegin(); it != roots.rend(); ++it) {
+        if (!fs::exists(*it, ec) || !fs::is_directory(*it, ec)) continue;
+        stack.push_back(Frame{*it, 0});
+    }
+
+    while (!stack.empty()) {
+        Frame cur = std::move(stack.back());
+        stack.pop_back();
+
+        ec.clear();
+        fs::path dcanon = fs::weakly_canonical(cur.dir, ec);
+        std::string dkey = ec ? path_generic_utf8(cur.dir) : path_generic_utf8(dcanon);
+        if (!seen_dirs.insert(dkey).second) continue;
+
+        ec.clear();
+        fs::directory_iterator it(cur.dir, fs::directory_options::skip_permission_denied, ec);
+        if (ec) continue;
+
+        std::vector<fs::path> subdirs;
+        for (; it != fs::directory_iterator(); ) {
+            const fs::path p = it->path();
+            const std::string fname = path_filename_utf8(p);
+            if (!is_hidden_name(fname)) {
+                std::error_code eec;
+                if (it->is_regular_file(eec) && !eec) {
+                    if (is_supported_media_extension(p) || is_supported_archive_extension(p)) {
+                        std::error_code cec;
+                        fs::path fcanon = fs::weakly_canonical(p, cec);
+                        std::string fkey = cec ? path_generic_utf8(p) : path_generic_utf8(fcanon);
+                        if (seen_files.insert(fkey).second) {
+                            if (is_supported_media_extension(p)) {
+                                items.push_back(make_image_item(p, it->file_size(eec),
+                                                                sort_mode == SortMode::Date, false,
+                                                                entry_mtime_seconds(*it)));
+                            } else if (auto ar = make_archive_item(p, it->file_size(eec),
+                                                                   entry_mtime_seconds(*it))) {
+                                items.push_back(std::move(*ar));
+                            }
+                        }
+                    }
+                } else {
+                    eec.clear();
+                    if (cur.depth < kMaxFlatDepth && it->is_directory(eec) && !eec &&
+                        !is_ignored_nested_dir(fname)) {
+                        subdirs.push_back(p);
+                    }
+                }
+            }
+
+            std::error_code inc_ec;
+            it.increment(inc_ec);
+            if (inc_ec) break;
+        }
+
+        for (auto sit = subdirs.rbegin(); sit != subdirs.rend(); ++sit) {
+            stack.push_back(Frame{std::move(*sit), cur.depth + 1});
+        }
+    }
+
+    ExifDateCache::instance().flush();
+    sort_items(items, sort_mode);
+    return items;
+}
+
 std::vector<GalleryItem> LibraryIndex::scan_file_list(const std::vector<fs::path>& files,
                                                       SortMode sort_mode) {
     std::vector<GalleryItem> items;

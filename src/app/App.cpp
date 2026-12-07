@@ -308,11 +308,22 @@ void App::wire_callbacks() {
     };
 
     cb.on_toggle_expand_folders = [this]() {
-        settings_.expand_folders = !settings_.expand_folders;
+        if (settings_.folder_mode == FolderDisplayMode::Card) {
+            settings_.folder_mode = FolderDisplayMode::Line;
+        } else if (settings_.folder_mode == FolderDisplayMode::Line) {
+            settings_.folder_mode = FolderDisplayMode::Flat;
+        } else {
+            settings_.folder_mode = FolderDisplayMode::Card;
+        }
         settings_.save(Settings::default_file_path());
         reload_gallery(true);
-        show_toast(settings_.expand_folders ? tr("toast.folders_line") : tr("toast.folders_card"),
-                   2.2);
+        if (settings_.folder_mode == FolderDisplayMode::Line) {
+            show_toast(tr("toast.folders_line"), 2.2);
+        } else if (settings_.folder_mode == FolderDisplayMode::Flat) {
+            show_toast(tr("toast.folders_flat"), 2.2);
+        } else {
+            show_toast(tr("toast.folders_card"), 2.2);
+        }
     };
 
     cb.on_select_language = [this](const std::string& code) {
@@ -869,18 +880,21 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     monitor_.set_extra_dir(current_subdir_);
 
     const int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
-    const bool use_expanded =
-        settings_.expand_folders && !(current_subdir_.empty() && active_root == -3);
-    const bool group_by_date = (!use_expanded && settings_.sort_mode == SortMode::Date);
+    const bool is_favorites = (current_subdir_.empty() && active_root == -3);
+    const FolderDisplayMode folder_mode =
+        is_favorites ? FolderDisplayMode::Card : settings_.folder_mode;
+    const bool use_expanded = (folder_mode == FolderDisplayMode::Line);
+    const bool use_flat = (folder_mode == FolderDisplayMode::Flat);
+    const bool group_by_date =
+        (folder_mode == FolderDisplayMode::Card && settings_.sort_mode == SortMode::Date);
     const SortMode sort_mode = settings_.sort_mode;
     const fs::path subdir = current_subdir_;
     const std::vector<fs::path> roots = effective_roots();
-    const bool is_favorites = (subdir.empty() && active_root == -3);
 
-    // Cache recent scans so toggling Cards <-> Lines, Name <-> Date, or going Back is instant!
+    // Cache recent scans so toggling Card <-> Line <-> Flat, Name <-> Date, or going Back is instant!
     std::string cache_key;
     if (!is_favorites) {
-        cache_key = (use_expanded ? "E|" : "C|");
+        cache_key = use_expanded ? "E|" : (use_flat ? "F|" : "C|");
         cache_key += (sort_mode == SortMode::Date ? "D|" : "N|");
         if (!subdir.empty()) {
             cache_key += "S:" + path_generic_utf8(subdir);
@@ -922,7 +936,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     sync_topbar();
 
     bg_pool_.enqueue(100, 0, [job, subdir, roots, fav_files = std::move(fav_files),
-                              is_favorites, use_expanded, sort_mode]() {
+                              is_favorites, folder_mode, sort_mode]() {
         if (job->cancel.load(std::memory_order_acquire)) {
             job->finished.store(true, std::memory_order_release);
             return;
@@ -931,13 +945,17 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         if (subdir.empty()) {
             if (is_favorites) {
                 items = LibraryIndex::scan_file_list(fav_files, sort_mode);
-            } else if (use_expanded) {
+            } else if (folder_mode == FolderDisplayMode::Line) {
                 items = LibraryIndex::scan_roots_expanded(roots, sort_mode);
+            } else if (folder_mode == FolderDisplayMode::Flat) {
+                items = LibraryIndex::scan_roots_flat(roots, sort_mode);
             } else {
                 items = LibraryIndex::scan_roots(roots, sort_mode);
             }
-        } else if (use_expanded) {
+        } else if (folder_mode == FolderDisplayMode::Line) {
             items = LibraryIndex::scan_directory_expanded(subdir, sort_mode);
+        } else if (folder_mode == FolderDisplayMode::Flat) {
+            items = LibraryIndex::scan_directory_flat(subdir, sort_mode);
         } else {
             items = LibraryIndex::scan_directory(subdir, sort_mode);
         }
@@ -976,7 +994,7 @@ void App::queue_background_thumbnails() {
 void App::sync_topbar() {
     topbar_.set_theme_mode(settings_.theme);
     topbar_.set_sort_mode(settings_.sort_mode);
-    topbar_.set_expand_folders(settings_.expand_folders);
+    topbar_.set_folder_mode(settings_.folder_mode);
     topbar_.set_thumb_size(settings_.thumb_size);
     topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
     topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,

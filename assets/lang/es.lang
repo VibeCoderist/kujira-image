@@ -12,6 +12,7 @@ btn.sort_name = Nombre
 btn.sort_date = Fecha
 btn.folders_card = Carpetas: Tarjeta
 btn.folders_line = Carpetas: Línea
+btn.folders_flat = Carpetas: Plano
 btn.strip = Cómic
 btn.flow_vertical = Vertical
 btn.flow_horizontal = Horizontal
@@ -127,6 +128,7 @@ strip.loading_page = Cargando página {0}...
 strip.empty = No se encontraron páginas legibles en este archivo.
 
 toast.folders_line = Carpetas separadas por líneas de fecha
+toast.folders_flat = Todas las miniaturas mostradas de forma plana
 toast.comic_vertical = Vista de cómic: Vertical
 toast.comic_horizontal = Vista de cómic: Horizontal
 toast.comic_rtl = Vista de cómic: Manga (derecha a izquierda)

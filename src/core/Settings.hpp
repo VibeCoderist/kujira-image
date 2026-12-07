@@ -12,7 +12,7 @@ struct Settings {
     ThemeMode theme = ThemeMode::DarkOcean;
     SortMode sort_mode = SortMode::Name;
     std::string language = "en"; // Language code matching lang/<code>.lang
-    bool expand_folders = false; // Show subfolders expanded inline with date/folder line separators
+    FolderDisplayMode folder_mode = FolderDisplayMode::Card; // Card (2x2), Line (headers), or Flat (recursive grid)
     bool frameless_gallery_tiles = false; // Render gallery images without surrounding rounded card boxes and tighter spacing
     int thumb_size = 220; // Pixels per tile cell width/height (preserved)
     float strip_zoom = 1.0f; // Strip/comic reader zoom level (preserved)

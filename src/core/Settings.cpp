@@ -76,6 +76,7 @@ bool Settings::load(const fs::path& file_path) {
     if (!in) return false;
 
     std::vector<fs::path> loaded_dirs;
+    bool saw_folder_mode = false;
     std::string line;
     while (std::getline(in, line)) {
         line = trim(line);
@@ -94,8 +95,17 @@ bool Settings::load(const fs::path& file_path) {
             sort_mode = (val == "date") ? SortMode::Date : SortMode::Name;
         } else if (key == "language" && !val.empty()) {
             language = val;
+        } else if (key == "folder_mode") {
+            saw_folder_mode = true;
+            if (val == "line" || val == "1") folder_mode = FolderDisplayMode::Line;
+            else if (val == "flat" || val == "2") folder_mode = FolderDisplayMode::Flat;
+            else folder_mode = FolderDisplayMode::Card;
         } else if (key == "expand_folders") {
-            expand_folders = (val == "true" || val == "1" || val == "yes");
+            if (!saw_folder_mode) {
+                folder_mode = (val == "true" || val == "1" || val == "yes")
+                                  ? FolderDisplayMode::Line
+                                  : FolderDisplayMode::Card;
+            }
         } else if (key == "frameless_gallery_tiles") {
             frameless_gallery_tiles = (val == "true" || val == "1" || val == "yes");
         } else if (key == "thumb_size") {
@@ -163,7 +173,11 @@ bool Settings::save(const fs::path& file_path) const {
     out << "theme = " << (theme == ThemeMode::LightSeaMist ? "light" : "dark") << "\n";
     out << "sort = " << (sort_mode == SortMode::Date ? "date" : "name") << "\n";
     out << "language = " << language << "\n";
-    out << "expand_folders = " << (expand_folders ? "true" : "false") << "\n";
+    const char* fm_str = "card";
+    if (folder_mode == FolderDisplayMode::Line) fm_str = "line";
+    else if (folder_mode == FolderDisplayMode::Flat) fm_str = "flat";
+    out << "folder_mode = " << fm_str << "\n";
+    out << "expand_folders = " << (folder_mode == FolderDisplayMode::Line ? "true" : "false") << "\n";
     out << "frameless_gallery_tiles = " << (frameless_gallery_tiles ? "true" : "false") << "\n";
     out << "thumb_size = " << thumb_size << "\n";
     out << "strip_zoom = " << strip_zoom << "\n";

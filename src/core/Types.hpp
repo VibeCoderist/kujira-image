@@ -58,6 +58,12 @@ enum class SortMode {
     Date,
 };
 
+enum class FolderDisplayMode {
+    Card = 0,
+    Line = 1,
+    Flat = 2,
+};
+
 enum class StripDirection {
     Vertical,
     Horizontal,

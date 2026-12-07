@@ -47,6 +47,7 @@ void I18n::load_builtin_english() {
         {"btn.sort_date", "Date"},
         {"btn.folders_card", "Folders: Card"},
         {"btn.folders_line", "Folders: Line"},
+        {"btn.folders_flat", "Folders: Flat"},
         {"btn.strip", "Comic"},
         {"btn.flow_vertical", "Vertical"},
         {"btn.flow_horizontal", "Horizontal"},
@@ -167,6 +168,7 @@ void I18n::load_builtin_english() {
 
         // Toasts
         {"toast.folders_line", "Folders separated by date/folder lines"},
+        {"toast.folders_flat", "All thumbnails shown flat across folders"},
         {"toast.comic_vertical", "Comic view: Vertical"},
         {"toast.comic_horizontal", "Comic view: Horizontal"},
         {"toast.comic_rtl", "Comic view: Manga (Right-to-Left)"},

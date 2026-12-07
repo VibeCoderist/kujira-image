@@ -12,6 +12,7 @@ btn.sort_name = Nom
 btn.sort_date = Date
 btn.folders_card = Dossiers: Carte
 btn.folders_line = Dossiers: Ligne
+btn.folders_flat = Dossiers: Plat
 btn.strip = BD
 btn.flow_vertical = Vertical
 btn.flow_horizontal = Horizontal
@@ -127,6 +128,7 @@ strip.loading_page = Chargement page {0}...
 strip.empty = Aucune page lisible trouvée dans cette archive.
 
 toast.folders_line = Dossiers séparés par lignes de date
+toast.folders_flat = Toutes les miniatures affichées à plat sans dossiers
 toast.comic_vertical = Lecture BD : Verticale
 toast.comic_horizontal = Lecture BD : Horizontale
 toast.comic_rtl = Lecture BD : Manga (droite à gauche)

@@ -116,7 +116,7 @@ public:
     void set_mode(TopBarMode mode);
     void set_theme_mode(ThemeMode theme);
     void set_sort_mode(SortMode sort);
-    void set_expand_folders(bool expanded);
+    void set_folder_mode(FolderDisplayMode mode);
     void set_gallery_has_images(bool has_images) noexcept { gallery_has_images_ = has_images; }
     void set_thumb_size(int px);
     void set_title(std::string title, std::string subtitle = {});
@@ -222,6 +222,7 @@ private:
     TopBarMode mode_ = TopBarMode::GalleryRoot;
     ThemeMode theme_mode_ = ThemeMode::DarkOcean;
     SortMode sort_mode_ = SortMode::Name;
+    FolderDisplayMode folder_mode_ = FolderDisplayMode::Card;
 
     std::string title_;
     std::string subtitle_;
