@@ -1,7 +1,7 @@
 name: kujira-image
 title: Kujira Image
 base: core24
-version: '0.3.5'
+version: '0.3.6'
 summary: Calm offline photo gallery, comic reader and photo studio
 description: |
   Kujira Image is a fast, calm, 100% offline photo gallery, .cbz comic reader and

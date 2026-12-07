@@ -12,7 +12,7 @@ ocean / whale theme.
 | Windows 64-bit portable | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
 | Linux 64-bit portable `.zip` | [`KujiraImage-linux-x86_64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.zip) |
 | Linux 64-bit portable `.tar.gz` | [`KujiraImage-linux-x86_64.tar.gz`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz) |
-| Linux (Snap, Ubuntu 24.04+) | [`kujira-image_0.3.5_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.5_amd64.snap) |
+| Linux (Snap, Ubuntu 24.04+) | [`kujira-image_0.3.6_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.6_amd64.snap) |
 
 The Windows installer is per-user (no administrator rights, easy uninstall from
 “Apps & features”). The portable builds need no installation at all, and nothing ever needs
@@ -126,7 +126,7 @@ Ubuntu 22.04+ and other current distributions without installing SDL2.
 ### Snap
 
 ```bash
-sudo snap install --dangerous kujira-image_0.3.5_amd64.snap
+sudo snap install --dangerous kujira-image_0.3.6_amd64.snap
 ```
 
 The snap targets Ubuntu 24.04+ and uses classic confinement so it can open any photo folder and removable media.
