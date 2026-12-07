@@ -387,7 +387,11 @@ void App::wire_callbacks() {
 
     cb.on_open_strip_reader = [this]() {
         if (!current_subdir_.empty()) {
-            open_folder_as_strip(current_subdir_);
+            if (is_supported_archive_extension(current_subdir_)) {
+                open_archive_as_strip(current_subdir_);
+            } else {
+                open_folder_as_strip(current_subdir_);
+            }
             return;
         }
         // In root gallery view, open the currently visible images as a comic strip
@@ -877,16 +881,19 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
 
     gallery_select_mode_ = false;
     gallery_.set_selection_mode(false);
-    monitor_.set_extra_dir(current_subdir_);
+    const bool subdir_is_archive =
+        !current_subdir_.empty() && is_supported_archive_extension(current_subdir_);
+    monitor_.set_extra_dir(subdir_is_archive ? current_subdir_.parent_path() : current_subdir_);
 
     const int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
     const bool is_favorites = (current_subdir_.empty() && active_root == -3);
     const FolderDisplayMode folder_mode =
-        is_favorites ? FolderDisplayMode::Card : settings_.folder_mode;
+        (is_favorites || subdir_is_archive) ? FolderDisplayMode::Card : settings_.folder_mode;
     const bool use_expanded = (folder_mode == FolderDisplayMode::Line);
     const bool use_flat = (folder_mode == FolderDisplayMode::Flat);
     const bool group_by_date =
-        (folder_mode == FolderDisplayMode::Card && settings_.sort_mode == SortMode::Date);
+        (!subdir_is_archive && folder_mode == FolderDisplayMode::Card &&
+         settings_.sort_mode == SortMode::Date);
     const SortMode sort_mode = settings_.sort_mode;
     const fs::path subdir = current_subdir_;
     const std::vector<fs::path> roots = effective_roots();
@@ -935,7 +942,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     active_gallery_scan_ = job;
     sync_topbar();
 
-    bg_pool_.enqueue(100, 0, [job, subdir, roots, fav_files = std::move(fav_files),
+    bg_pool_.enqueue(100, 0, [job, subdir, subdir_is_archive, roots, fav_files = std::move(fav_files),
                               is_favorites, folder_mode, sort_mode]() {
         if (job->cancel.load(std::memory_order_acquire)) {
             job->finished.store(true, std::memory_order_release);
@@ -952,6 +959,8 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
             } else {
                 items = LibraryIndex::scan_roots(roots, sort_mode);
             }
+        } else if (subdir_is_archive) {
+            items = LibraryIndex::scan_archive(subdir, sort_mode);
         } else if (folder_mode == FolderDisplayMode::Line) {
             items = LibraryIndex::scan_directory_expanded(subdir, sort_mode);
         } else if (folder_mode == FolderDisplayMode::Flat) {
@@ -1003,7 +1012,8 @@ void App::sync_topbar() {
     topbar_.set_remember_light_level(settings_.remember_light_level);
     bool has_imgs = false;
     for (const auto& gi : gallery_.items()) {
-        if (is_media_kind(gi.kind)) {
+        if (is_media_kind(gi.kind) &&
+            !(!gi.previews.empty() && gi.previews[0].is_archive_member())) {
             has_imgs = true;
             break;
         }
@@ -1301,7 +1311,9 @@ void App::open_gallery_item(size_t /*index*/, const GalleryItem& item) {
         size_t start_idx = 0;
         for (const auto& gi : gallery_.items()) {
             if (gi.kind == ItemKind::Image && !gi.previews.empty()) {
-                if (gi.path == item.path) start_idx = imgs.size();
+                if (!item.previews.empty() && gi.previews[0] == item.previews[0]) {
+                    start_idx = imgs.size();
+                }
                 imgs.push_back(gi.previews[0]);
             }
         }
@@ -1313,12 +1325,10 @@ void App::open_gallery_item(size_t /*index*/, const GalleryItem& item) {
         sync_topbar();
     } else if (item.kind == ItemKind::Video) {
         platform::open_with_default_app(item.path);
-    } else if (item.kind == ItemKind::Directory) {
+    } else if (item.kind == ItemKind::Directory || item.kind == ItemKind::Archive) {
         nav_stack_.push_back(NavFrame{current_subdir_, gallery_.scroll_y()});
         current_subdir_ = item.path;
         reload_gallery(true);
-    } else if (item.kind == ItemKind::Archive) {
-        open_archive_as_strip(item.path);
     }
 }
 
@@ -1708,6 +1718,9 @@ void App::toggle_fullscreen() {
     SDL_SetWindowFullscreen(window_, is_fullscreen_ ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     topbar_.set_fullscreen(is_fullscreen_);
     slideshow_idle_sec_ = 0.0;
+    fs_topbar_visible_ = false;
+    fs_topbar_hide_timer_ = 0.0;
+    topbar_.clear_hover();
     if (!is_fullscreen_) {
         set_cursor_visible(true);
         slideshow_chrome_hidden_ = false;
@@ -1811,7 +1824,7 @@ SDL_HitTestResult SDLCALL App::window_hit_test(SDL_Window* win,
 
     // Empty TopBar middle space drags the window (on Windows & Wayland via native OS hit-test;
     // on X11 we handle drag + double-click maximize in-app so double-click is never swallowed)
-    if (!self->use_manual_drag_ && !self->slideshow_chrome_hidden_ &&
+    if (!self->use_manual_drag_ && !self->is_fullscreen_ && self->is_topbar_shown() &&
         self->topbar_.is_draggable_point(x, y)) {
         return SDL_HITTEST_DRAGGABLE;
     }
@@ -1924,6 +1937,7 @@ int App::run() {
                           gallery_scan_active ||
                           (active_prethumb_ != nullptr) ||
                           gallery_settling ||
+                          (is_fullscreen_ && fs_topbar_visible_ && !is_topbar_pinned_in_fullscreen()) ||
                           (view_state_ == ViewState::Lightbox &&
                            (lightbox_.is_loading() || lightbox_.slideshow_waiting())) ||
                           (view_state_ == ViewState::StripReader && strip_reader_.has_pending_pages());
@@ -1995,7 +2009,7 @@ int App::run() {
                                static_cast<float>(out_h) / static_cast<float>(win_h));
         }
         topbar_.layout(win_w, fonts_);
-        const int top_bar_h = slideshow_chrome_hidden_ ? 0 : topbar_.total_height();
+        const int top_bar_h = is_fullscreen_ ? 0 : topbar_.total_height();
         Rect content_vp{0, top_bar_h, win_w, std::max(1, win_h - top_bar_h)};
 
         auto process_event = [&](const SDL_Event& e) {
@@ -2005,8 +2019,14 @@ int App::run() {
                 if (slideshow_chrome_hidden_) {
                     slideshow_chrome_hidden_ = false;
                     set_cursor_visible(true);
-                    content_vp = Rect{0, topbar_.total_height(), win_w,
-                                      std::max(1, win_h - topbar_.total_height())};
+                }
+            }
+            if (is_fullscreen_ && e.type == SDL_MOUSEMOTION) {
+                if (e.motion.y <= 14) {
+                    fs_topbar_visible_ = true;
+                    fs_topbar_hide_timer_ = 0.0;
+                } else if (fs_topbar_visible_ && e.motion.y <= topbar_.total_height() + 18) {
+                    fs_topbar_hide_timer_ = 0.0;
                 }
             }
             if (e.type == SDL_DROPFILE) {
@@ -2035,6 +2055,10 @@ int App::run() {
                 if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
                     e.window.event == SDL_WINDOWEVENT_LEAVE) {
                     topbar_.clear_hover();
+                    if (is_fullscreen_ && !is_topbar_pinned_in_fullscreen()) {
+                        fs_topbar_visible_ = false;
+                        fs_topbar_hide_timer_ = 0.0;
+                    }
                     if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                         gallery_.cancel_autoscroll();
                         strip_reader_.cancel_autoscroll();
@@ -2060,7 +2084,7 @@ int App::run() {
                         settings_.window_height = e.window.data2;
                     }
                     topbar_.layout(e.window.data1, fonts_);
-                    int tbh = slideshow_chrome_hidden_ ? 0 : topbar_.total_height();
+                    int tbh = is_fullscreen_ ? 0 : topbar_.total_height();
                     content_vp = Rect{0, tbh, e.window.data1,
                                       std::max(1, e.window.data2 - tbh)};
                     return;
@@ -2222,7 +2246,7 @@ int App::run() {
             }
 
             // In-app TopBar window drag & double-click maximize/restore (X11 + Windows/Wine)
-            if (use_manual_drag_ && !slideshow_chrome_hidden_) {
+            if (use_manual_drag_ && !is_fullscreen_ && is_topbar_shown()) {
                 if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
                     topbar_.is_draggable_point(e.button.x, e.button.y)) {
                     const uint32_t now_ms = SDL_GetTicks();
@@ -2280,7 +2304,7 @@ int App::run() {
                 }
             }
 
-            if (!slideshow_chrome_hidden_ && topbar_.handle_event(e)) {
+            if (is_topbar_shown() && topbar_.handle_event(e)) {
                 if (e.type == SDL_MOUSEBUTTONDOWN && view_state_ == ViewState::Lightbox) {
                     lightbox_.close_context_menu();
                 }
@@ -2523,6 +2547,28 @@ int App::run() {
         }
         lightbox_.set_chrome_hidden(slideshow_chrome_hidden_);
 
+        // Fullscreen TopBar auto-hide: stays hidden until cursor approaches top edge; hides cleanly
+        // 0.30s after cursor moves away (unless pinned by a dropdown, search bar, edit studio, or drag).
+        if (is_fullscreen_ && fs_topbar_visible_) {
+            if (is_topbar_pinned_in_fullscreen()) {
+                fs_topbar_hide_timer_ = 0.0;
+            } else {
+                int mx = 0, my = 0;
+                uint32_t mbtn = SDL_GetMouseState(&mx, &my);
+                if (my <= topbar_.total_height() + 18 || (mbtn & SDL_BUTTON_LMASK) != 0) {
+                    fs_topbar_hide_timer_ = 0.0;
+                } else {
+                    fs_topbar_hide_timer_ += std::clamp(raw_dt, 0.0, 0.5);
+                    if (fs_topbar_hide_timer_ >= 0.30) {
+                        fs_topbar_visible_ = false;
+                        fs_topbar_hide_timer_ = 0.0;
+                        topbar_.clear_hover();
+                        needs_redraw = true;
+                    }
+                }
+            }
+        }
+
         // Flush debounced slider/zoom settings writes after brief idle
         flush_settings_if_due(std::clamp(raw_dt, 0.0, 0.5), false);
 
@@ -2540,10 +2586,11 @@ int App::run() {
             continue;
         }
 
-        const int render_top_h = slideshow_chrome_hidden_ ? 0 : topbar_.total_height();
+        const bool show_top = is_topbar_shown();
+        const int render_top_h = is_fullscreen_ ? 0 : topbar_.total_height();
         content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
 
-        bool hand = !slideshow_chrome_hidden_ && topbar_.wants_hand_cursor();
+        bool hand = show_top && topbar_.wants_hand_cursor();
         if (!hand) {
             if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
                 hand = gallery_.wants_hand_cursor();
@@ -2597,8 +2644,14 @@ int App::run() {
             strip_reader_.render(renderer_, content_vp, theme, fonts_);
         }
 
-        if (!slideshow_chrome_hidden_) {
+        if (show_top) {
             topbar_.layout(win_w, fonts_);
+            if (is_fullscreen_) {
+                const int bar_h = topbar_.total_height();
+                ui_draw::fill_rect(renderer_, Rect{0, bar_h, win_w, 2}, Color{0, 0, 0, 80});
+                ui_draw::fill_rect(renderer_, Rect{0, bar_h + 2, win_w, 2}, Color{0, 0, 0, 42});
+                ui_draw::fill_rect(renderer_, Rect{0, bar_h + 4, win_w, 2}, Color{0, 0, 0, 18});
+            }
             topbar_.render(renderer_, theme, fonts_);
         }
 

@@ -427,7 +427,8 @@ int GalleryView::hit_test_item(int mx, int my, const Rect& viewport, bool* hit_h
         if (local_idx >= sec.count) return -1;
         size_t idx = sec.start_index + local_idx;
 
-        if (hit_heart && !selection_mode_ && is_media_kind(items_[idx].kind)) {
+        if (hit_heart && !selection_mode_ && is_media_kind(items_[idx].kind) &&
+            !( !items_[idx].previews.empty() && items_[idx].previews[0].is_archive_member() )) {
             Rect card = item_card_rect(idx, gl, viewport);
             if (heart_rect_for_card(card).contains(mx, my)) {
                 *hit_heart = true;
@@ -1237,7 +1238,8 @@ void GalleryView::render(SDL_Renderer* r,
                             fonts.draw_text(r, imp_txt, badge.x + 6, badge.y + (20 - ih) / 2, 11,
                                             theme.text_muted);
                         }
-                    } else if (item.favorite || is_hover) {
+                    } else if ((item.favorite || is_hover) &&
+                               !(!item.previews.empty() && item.previews[0].is_archive_member())) {
                         // Subtle Favorites heart button top-left of image
                         Rect hbox = heart_rect_for_card(card);
                         ui_draw::fill_rounded_rect(
@@ -1301,16 +1303,27 @@ void GalleryView::render(SDL_Renderer* r,
                         }
                     }
 
-                    std::string badge_txt = (item.kind == ItemKind::Archive ? "CBZ " : "") +
-                                            std::to_string(item.item_count);
+                    bool is_zip = false;
+                    if (item.kind == ItemKind::Archive) {
+                        std::string ext = path_to_utf8(item.path.extension());
+                        for (char& ch : ext) {
+                            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        }
+                        is_zip = (ext == ".zip");
+                    }
+                    std::string badge_txt =
+                        (item.kind == ItemKind::Archive ? (is_zip ? "ZIP " : "CBZ ") : "") +
+                        std::to_string(item.item_count);
                     int btw = 0, bth = 0;
                     fonts.measure(badge_txt, 12, btw, bth);
                     int badge_w = 18 + btw + 10;
                     int badge_h = 22;
                     Rect badge{media_box.x + media_box.w - badge_w - 6, media_box.y + 6, badge_w, badge_h};
                     ui_draw::fill_rounded_rect(r, badge, 6, theme.badge_bg);
-                    vector_icons::draw(r,
-                                       item.kind == ItemKind::Archive ? IconKind::BookCbz : IconKind::Folder,
+                    IconKind badge_icon = (item.kind == ItemKind::Archive && !is_zip)
+                                              ? IconKind::BookCbz
+                                              : IconKind::Folder;
+                    vector_icons::draw(r, badge_icon,
                                        Rect{badge.x + 5, badge.y + 4, 13, 13}, theme.accent);
                     fonts.draw_text(r, badge_txt, badge.x + 21, badge.y + (badge_h - bth) / 2, 12,
                                     theme.badge_text);

@@ -35,6 +35,10 @@ public:
         const std::vector<std::filesystem::path>& roots,
         SortMode sort_mode);
 
+    // Scans all images inside a .zip / .cbz archive as GalleryItems (directory-style view).
+    static std::vector<GalleryItem> scan_archive(const std::filesystem::path& archive_path,
+                                                 SortMode sort_mode);
+
     // Builds sorted GalleryItems from an explicit list of image paths (e.g. Favorites view).
     static std::vector<GalleryItem> scan_file_list(const std::vector<std::filesystem::path>& files,
                                                    SortMode sort_mode);

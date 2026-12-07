@@ -91,6 +91,16 @@ private:
     static SDL_HitTestResult SDLCALL window_hit_test(SDL_Window* win,
                                                      const SDL_Point* area,
                                                      void* data);
+    bool is_topbar_pinned_in_fullscreen() const noexcept {
+        return topbar_.dropdown_open() || filter_open_ ||
+               (view_state_ == ViewState::Lightbox && lightbox_.edit_mode()) ||
+               view_state_ == ViewState::Import;
+    }
+    bool is_topbar_shown() const noexcept {
+        if (slideshow_chrome_hidden_) return false;
+        if (!is_fullscreen_) return true;
+        return fs_topbar_visible_ || is_topbar_pinned_in_fullscreen();
+    }
     void mark_settings_dirty();
     void flush_settings_if_due(double dt, bool force = false);
     void show_toast(std::string message, double duration_sec = 3.0);
@@ -139,6 +149,8 @@ private:
     int normal_win_h_ = 820;
     double slideshow_idle_sec_ = 0.0;
     bool slideshow_chrome_hidden_ = false;
+    bool fs_topbar_visible_ = false;
+    double fs_topbar_hide_timer_ = 0.0;
     bool settings_dirty_ = false;
     double settings_save_delay_ = 0.0;
 

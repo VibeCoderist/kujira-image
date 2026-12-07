@@ -878,6 +878,28 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::pat
     return items;
 }
 
+std::vector<GalleryItem> LibraryIndex::scan_archive(const fs::path& archive_path,
+                                                    SortMode /*sort_mode*/) {
+    std::vector<GalleryItem> items;
+    auto imgs = list_archive_images(archive_path);
+    items.reserve(imgs.size());
+    for (auto& mk : imgs) {
+        GalleryItem item;
+        item.kind = ItemKind::Image;
+        auto slash = mk.archive_entry.rfind('/');
+        item.name = (slash == std::string::npos) ? mk.archive_entry
+                                                 : mk.archive_entry.substr(slash + 1);
+        item.path = archive_path;
+        item.mtime = mk.mtime;
+        item.date_taken = mk.mtime;
+        item.file_size = mk.file_size;
+        item.item_count = 1;
+        item.previews.push_back(std::move(mk));
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
 std::vector<GalleryItem> LibraryIndex::scan_file_list(const std::vector<fs::path>& files,
                                                       SortMode sort_mode) {
     std::vector<GalleryItem> items;

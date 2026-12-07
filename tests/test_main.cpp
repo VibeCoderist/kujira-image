@@ -1547,6 +1547,31 @@ void test_flat_folder_scan() {
         }
     }
 
+    // Archives (.zip & .cbz) remain directory-like Archive cards even in Flat view,
+    // and LibraryIndex::scan_archive() opens their pages as gallery items.
+    const fs::path sample_cbz = fixtures::library().root / "archive_sample.cbz";
+    const fs::path sample_zip = tmp_root / "trip_a" / "bundle.zip";
+    if (fs::exists(sample_cbz, ec)) {
+        fs::copy_file(sample_cbz, sample_zip, fs::copy_options::overwrite_existing, ec);
+        CHECK(!ec);
+        auto flat_with_zip = LibraryIndex::scan_directory_flat(tmp_root, SortMode::Name);
+        bool saw_zip_card = false;
+        for (const auto& it : flat_with_zip) {
+            if (it.kind == ItemKind::Archive && it.path == sample_zip) {
+                saw_zip_card = true;
+            }
+        }
+        CHECK(saw_zip_card);
+
+        auto arch_items = LibraryIndex::scan_archive(sample_zip, SortMode::Name);
+        CHECK(!arch_items.empty());
+        if (arch_items.size() >= 2) {
+            CHECK(arch_items[0].kind == ItemKind::Image);
+            CHECK(arch_items[0].previews[0].is_archive_member());
+            CHECK(!(arch_items[0].previews[0] == arch_items[1].previews[0]));
+        }
+    }
+
     // Legacy settings migration: expand_folders = true without folder_mode loads as Line
     fs::path legacy_ini = tmp_root / "legacy.ini";
     {
