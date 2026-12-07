@@ -30,6 +30,7 @@ struct TopBarCallbacks {
     std::function<void(int root_index)> on_remove_root;
     std::function<void()> on_add_folder;
     std::function<void()> on_toggle_sort;
+    std::function<void()> on_toggle_sort_direction;
     std::function<void()> on_toggle_expand_folders;
     std::function<void(int thumb_size)> on_thumb_size_changed;
     std::function<void()> on_toggle_theme;
@@ -39,11 +40,14 @@ struct TopBarCallbacks {
     std::function<void()> on_open_strip_reader;
     std::function<void()> on_toggle_filter;
     std::function<void()> on_clear_filter;
+    std::function<void(GalleryFilterKind)> on_filter_kind_changed;
     std::function<void()> on_enter_select_mode;
     std::function<void()> on_batch_copy;
+    std::function<void()> on_batch_move;
     std::function<void()> on_batch_favorite;
     std::function<void()> on_batch_trash;
     std::function<void()> on_register_default_app;
+    std::function<void()> on_check_updates;
 
     // Import & Camera device callbacks
     std::function<void(const platform::MediaDevice&)> on_open_device_import;
@@ -115,7 +119,7 @@ public:
     void apply_language();
     void set_mode(TopBarMode mode);
     void set_theme_mode(ThemeMode theme);
-    void set_sort_mode(SortMode sort);
+    void set_sort_mode(SortMode sort, bool reversed = false);
     void set_folder_mode(FolderDisplayMode mode);
     void set_gallery_has_images(bool has_images) noexcept { gallery_has_images_ = has_images; }
     void set_thumb_size(int px);
@@ -151,7 +155,11 @@ public:
     void set_reader_options(StripDirection dir, int page_margin_px);
     void set_scroll_options(bool manga_rtl, bool reverse_scroll, bool reverse_zoom, float touch_momentum);
     void set_chapter_nav(bool has_prev, bool has_next);
-    void set_filter_state(bool open, const std::string& query, size_t shown, size_t total);
+    void set_filter_state(bool open,
+                          const std::string& query,
+                          GalleryFilterKind kind,
+                          size_t shown,
+                          size_t total);
     void set_select_count(int selected_count);
     void set_remember_light_level(bool remember) noexcept { remember_light_level_ = remember; }
     void set_frameless_tiles(bool frameless) noexcept {
@@ -222,6 +230,7 @@ private:
     TopBarMode mode_ = TopBarMode::GalleryRoot;
     ThemeMode theme_mode_ = ThemeMode::DarkOcean;
     SortMode sort_mode_ = SortMode::Name;
+    bool sort_reversed_ = false;
     FolderDisplayMode folder_mode_ = FolderDisplayMode::Card;
 
     std::string title_;
@@ -256,6 +265,7 @@ private:
     Button btn_add_folder_;
     Button btn_device_import_;
     Button btn_sort_;
+    Button btn_sort_dir_;
     Button btn_expand_folders_;
     Button btn_strip_mode_;
     Slider slider_thumb_size_;
@@ -313,14 +323,17 @@ private:
 
     // Gallery batch-select & filter bar widgets
     Button btn_sel_copy_;
+    Button btn_sel_move_;
     Button btn_sel_fav_;
     Button btn_sel_trash_;
     bool filter_open_ = false;
     std::string filter_query_;
+    GalleryFilterKind filter_kind_ = GalleryFilterKind::All;
     size_t filter_shown_ = 0;
     size_t filter_total_ = 0;
     Rect filter_box_rect_{};
     Button btn_filter_clear_;
+    Button btn_filter_kind_[4];
 
     // Strip / comic reader widgets
     bool gallery_has_images_ = false;

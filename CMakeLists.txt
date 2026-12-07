@@ -183,7 +183,7 @@ endif()
 
 if(WIN32)
     target_compile_definitions(kujira_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_link_libraries(kujira_core PUBLIC shell32 ole32 oleaut32 uuid gdi32 comdlg32 advapi32 portabledeviceguids)
+    target_link_libraries(kujira_core PUBLIC shell32 ole32 oleaut32 uuid gdi32 winhttp comdlg32 advapi32 portabledeviceguids)
 endif()
 
 if(MSVC)

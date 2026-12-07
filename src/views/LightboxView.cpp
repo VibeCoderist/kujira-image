@@ -1,11 +1,15 @@
 #include "views/LightboxView.hpp"
 #include "core/I18n.hpp"
 #include "core/Utf8.hpp"
+#include "index/ZipArchive.hpp"
 #include "media/ThumbCache.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/Theme.hpp"
 
+#include <SDL2/SDL_image.h>
+
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -87,6 +91,14 @@ void LightboxView::destroy_textures(bool keep_fade) {
         SDL_DestroyTexture(original_texture_);
         original_texture_ = nullptr;
     }
+    for (SDL_Texture* t : anim_textures_) {
+        if (t) SDL_DestroyTexture(t);
+    }
+    anim_textures_.clear();
+    anim_surfaces_.clear();
+    anim_delays_ms_.clear();
+    anim_frame_idx_ = 0;
+    anim_accum_ms_ = 0.0;
     tex_w_ = 0;
     tex_h_ = 0;
 }
@@ -251,11 +263,69 @@ void LightboxView::start_async_load(bool keep_crossfade) {
     MediaKey key_copy = *mk;
     loader_pool_.enqueue(100, gen, [job, key_copy = std::move(key_copy)]() {
         if (job->cancelled.load(std::memory_order_acquire)) return;
-        SurfacePtr loaded = image_ops::load_media_surface(key_copy);
+
+        std::vector<SurfacePtr> anim_frames;
+        std::vector<int> anim_delays;
+        SurfacePtr loaded;
+
+#if SDL_IMAGE_VERSION_ATLEAST(2, 6, 0)
+        auto ext_is_animatable = [](const std::string& name) {
+            auto dot = name.rfind('.');
+            if (dot == std::string::npos) return false;
+            std::string ext = name.substr(dot);
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            return ext == ".gif" || ext == ".webp";
+        };
+        const std::string probe_name = key_copy.is_archive_member()
+                                           ? key_copy.archive_entry
+                                           : path_filename_utf8(key_copy.file_path);
+        if (!key_copy.is_wpd_object() && ext_is_animatable(probe_name)) {
+            IMG_Animation* anim = nullptr;
+            if (key_copy.is_archive_member()) {
+                std::vector<uint8_t> bytes;
+                if (ZipArchive::extract_file(key_copy.file_path, key_copy.archive_entry, bytes) &&
+                    !bytes.empty()) {
+                    SDL_RWops* rw =
+                        SDL_RWFromConstMem(bytes.data(), static_cast<int>(bytes.size()));
+                    if (rw) anim = IMG_LoadAnimation_RW(rw, 1);
+                }
+            } else {
+                anim = IMG_LoadAnimation(path_to_utf8(key_copy.file_path).c_str());
+            }
+            if (anim) {
+                if (anim->count > 1) {
+                    const int max_frames = std::min(anim->count, 240);
+                    anim_frames.reserve(static_cast<size_t>(max_frames));
+                    anim_delays.reserve(static_cast<size_t>(max_frames));
+                    for (int i = 0; i < max_frames; ++i) {
+                        if (job->cancelled.load(std::memory_order_acquire)) break;
+                        SurfacePtr rgba = image_ops::to_rgba32(anim->frames[i]);
+                        if (rgba) {
+                            int d = (anim->delays && anim->delays[i] > 0) ? anim->delays[i] : 100;
+                            anim_frames.push_back(std::move(rgba));
+                            anim_delays.push_back(std::clamp(d, 20, 5000));
+                        }
+                    }
+                    if (!anim_frames.empty()) {
+                        loaded = image_ops::to_rgba32(anim_frames[0].get());
+                    }
+                }
+                IMG_FreeAnimation(anim);
+            }
+        }
+#endif
+
+        if (!loaded && !job->cancelled.load(std::memory_order_acquire)) {
+            loaded = image_ops::load_media_surface(key_copy);
+        }
         if (job->cancelled.load(std::memory_order_acquire)) return;
         {
             std::lock_guard<std::mutex> lock(job->mutex);
             job->surface = std::move(loaded);
+            job->anim_frames = std::move(anim_frames);
+            job->anim_delays_ms = std::move(anim_delays);
         }
         job->ready.store(true, std::memory_order_release);
     });
@@ -566,9 +636,13 @@ void LightboxView::rebuild_preview_texture(SDL_Renderer* r) {
 bool LightboxView::update(double dt_seconds, SDL_Renderer* r) {
     bool changed = false;
     SurfacePtr arrived;
+    std::vector<SurfacePtr> arrived_anim;
+    std::vector<int> arrived_delays;
     if (active_load_ && active_load_->ready.exchange(false, std::memory_order_acq_rel)) {
         std::lock_guard<std::mutex> lock(active_load_->mutex);
         arrived = std::move(active_load_->surface);
+        arrived_anim = std::move(active_load_->anim_frames);
+        arrived_delays = std::move(active_load_->anim_delays_ms);
         active_load_.reset();
     }
 
@@ -579,9 +653,48 @@ bool LightboxView::update(double dt_seconds, SDL_Renderer* r) {
             SDL_DestroyTexture(original_texture_);
             original_texture_ = nullptr;
         }
+        for (SDL_Texture* t : anim_textures_) {
+            if (t) SDL_DestroyTexture(t);
+        }
+        anim_textures_.clear();
+        anim_surfaces_ = std::move(arrived_anim);
+        anim_delays_ms_ = std::move(arrived_delays);
+        anim_textures_.assign(anim_surfaces_.size(), nullptr);
+        anim_frame_idx_ = 0;
+        anim_accum_ms_ = 0.0;
         preview_dirty_ = true;
         changed = true;
         if (on_changed_) on_changed_();
+    }
+
+    // Advance animated GIF / WebP playback smoothly (lazy per-frame GPU texture upload)
+    if (anim_surfaces_.size() > 1 && !edit_mode_ && !compare_original_ && r) {
+        if (anim_frame_idx_ < anim_surfaces_.size() && !anim_textures_[anim_frame_idx_] &&
+            anim_surfaces_[anim_frame_idx_]) {
+            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+            anim_textures_[anim_frame_idx_] =
+                SDL_CreateTextureFromSurface(r, anim_surfaces_[anim_frame_idx_].get());
+            if (anim_textures_[anim_frame_idx_]) {
+                SDL_SetTextureBlendMode(anim_textures_[anim_frame_idx_], SDL_BLENDMODE_BLEND);
+            }
+            changed = true;
+        }
+        anim_accum_ms_ += dt_seconds * 1000.0;
+        const int cur_delay =
+            (anim_frame_idx_ < anim_delays_ms_.size()) ? anim_delays_ms_[anim_frame_idx_] : 100;
+        if (anim_accum_ms_ >= static_cast<double>(cur_delay)) {
+            anim_accum_ms_ = std::fmod(anim_accum_ms_, static_cast<double>(cur_delay));
+            anim_frame_idx_ = (anim_frame_idx_ + 1) % anim_surfaces_.size();
+            if (!anim_textures_[anim_frame_idx_] && anim_surfaces_[anim_frame_idx_]) {
+                SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+                anim_textures_[anim_frame_idx_] =
+                    SDL_CreateTextureFromSurface(r, anim_surfaces_[anim_frame_idx_].get());
+                if (anim_textures_[anim_frame_idx_]) {
+                    SDL_SetTextureBlendMode(anim_textures_[anim_frame_idx_], SDL_BLENDMODE_BLEND);
+                }
+            }
+            changed = true;
+        }
     }
 
     if (preview_dirty_ && full_surface_ && r) {
@@ -1136,6 +1249,10 @@ void LightboxView::render(SDL_Renderer* r,
     SDL_RenderSetClipRect(r, &clip);
 
     SDL_Texture* tex = (compare_original_ && original_texture_) ? original_texture_ : display_texture_;
+    if (!edit_mode_ && !compare_original_ && anim_surfaces_.size() > 1 &&
+        anim_frame_idx_ < anim_textures_.size() && anim_textures_[anim_frame_idx_]) {
+        tex = anim_textures_[anim_frame_idx_];
+    }
     int iw = (compare_original_ && full_surface_) ? full_surface_->w : tex_w_;
     int ih = (compare_original_ && full_surface_) ? full_surface_->h : tex_h_;
 

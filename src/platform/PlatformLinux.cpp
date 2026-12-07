@@ -553,6 +553,65 @@ bool open_with_default_app(const fs::path& path) {
     return std::system(cmd.c_str()) == 0;
 }
 
+bool open_url(const std::string& url) {
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) return false;
+    std::string cmd = "xdg-open " + shell_quote(url) + " >/dev/null 2>&1 &";
+    return std::system(cmd.c_str()) == 0;
+}
+
+int compare_semver(const std::string& a, const std::string& b) noexcept {
+    auto parse = [](const std::string& s) {
+        std::array<int, 3> parts{0, 0, 0};
+        size_t i = (!s.empty() && (s[0] == 'v' || s[0] == 'V')) ? 1 : 0;
+        for (int p = 0; p < 3 && i < s.size(); ++p) {
+            int val = 0;
+            while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                val = val * 10 + (s[i] - '0');
+                ++i;
+            }
+            parts[static_cast<size_t>(p)] = val;
+            if (i < s.size() && s[i] == '.') ++i;
+            else break;
+        }
+        return parts;
+    };
+    auto pa = parse(a);
+    auto pb = parse(b);
+    for (size_t i = 0; i < 3; ++i) {
+        if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+std::optional<std::string> fetch_latest_github_tag(const std::string& repo_slug) {
+    if (repo_slug.empty()) return std::nullopt;
+    const std::string url = "https://api.github.com/repos/" + repo_slug + "/releases/latest";
+
+    std::string body;
+    if (std::system("command -v curl >/dev/null 2>&1") == 0) {
+        std::string cmd =
+            "curl -fsSL --max-time 6 -H 'Accept: application/vnd.github+json' "
+            "-H 'User-Agent: KujiraImage' " +
+            shell_quote(url) + " 2>/dev/null";
+        if (auto out = run_pipe_command(cmd)) body = std::move(*out);
+    } else if (std::system("command -v wget >/dev/null 2>&1") == 0) {
+        std::string cmd = "wget -qO- --timeout=6 " + shell_quote(url) + " 2>/dev/null";
+        if (auto out = run_pipe_command(cmd)) body = std::move(*out);
+    }
+    if (body.empty()) return std::nullopt;
+
+    const std::string needle = "\"tag_name\"";
+    size_t pos = body.find(needle);
+    if (pos == std::string::npos) return std::nullopt;
+    pos = body.find(':', pos + needle.size());
+    if (pos == std::string::npos) return std::nullopt;
+    size_t q1 = body.find('"', pos + 1);
+    if (q1 == std::string::npos) return std::nullopt;
+    size_t q2 = body.find('"', q1 + 1);
+    if (q2 == std::string::npos || q2 <= q1 + 1) return std::nullopt;
+    return body.substr(q1 + 1, q2 - q1 - 1);
+}
+
 bool extract_video_thumbnail(const fs::path& video_path,
                              int max_dim,
                              int& out_w,

@@ -82,6 +82,7 @@ void test_settings_roundtrip() {
     Settings s;
     s.theme = ThemeMode::LightSeaMist;
     s.sort_mode = SortMode::Date;
+    s.sort_reversed = true;
     s.language = "nb";
     s.folder_mode = FolderDisplayMode::Flat;
     s.frameless_gallery_tiles = true;
@@ -109,6 +110,7 @@ void test_settings_roundtrip() {
     CHECK(loaded.load(tmp));
     CHECK(loaded.theme == ThemeMode::LightSeaMist);
     CHECK(loaded.sort_mode == SortMode::Date);
+    CHECK(loaded.sort_reversed == true);
     CHECK(loaded.language == "nb");
     CHECK(loaded.folder_mode == FolderDisplayMode::Flat);
     CHECK(loaded.frameless_gallery_tiles == true);
@@ -1586,6 +1588,55 @@ void test_flat_folder_scan() {
     std::printf("[PASS] test_flat_folder_scan\n");
 }
 
+void test_sort_reverse_and_semver() {
+    // Semver comparison for opt-in Check for Updates
+    CHECK(platform::compare_semver("0.3.5", "v0.3.6") < 0);
+    CHECK(platform::compare_semver("v0.3.5", "0.3.5") == 0);
+    CHECK(platform::compare_semver("0.4.0", "v0.3.9") > 0);
+    CHECK(platform::compare_semver("1.0.0", "0.9.99") > 0);
+    CHECK(platform::compare_semver("0.3.5", "v0.3.5-beta1") == 0);
+
+    // Reversed name & date sorting in LibraryIndex
+    fs::path tmp = fs::temp_directory_path() / "kujira_test_sort_rev";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp, ec);
+    fs::path sample = fixtures::library().root / "12" / "1.webp";
+    fs::path fa = tmp / "a_first.webp";
+    fs::path fb = tmp / "b_second.webp";
+    fs::path fc = tmp / "c_third.webp";
+    fs::copy_file(sample, fa, ec);
+    fs::copy_file(sample, fb, ec);
+    fs::copy_file(sample, fc, ec);
+    auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(fa, now - std::chrono::hours(3), ec);
+    fs::last_write_time(fb, now - std::chrono::hours(2), ec);
+    fs::last_write_time(fc, now - std::chrono::hours(1), ec);
+
+    auto name_asc = LibraryIndex::scan_directory(tmp, SortMode::Name, false);
+    auto name_desc = LibraryIndex::scan_directory(tmp, SortMode::Name, true);
+    CHECK(name_asc.size() == 3 && name_desc.size() == 3);
+    CHECK(name_asc[0].name == "a_first.webp" && name_asc[2].name == "c_third.webp");
+    CHECK(name_desc[0].name == "c_third.webp" && name_desc[2].name == "a_first.webp");
+
+    auto date_new = LibraryIndex::scan_directory(tmp, SortMode::Date, false);
+    auto date_old = LibraryIndex::scan_directory(tmp, SortMode::Date, true);
+    CHECK(date_new.size() == 3 && date_old.size() == 3);
+    CHECK(date_new[0].name == "c_third.webp" && date_new[2].name == "a_first.webp");
+    CHECK(date_old[0].name == "a_first.webp" && date_old[2].name == "c_third.webp");
+
+    // Shift-click range selection in GalleryView
+    GalleryView gv;
+    gv.set_items(name_asc, true);
+    gv.set_selection_mode(true, false);
+    gv.toggle_selection(0);
+    gv.select_range_to(2);
+    CHECK(gv.selected_count() == 3);
+
+    fs::remove_all(tmp, ec);
+    std::printf("[PASS] test_sort_reverse_and_semver\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1613,6 +1664,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_delete_restore_thumb_and_lightbox_sync();
     test_video_listing_and_import();
     test_flat_folder_scan();
+    test_sort_reverse_and_semver();
 
     fixtures::cleanup();
 

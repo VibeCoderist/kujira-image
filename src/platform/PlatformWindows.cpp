@@ -11,11 +11,14 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <sys/stat.h>
+#include <winhttp.h>
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstring>
 #include <string>
 
@@ -313,6 +316,95 @@ bool print_image(const fs::path& path) {
 bool open_with_default_app(const fs::path& path) {
     HINSTANCE res = ShellExecuteW(nullptr, L"open", path.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool open_url(const std::string& url) {
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) return false;
+    std::wstring wurl = utf8_to_wide(url);
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+int compare_semver(const std::string& a, const std::string& b) noexcept {
+    auto parse = [](const std::string& s) {
+        std::array<int, 3> parts{0, 0, 0};
+        size_t i = (!s.empty() && (s[0] == 'v' || s[0] == 'V')) ? 1 : 0;
+        for (int p = 0; p < 3 && i < s.size(); ++p) {
+            int val = 0;
+            while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                val = val * 10 + (s[i] - '0');
+                ++i;
+            }
+            parts[static_cast<size_t>(p)] = val;
+            if (i < s.size() && s[i] == '.') ++i;
+            else break;
+        }
+        return parts;
+    };
+    auto pa = parse(a);
+    auto pb = parse(b);
+    for (size_t i = 0; i < 3; ++i) {
+        if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+std::optional<std::string> fetch_latest_github_tag(const std::string& repo_slug) {
+    if (repo_slug.empty()) return std::nullopt;
+    HINTERNET hSession = WinHttpOpen(L"KujiraImage/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return std::nullopt;
+    WinHttpSetTimeouts(hSession, 5000, 5000, 5000, 5000);
+
+    HINTERNET hConnect = WinHttpConnect(hSession, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    std::string body;
+    if (hConnect) {
+        std::wstring wpath = utf8_to_wide("/repos/" + repo_slug + "/releases/latest");
+        HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", wpath.c_str(), nullptr,
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                            WINHTTP_FLAG_SECURE);
+        if (hReq) {
+            LPCWSTR hdrs = L"Accept: application/vnd.github+json\r\n";
+            if (WinHttpSendRequest(hReq, hdrs, static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0,
+                                   0, 0) &&
+                WinHttpReceiveResponse(hReq, nullptr)) {
+                DWORD status_code = 0;
+                DWORD sc_size = sizeof(status_code);
+                if (WinHttpQueryHeaders(hReq,
+                                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                        WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &sc_size,
+                                        WINHTTP_NO_HEADER_INDEX) &&
+                    status_code == 200) {
+                    DWORD avail = 0;
+                    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0 &&
+                           body.size() < 262144) {
+                        std::string chunk(avail, '\0');
+                        DWORD read_bytes = 0;
+                        if (WinHttpReadData(hReq, chunk.data(), avail, &read_bytes) && read_bytes > 0) {
+                            body.append(chunk.data(), read_bytes);
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            WinHttpCloseHandle(hReq);
+        }
+        WinHttpCloseHandle(hConnect);
+    }
+    WinHttpCloseHandle(hSession);
+
+    if (body.empty()) return std::nullopt;
+    const std::string needle = "\"tag_name\"";
+    size_t pos = body.find(needle);
+    if (pos == std::string::npos) return std::nullopt;
+    pos = body.find(':', pos + needle.size());
+    if (pos == std::string::npos) return std::nullopt;
+    size_t q1 = body.find('"', pos + 1);
+    if (q1 == std::string::npos) return std::nullopt;
+    size_t q2 = body.find('"', q1 + 1);
+    if (q2 == std::string::npos || q2 <= q1 + 1) return std::nullopt;
+    return body.substr(q1 + 1, q2 - q1 - 1);
 }
 
 bool extract_video_thumbnail(const fs::path& video_path,

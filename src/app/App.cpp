@@ -2,6 +2,7 @@
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
 #include "core/Utf8.hpp"
+#include "core/Version.hpp"
 #include "index/LibraryIndex.hpp"
 #include "media/Exif.hpp"
 #include "platform/Platform.hpp"
@@ -307,6 +308,17 @@ void App::wire_callbacks() {
         reload_gallery(false);
     };
 
+    cb.on_toggle_sort_direction = [this]() {
+        settings_.sort_reversed = !settings_.sort_reversed;
+        settings_.save(Settings::default_file_path());
+        reload_gallery(false);
+        if (settings_.sort_mode == SortMode::Date) {
+            show_toast(settings_.sort_reversed ? tr("toast.sort_oldest") : tr("toast.sort_newest"), 2.0);
+        } else {
+            show_toast(settings_.sort_reversed ? tr("toast.sort_za") : tr("toast.sort_az"), 2.0);
+        }
+    };
+
     cb.on_toggle_expand_folders = [this]() {
         if (settings_.folder_mode == FolderDisplayMode::Card) {
             settings_.folder_mode = FolderDisplayMode::Line;
@@ -431,15 +443,26 @@ void App::wire_callbacks() {
     };
 
     cb.on_toggle_filter = [this]() { toggle_filter_bar(!filter_open_); };
-    cb.on_clear_filter = [this]() { toggle_filter_bar(false); };
+    cb.on_clear_filter = [this]() {
+        filter_kind_ = GalleryFilterKind::All;
+        toggle_filter_bar(false);
+    };
+    cb.on_filter_kind_changed = [this](GalleryFilterKind kind) {
+        if (filter_kind_ != kind) {
+            filter_kind_ = kind;
+            apply_gallery_filter(true);
+        }
+    };
     cb.on_enter_select_mode = [this]() { enter_gallery_select_mode(); };
     cb.on_batch_copy = [this]() { batch_copy_selected(); };
+    cb.on_batch_move = [this]() { batch_move_selected(); };
     cb.on_batch_favorite = [this]() { batch_favorite_selected(); };
     cb.on_batch_trash = [this]() { batch_trash_selected(); };
     cb.on_register_default_app = [this]() {
         bool ok = platform::register_file_associations();
         show_toast(ok ? tr("toast.registered_app") : tr("toast.register_app_failed"), 3.8);
     };
+    cb.on_check_updates = [this]() { start_update_check(); };
 
     // Camera / Folder Import callbacks
     cb.on_open_device_import = [this](const platform::MediaDevice& dev) {
@@ -767,6 +790,102 @@ void App::wire_callbacks() {
     gallery_.set_on_selection_changed([this](int /*count*/) {
         sync_topbar();
     });
+    gallery_.set_on_quick_select([this](size_t index, bool shift_range) {
+        if (view_state_ != ViewState::Gallery) return;
+        if (!gallery_select_mode_) {
+            gallery_select_mode_ = true;
+            gallery_.set_selection_mode(true, false);
+        }
+        if (shift_range) {
+            gallery_.select_range_to(index);
+        } else {
+            gallery_.toggle_selection(index);
+        }
+        sync_topbar();
+    });
+    gallery_.set_on_context_action([this](size_t index, const GalleryItem& item, GalleryContextAction act) {
+        const bool is_archive_member = (!item.previews.empty() && item.previews[0].is_archive_member());
+        switch (act) {
+            case GalleryContextAction::Open:
+                open_gallery_item(index, item);
+                break;
+            case GalleryContextAction::ReadAsComic:
+                if (item.kind == ItemKind::Directory) {
+                    open_folder_as_strip(item.path);
+                } else if (item.kind == ItemKind::Archive) {
+                    open_archive_as_strip(item.path);
+                }
+                break;
+            case GalleryContextAction::ToggleFavorite:
+                if (is_media_kind(item.kind) && !is_archive_member) {
+                    bool now_fav = favorites_.toggle(item.path);
+                    favorites_.save(Favorites::default_file_path());
+                    if (index < gallery_.mutable_items().size()) {
+                        gallery_.mutable_items()[index].favorite = now_fav;
+                    }
+                    for (auto& gi : gallery_all_items_) {
+                        if (gi.path == item.path) gi.favorite = now_fav;
+                    }
+                    int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
+                    if ((active_root == -3 || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
+                        invalidate_scan_cache();
+                        if (active_root == -3) {
+                            reload_gallery(false, gallery_.scroll_y());
+                        } else {
+                            apply_gallery_filter(false, gallery_.scroll_y());
+                        }
+                    } else {
+                        sync_topbar();
+                    }
+                    show_toast(now_fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
+                }
+                break;
+            case GalleryContextAction::SelectItem:
+                if (view_state_ == ViewState::Gallery) {
+                    if (!gallery_select_mode_) {
+                        gallery_select_mode_ = true;
+                        gallery_.set_selection_mode(true, false);
+                    }
+                    gallery_.toggle_selection(index);
+                    sync_topbar();
+                }
+                break;
+            case GalleryContextAction::Rename:
+                if (!is_archive_member) {
+                    open_rename_dialog(item.path);
+                }
+                break;
+            case GalleryContextAction::CopyTo:
+                if (is_media_kind(item.kind) && !is_archive_member) {
+                    copy_or_move_paths({item.path}, false);
+                }
+                break;
+            case GalleryContextAction::MoveTo:
+                if (is_media_kind(item.kind) && !is_archive_member) {
+                    copy_or_move_paths({item.path}, true);
+                }
+                break;
+            case GalleryContextAction::RevealInFolder:
+                platform::reveal_in_file_manager(item.path);
+                break;
+            case GalleryContextAction::TrashItem:
+                if (is_media_kind(item.kind) && !is_archive_member) {
+                    std::string fname = path_filename_utf8(item.path);
+                    if (platform::move_to_trash(item.path)) {
+                        favorites_.remove(item.path);
+                        favorites_.save(Favorites::default_file_path());
+                        if (thumbs_ && !item.previews.empty()) thumbs_->invalidate(item.previews[0]);
+                        monitor_.trigger_now();
+                        invalidate_scan_cache();
+                        reload_gallery(false, gallery_.scroll_y());
+                        show_toast(tr_fmt("toast.trash_moved", fname), 3.0);
+                    } else {
+                        show_toast(tr("toast.trash_failed"), 3.0);
+                    }
+                }
+                break;
+        }
+    });
 
     strip_reader_.set_on_zoom_changed([this](float z) {
         settings_.strip_zoom = z;
@@ -895,6 +1014,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         (!subdir_is_archive && folder_mode == FolderDisplayMode::Card &&
          settings_.sort_mode == SortMode::Date);
     const SortMode sort_mode = settings_.sort_mode;
+    const bool sort_reversed = settings_.sort_reversed;
     const fs::path subdir = current_subdir_;
     const std::vector<fs::path> roots = effective_roots();
 
@@ -903,6 +1023,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     if (!is_favorites) {
         cache_key = use_expanded ? "E|" : (use_flat ? "F|" : "C|");
         cache_key += (sort_mode == SortMode::Date ? "D|" : "N|");
+        cache_key += (sort_reversed ? "R|" : "A|");
         if (!subdir.empty()) {
             cache_key += "S:" + path_generic_utf8(subdir);
         } else {
@@ -943,7 +1064,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     sync_topbar();
 
     bg_pool_.enqueue(100, 0, [job, subdir, subdir_is_archive, roots, fav_files = std::move(fav_files),
-                              is_favorites, folder_mode, sort_mode]() {
+                              is_favorites, folder_mode, sort_mode, sort_reversed]() {
         if (job->cancel.load(std::memory_order_acquire)) {
             job->finished.store(true, std::memory_order_release);
             return;
@@ -951,22 +1072,22 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         std::vector<GalleryItem> items;
         if (subdir.empty()) {
             if (is_favorites) {
-                items = LibraryIndex::scan_file_list(fav_files, sort_mode);
+                items = LibraryIndex::scan_file_list(fav_files, sort_mode, sort_reversed);
             } else if (folder_mode == FolderDisplayMode::Line) {
-                items = LibraryIndex::scan_roots_expanded(roots, sort_mode);
+                items = LibraryIndex::scan_roots_expanded(roots, sort_mode, sort_reversed);
             } else if (folder_mode == FolderDisplayMode::Flat) {
-                items = LibraryIndex::scan_roots_flat(roots, sort_mode);
+                items = LibraryIndex::scan_roots_flat(roots, sort_mode, sort_reversed);
             } else {
-                items = LibraryIndex::scan_roots(roots, sort_mode);
+                items = LibraryIndex::scan_roots(roots, sort_mode, sort_reversed);
             }
         } else if (subdir_is_archive) {
-            items = LibraryIndex::scan_archive(subdir, sort_mode);
+            items = LibraryIndex::scan_archive(subdir, sort_mode, sort_reversed);
         } else if (folder_mode == FolderDisplayMode::Line) {
-            items = LibraryIndex::scan_directory_expanded(subdir, sort_mode);
+            items = LibraryIndex::scan_directory_expanded(subdir, sort_mode, sort_reversed);
         } else if (folder_mode == FolderDisplayMode::Flat) {
-            items = LibraryIndex::scan_directory_flat(subdir, sort_mode);
+            items = LibraryIndex::scan_directory_flat(subdir, sort_mode, sort_reversed);
         } else {
-            items = LibraryIndex::scan_directory(subdir, sort_mode);
+            items = LibraryIndex::scan_directory(subdir, sort_mode, sort_reversed);
         }
 
         if (!job->cancel.load(std::memory_order_acquire)) {
@@ -1002,8 +1123,9 @@ void App::queue_background_thumbnails() {
 
 void App::sync_topbar() {
     topbar_.set_theme_mode(settings_.theme);
-    topbar_.set_sort_mode(settings_.sort_mode);
+    topbar_.set_sort_mode(settings_.sort_mode, settings_.sort_reversed);
     topbar_.set_folder_mode(settings_.folder_mode);
+    gallery_.set_context_menu_enabled(view_state_ == ViewState::Gallery);
     topbar_.set_thumb_size(settings_.thumb_size);
     topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
     topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
@@ -1027,7 +1149,7 @@ void App::sync_topbar() {
 
     if (view_state_ == ViewState::Gallery) {
         topbar_.set_edit_open(false);
-        topbar_.set_filter_state(filter_open_, filter_query_, gallery_.items().size(),
+        topbar_.set_filter_state(filter_open_, filter_query_, filter_kind_, gallery_.items().size(),
                                  gallery_all_items_.size());
         if (gallery_select_mode_) {
             topbar_.set_mode(TopBarMode::GallerySelect);
@@ -1438,9 +1560,10 @@ void App::toggle_filter_bar(bool open) {
     if (filter_open_) {
         SDL_StartTextInput();
     } else {
-        SDL_StopTextInput();
-        if (!filter_query_.empty()) {
+        if (!rename_open_) SDL_StopTextInput();
+        if (!filter_query_.empty() || filter_kind_ != GalleryFilterKind::All) {
             filter_query_.clear();
+            filter_kind_ = GalleryFilterKind::All;
             apply_gallery_filter(true);
         }
     }
@@ -1448,7 +1571,7 @@ void App::toggle_filter_bar(bool open) {
 }
 
 void App::apply_gallery_filter(bool reset_scroll, double restore_scroll_y) {
-    if (filter_query_.empty()) {
+    if (filter_query_.empty() && filter_kind_ == GalleryFilterKind::All) {
         gallery_.set_items(gallery_all_items_, reset_scroll);
     } else {
         std::string needle = filter_query_;
@@ -1466,6 +1589,20 @@ void App::apply_gallery_filter(bool reset_scroll, double restore_scroll_y) {
         std::vector<GalleryItem> filtered;
         filtered.reserve(gallery_all_items_.size());
         for (const auto& it : gallery_all_items_) {
+            if (filter_kind_ == GalleryFilterKind::Photos && it.kind != ItemKind::Image) {
+                continue;
+            }
+            if (filter_kind_ == GalleryFilterKind::Videos && it.kind != ItemKind::Video) {
+                continue;
+            }
+            if (filter_kind_ == GalleryFilterKind::Favorites &&
+                (!is_media_kind(it.kind) || !it.favorite)) {
+                continue;
+            }
+            if (needle.empty()) {
+                filtered.push_back(it);
+                continue;
+            }
             if (contains_ci(it.name) || contains_ci(it.section_header)) {
                 filtered.push_back(it);
                 continue;
@@ -1501,24 +1638,24 @@ void App::exit_gallery_select_mode() {
     sync_topbar();
 }
 
-void App::batch_copy_selected() {
-    std::vector<fs::path> chosen;
-    const auto& items = gallery_.items();
-    const auto& flags = gallery_.selected_flags();
-    for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
-        if (flags[i] && is_media_kind(items[i].kind)) {
-            chosen.push_back(items[i].path);
-        }
-    }
+void App::copy_or_move_paths(const std::vector<fs::path>& chosen, bool move_files) {
     if (chosen.empty()) return;
 
-    auto dest = platform::pick_folder_dialog(tr("btn.copy_to", "Copy to..."), default_import_dest());
+    const std::string dlg_title =
+        move_files ? tr("btn.move_to", "Move to...") : tr("btn.copy_to", "Copy to...");
+    auto dest = platform::pick_folder_dialog(dlg_title, default_import_dest());
     if (!dest) return;
 
-    int copied = 0;
+    int done_count = 0;
+    bool fav_changed = false;
     std::error_code ec;
     fs::create_directories(*dest, ec);
     for (const auto& src : chosen) {
+        ec.clear();
+        if (move_files && fs::equivalent(src.parent_path(), *dest, ec) && !ec) {
+            continue;
+        }
+        ec.clear();
         std::string fname = path_filename_utf8(src);
         fs::path out = *dest / utf8_to_path(fname);
         if (fs::exists(out, ec)) {
@@ -1530,13 +1667,194 @@ void App::batch_copy_selected() {
             }
         }
         ec.clear();
-        if (fs::copy_file(src, out, fs::copy_options::none, ec) && !ec) {
-            ++copied;
+        bool ok = false;
+        if (move_files) {
+            fs::rename(src, out, ec);
+            if (!ec) {
+                ok = true;
+            } else {
+                ec.clear();
+                if (fs::copy_file(src, out, fs::copy_options::none, ec) && !ec) {
+                    ec.clear();
+                    fs::remove(src, ec);
+                    ok = !ec;
+                }
+            }
+        } else {
+            ok = fs::copy_file(src, out, fs::copy_options::none, ec) && !ec;
+        }
+        if (ok) {
+            ++done_count;
+            if (move_files) {
+                if (favorites_.is_favorite(src)) {
+                    favorites_.remove(src);
+                    if (!favorites_.is_favorite(out)) favorites_.toggle(out);
+                    fav_changed = true;
+                }
+                if (thumbs_) thumbs_->invalidate(MediaKey{src, {}});
+            }
         }
     }
-    exit_gallery_select_mode();
+    if (fav_changed) {
+        favorites_.save(Favorites::default_file_path());
+    }
+    const double old_y = gallery_.scroll_y();
+    if (gallery_select_mode_) {
+        exit_gallery_select_mode();
+    }
     monitor_.trigger_now();
-    show_toast(tr_fmt("toast.batch_copied", std::to_string(copied), path_filename_utf8(*dest)), 3.5);
+    if (move_files && done_count > 0) {
+        invalidate_scan_cache();
+        if (view_state_ == ViewState::Gallery) {
+            reload_gallery(false, old_y);
+        }
+    }
+    show_toast(tr_fmt(move_files ? "toast.batch_moved" : "toast.batch_copied",
+                      std::to_string(done_count), path_filename_utf8(*dest)),
+               3.5);
+}
+
+void App::batch_copy_selected() {
+    std::vector<fs::path> chosen;
+    const auto& items = gallery_.items();
+    const auto& flags = gallery_.selected_flags();
+    for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
+        if (flags[i] && is_media_kind(items[i].kind) &&
+            !(!items[i].previews.empty() && items[i].previews[0].is_archive_member())) {
+            chosen.push_back(items[i].path);
+        }
+    }
+    copy_or_move_paths(chosen, false);
+}
+
+void App::batch_move_selected() {
+    std::vector<fs::path> chosen;
+    const auto& items = gallery_.items();
+    const auto& flags = gallery_.selected_flags();
+    for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
+        if (flags[i] && is_media_kind(items[i].kind) &&
+            !(!items[i].previews.empty() && items[i].previews[0].is_archive_member())) {
+            chosen.push_back(items[i].path);
+        }
+    }
+    copy_or_move_paths(chosen, true);
+}
+
+void App::open_rename_dialog(const fs::path& target) {
+    if (target.empty()) return;
+    gallery_.close_context_menu();
+    topbar_.close_dropdown();
+
+    std::error_code ec;
+    rename_is_dir_ = fs::is_directory(target, ec);
+    rename_target_ = target;
+    if (rename_is_dir_) {
+        rename_stem_ = path_filename_utf8(target);
+        rename_ext_.clear();
+    } else {
+        rename_stem_ = path_stem_utf8(target);
+        rename_ext_ = path_to_utf8(target.extension());
+        if (rename_stem_.empty()) {
+            rename_stem_ = path_filename_utf8(target);
+            rename_ext_.clear();
+        }
+    }
+    rename_hover_btn_ = 0;
+    rename_open_ = true;
+    SDL_StartTextInput();
+}
+
+void App::close_rename_dialog() {
+    rename_open_ = false;
+    rename_hover_btn_ = 0;
+    if (!filter_open_) {
+        SDL_StopTextInput();
+    }
+}
+
+void App::commit_rename_dialog() {
+    if (!rename_open_) return;
+
+    auto trim = [](std::string s) {
+        size_t a = 0;
+        while (a < s.size() && (s[a] == ' ' || s[a] == '\t')) ++a;
+        size_t b = s.size();
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) --b;
+        return s.substr(a, b - a);
+    };
+    const std::string stem = trim(rename_stem_);
+    auto is_invalid_name = [](const std::string& s) {
+        if (s.empty() || s == "." || s == "..") return true;
+        for (unsigned char c : s) {
+            if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
+                c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (is_invalid_name(stem)) {
+        show_toast(tr("toast.rename_invalid"), 2.8);
+        return;
+    }
+
+    const std::string new_name = stem + rename_ext_;
+    const std::string old_name = path_filename_utf8(rename_target_);
+    if (new_name == old_name) {
+        close_rename_dialog();
+        return;
+    }
+
+    const fs::path new_path = rename_target_.parent_path() / utf8_to_path(new_name);
+    std::error_code ec;
+    if (fs::exists(new_path, ec)) {
+        std::error_code eq_ec;
+        if (!fs::equivalent(rename_target_, new_path, eq_ec) || eq_ec) {
+            show_toast(tr("toast.rename_exists"), 2.8);
+            return;
+        }
+    }
+
+    ec.clear();
+    fs::rename(rename_target_, new_path, ec);
+    if (ec) {
+        show_toast(tr("toast.rename_failed"), 3.0);
+        return;
+    }
+
+    if (favorites_.is_favorite(rename_target_)) {
+        favorites_.remove(rename_target_);
+        if (!favorites_.is_favorite(new_path)) favorites_.toggle(new_path);
+        favorites_.save(Favorites::default_file_path());
+    }
+    if (thumbs_) thumbs_->invalidate(MediaKey{rename_target_, {}});
+    invalidate_scan_cache();
+    monitor_.trigger_now();
+
+    const double old_y = gallery_.scroll_y();
+    close_rename_dialog();
+    if (view_state_ == ViewState::Gallery) {
+        reload_gallery(false, old_y);
+    }
+    show_toast(tr_fmt("toast.renamed", new_name), 2.8);
+}
+
+void App::start_update_check() {
+    if (active_update_check_) {
+        show_toast(tr("toast.checking_updates"), 2.2);
+        return;
+    }
+    auto job = std::make_shared<UpdateCheckJob>();
+    active_update_check_ = job;
+    show_toast(tr("toast.checking_updates"), 2.5);
+    bg_pool_.enqueue(50, 0, [job]() {
+        auto tag = platform::fetch_latest_github_tag("VibeCoderist/kujira-image");
+        {
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->latest_tag = std::move(tag);
+        }
+        job->finished.store(true, std::memory_order_release);
+    });
 }
 
 void App::batch_favorite_selected() {
@@ -1936,6 +2254,7 @@ int App::run() {
         bool waiting_io = thumbs_busy ||
                           gallery_scan_active ||
                           (active_prethumb_ != nullptr) ||
+                          (active_update_check_ != nullptr) ||
                           gallery_settling ||
                           (is_fullscreen_ && fs_topbar_visible_ && !is_topbar_pinned_in_fullscreen()) ||
                           (view_state_ == ViewState::Lightbox &&
@@ -2091,6 +2410,84 @@ int App::run() {
                 }
             }
 
+            // Inline Rename modal intercepts all keyboard/text/mouse input while open
+            if (rename_open_) {
+                if (e.type == SDL_TEXTINPUT) {
+                    for (const char* p = e.text.text; *p != '\0'; ++p) {
+                        unsigned char c = static_cast<unsigned char>(*p);
+                        if (c >= 0x20 && c != '/' && c != '\\' && c != ':' && c != '*' &&
+                            c != '?' && c != '"' && c != '<' && c != '>' && c != '|') {
+                            rename_stem_.push_back(*p);
+                        }
+                    }
+                    return;
+                }
+                if (e.type == SDL_KEYDOWN) {
+                    if (e.key.keysym.sym == SDLK_ESCAPE) {
+                        close_rename_dialog();
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) {
+                        commit_rename_dialog();
+                        return;
+                    }
+                    if (e.key.keysym.sym == SDLK_BACKSPACE) {
+                        if (!rename_stem_.empty()) {
+                            while (!rename_stem_.empty() &&
+                                   (static_cast<unsigned char>(rename_stem_.back()) & 0xC0) == 0x80) {
+                                rename_stem_.pop_back();
+                            }
+                            if (!rename_stem_.empty()) rename_stem_.pop_back();
+                        }
+                        return;
+                    }
+                    return;
+                }
+                if (e.type == SDL_MOUSEMOTION) {
+                    if (rename_ok_rect_.contains(e.motion.x, e.motion.y)) {
+                        rename_hover_btn_ = 2;
+                    } else if (rename_cancel_rect_.contains(e.motion.x, e.motion.y)) {
+                        rename_hover_btn_ = 1;
+                    } else {
+                        rename_hover_btn_ = 0;
+                    }
+                    return;
+                }
+                if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+                    if (rename_ok_rect_.contains(e.button.x, e.button.y)) {
+                        commit_rename_dialog();
+                    } else if (rename_cancel_rect_.contains(e.button.x, e.button.y) ||
+                               !rename_modal_rect_.contains(e.button.x, e.button.y)) {
+                        close_rename_dialog();
+                    }
+                    return;
+                }
+                if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP ||
+                    e.type == SDL_MOUSEWHEEL) {
+                    return;
+                }
+            }
+
+            // Mouse side buttons (X1 = Back / Prev, X2 = Next in Lightbox)
+            if (e.type == SDL_MOUSEBUTTONDOWN) {
+                if (e.button.button == SDL_BUTTON_X1) {
+                    if (view_state_ == ViewState::Lightbox) {
+                        lightbox_.prev_image();
+                    } else if (view_state_ == ViewState::StripReader ||
+                               view_state_ == ViewState::Import ||
+                               gallery_select_mode_ || !nav_stack_.empty()) {
+                        navigate_back();
+                    }
+                    return;
+                }
+                if (e.button.button == SDL_BUTTON_X2) {
+                    if (view_state_ == ViewState::Lightbox) {
+                        lightbox_.next_image();
+                    }
+                    return;
+                }
+            }
+
             if (e.type == SDL_TEXTINPUT && view_state_ == ViewState::Gallery && filter_open_) {
                 if (e.text.text[0] != '\0') {
                     filter_query_.append(e.text.text);
@@ -2152,8 +2549,11 @@ int App::run() {
                     return;
                 }
                 if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_BACKSPACE) {
-                    if (view_state_ == ViewState::Lightbox && lightbox_.has_context_menu() &&
+                    if (view_state_ == ViewState::Gallery && gallery_.has_context_menu() &&
                         e.key.keysym.sym == SDLK_ESCAPE) {
+                        gallery_.close_context_menu();
+                    } else if (view_state_ == ViewState::Lightbox && lightbox_.has_context_menu() &&
+                               e.key.keysym.sym == SDLK_ESCAPE) {
                         lightbox_.close_context_menu();
                     } else if (topbar_.dropdown_open()) {
                         topbar_.close_dropdown();
@@ -2162,6 +2562,69 @@ int App::run() {
                         navigate_back();
                     } else if (is_fullscreen_) {
                         toggle_fullscreen();
+                    }
+                    return;
+                }
+                if (view_state_ == ViewState::Gallery && ctrl && e.key.keysym.sym == SDLK_a &&
+                    gallery_select_mode_) {
+                    gallery_.select_all();
+                    sync_topbar();
+                    return;
+                }
+                if (view_state_ == ViewState::Gallery && !filter_open_ &&
+                    e.key.keysym.sym == SDLK_F2) {
+                    int target_idx = -1;
+                    const auto& items = gallery_.items();
+                    if (gallery_select_mode_ && gallery_.selected_count() == 1) {
+                        const auto& flags = gallery_.selected_flags();
+                        for (size_t i = 0; i < items.size() && i < flags.size(); ++i) {
+                            if (flags[i]) {
+                                target_idx = static_cast<int>(i);
+                                break;
+                            }
+                        }
+                    } else if (gallery_.hovered_index() >= 0 &&
+                               gallery_.hovered_index() < static_cast<int>(items.size())) {
+                        target_idx = gallery_.hovered_index();
+                    }
+                    if (target_idx >= 0) {
+                        const auto& it = items[static_cast<size_t>(target_idx)];
+                        const bool arch_member =
+                            (!it.previews.empty() && it.previews[0].is_archive_member());
+                        if (!arch_member) {
+                            open_rename_dialog(it.path);
+                        }
+                    }
+                    return;
+                }
+                if (view_state_ == ViewState::Gallery && !filter_open_ &&
+                    e.key.keysym.sym == SDLK_DELETE) {
+                    if (gallery_select_mode_ && gallery_.selected_count() > 0) {
+                        batch_trash_selected();
+                    } else {
+                        int hidx = gallery_.hovered_index();
+                        const auto& items = gallery_.items();
+                        if (hidx >= 0 && hidx < static_cast<int>(items.size())) {
+                            const auto& it = items[static_cast<size_t>(hidx)];
+                            const bool arch_member =
+                                (!it.previews.empty() && it.previews[0].is_archive_member());
+                            if (is_media_kind(it.kind) && !arch_member) {
+                                std::string fname = path_filename_utf8(it.path);
+                                if (platform::move_to_trash(it.path)) {
+                                    favorites_.remove(it.path);
+                                    favorites_.save(Favorites::default_file_path());
+                                    if (thumbs_ && !it.previews.empty()) {
+                                        thumbs_->invalidate(it.previews[0]);
+                                    }
+                                    monitor_.trigger_now();
+                                    invalidate_scan_cache();
+                                    reload_gallery(false, gallery_.scroll_y());
+                                    show_toast(tr_fmt("toast.trash_moved", fname), 3.0);
+                                } else {
+                                    show_toast(tr("toast.trash_failed"), 3.0);
+                                }
+                            }
+                        }
                     }
                     return;
                 }
@@ -2305,8 +2768,9 @@ int App::run() {
             }
 
             if (is_topbar_shown() && topbar_.handle_event(e)) {
-                if (e.type == SDL_MOUSEBUTTONDOWN && view_state_ == ViewState::Lightbox) {
-                    lightbox_.close_context_menu();
+                if (e.type == SDL_MOUSEBUTTONDOWN) {
+                    if (view_state_ == ViewState::Lightbox) lightbox_.close_context_menu();
+                    if (view_state_ == ViewState::Gallery) gallery_.close_context_menu();
                 }
                 return;
             }
@@ -2485,6 +2949,25 @@ int App::run() {
             }
         }
 
+        // Complete opt-in GitHub release update check
+        if (active_update_check_ && active_update_check_->finished.load(std::memory_order_acquire)) {
+            auto done_upd = std::move(active_update_check_);
+            std::optional<std::string> latest;
+            {
+                std::lock_guard<std::mutex> lock(done_upd->mutex);
+                latest = std::move(done_upd->latest_tag);
+            }
+            if (!latest) {
+                show_toast(tr("toast.update_failed"), 3.5);
+            } else if (platform::compare_semver(kVersionString, *latest) < 0) {
+                show_toast(tr_fmt("toast.update_available", *latest), 5.0);
+                platform::open_url("https://github.com/VibeCoderist/kujira-image/releases/latest");
+            } else {
+                show_toast(tr_fmt("toast.up_to_date", std::string(kVersionString)), 3.5);
+            }
+            needs_redraw = true;
+        }
+
         // Background directory monitor refresh (live-syncs both Gallery and Lightbox!)
         if ((view_state_ == ViewState::Gallery ||
              (view_state_ == ViewState::Lightbox && !lightbox_.edit_mode() && !lightbox_.crop_mode())) &&
@@ -2590,14 +3073,19 @@ int App::run() {
         const int render_top_h = is_fullscreen_ ? 0 : topbar_.total_height();
         content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
 
-        bool hand = show_top && topbar_.wants_hand_cursor();
-        if (!hand) {
-            if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-                hand = gallery_.wants_hand_cursor();
-            } else if (view_state_ == ViewState::Lightbox) {
-                hand = lightbox_.wants_hand_cursor();
-            } else if (view_state_ == ViewState::StripReader) {
-                hand = strip_reader_.wants_hand_cursor();
+        bool hand = false;
+        if (rename_open_) {
+            hand = (rename_hover_btn_ > 0);
+        } else {
+            hand = show_top && topbar_.wants_hand_cursor();
+            if (!hand) {
+                if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+                    hand = gallery_.wants_hand_cursor();
+                } else if (view_state_ == ViewState::Lightbox) {
+                    hand = lightbox_.wants_hand_cursor();
+                } else if (view_state_ == ViewState::StripReader) {
+                    hand = strip_reader_.wants_hand_cursor();
+                }
             }
         }
         update_cursor(hand);
@@ -2653,6 +3141,81 @@ int App::run() {
                 ui_draw::fill_rect(renderer_, Rect{0, bar_h + 4, win_w, 2}, Color{0, 0, 0, 18});
             }
             topbar_.render(renderer_, theme, fonts_);
+        }
+
+        if (rename_open_) {
+            ui_draw::fill_rect(renderer_, Rect{0, 0, win_w, win_h}, Color{5, 11, 18, 155});
+
+            const int mw = std::min(460, std::max(280, win_w - 36));
+            const int mh = 166;
+            rename_modal_rect_ = Rect{(win_w - mw) / 2, (win_h - mh) / 2, mw, mh};
+            ui_draw::fill_rounded_rect(renderer_,
+                                       Rect{rename_modal_rect_.x + 2, rename_modal_rect_.y + 6,
+                                            rename_modal_rect_.w, rename_modal_rect_.h},
+                                       12, Color{0, 0, 0, 95});
+            ui_draw::fill_rounded_rect(renderer_, rename_modal_rect_, 12, theme.topbar_bg);
+            ui_draw::draw_rounded_rect(renderer_, rename_modal_rect_, 12, theme.accent);
+
+            const std::string title = tr("dialog.rename_title", "Rename");
+            fonts_.draw_text(renderer_, title, rename_modal_rect_.x + 20,
+                             rename_modal_rect_.y + 18, 16, theme.text);
+
+            Rect box{rename_modal_rect_.x + 20, rename_modal_rect_.y + 52, mw - 40, 38};
+            ui_draw::fill_rounded_rect(renderer_, box, 8, theme.bg);
+            ui_draw::draw_rounded_rect(renderer_, box, 8, theme.accent);
+
+            int ext_w = 0, ext_h = 0;
+            if (!rename_ext_.empty()) {
+                fonts_.measure(rename_ext_, 14, ext_w, ext_h);
+            }
+            const int text_avail = std::max(40, box.w - 24 - (ext_w > 0 ? ext_w + 8 : 0));
+            std::string shown_stem = rename_stem_;
+            int sw = 0, sh = 0;
+            fonts_.measure(shown_stem, 14, sw, sh);
+            while (sw > text_avail && shown_stem.size() > 1) {
+                size_t cut = 1;
+                while (cut < shown_stem.size() &&
+                       (static_cast<unsigned char>(shown_stem[cut]) & 0xC0) == 0x80) {
+                    ++cut;
+                }
+                shown_stem.erase(0, cut);
+                fonts_.measure(shown_stem, 14, sw, sh);
+            }
+            const int ty = box.y + (box.h - 16) / 2;
+            fonts_.draw_text(renderer_, shown_stem, box.x + 12, ty, 14, theme.text);
+            ui_draw::fill_rect(renderer_, Rect{box.x + 12 + sw + 1, box.y + 8, 2, box.h - 16},
+                               theme.accent);
+            if (!rename_ext_.empty()) {
+                fonts_.draw_text(renderer_, rename_ext_, box.x + box.w - ext_w - 10, ty, 14,
+                                 theme.text_muted);
+            }
+
+            const std::string ok_lbl = tr("dialog.rename_ok", "Rename");
+            const std::string cancel_lbl = tr("dialog.cancel", "Cancel");
+            int ow = 0, oh = 0, cw = 0, ch = 0;
+            fonts_.measure(ok_lbl, 14, ow, oh);
+            fonts_.measure(cancel_lbl, 14, cw, ch);
+            const int btn_h = 34;
+            const int ok_w = std::max(88, ow + 28);
+            const int cancel_w = std::max(84, cw + 28);
+            const int btn_y = rename_modal_rect_.y + mh - btn_h - 18;
+            rename_ok_rect_ = Rect{rename_modal_rect_.x + mw - 20 - ok_w, btn_y, ok_w, btn_h};
+            rename_cancel_rect_ = Rect{rename_ok_rect_.x - 10 - cancel_w, btn_y, cancel_w, btn_h};
+
+            ui_draw::fill_rounded_rect(renderer_, rename_cancel_rect_, 8,
+                                       rename_hover_btn_ == 1 ? theme.button_hover : theme.button_bg);
+            ui_draw::draw_rounded_rect(renderer_, rename_cancel_rect_, 8, theme.topbar_border);
+            fonts_.draw_text(renderer_, cancel_lbl,
+                             rename_cancel_rect_.x + (rename_cancel_rect_.w - cw) / 2,
+                             rename_cancel_rect_.y + (rename_cancel_rect_.h - ch) / 2,
+                             14, theme.text);
+
+            ui_draw::fill_rounded_rect(renderer_, rename_ok_rect_, 8,
+                                       rename_hover_btn_ == 2 ? theme.accent_hover : theme.accent);
+            fonts_.draw_text(renderer_, ok_lbl,
+                             rename_ok_rect_.x + (rename_ok_rect_.w - ow) / 2,
+                             rename_ok_rect_.y + (rename_ok_rect_.h - oh) / 2,
+                             14, theme.text_on_accent);
         }
 
         if (toast_timer_ > 0.0 && !toast_text_.empty()) {
@@ -2803,6 +3366,7 @@ void App::shutdown() {
         active_prethumb_.reset();
     }
     active_device_poll_.reset();
+    active_update_check_.reset();
     import_cancel_.store(true, std::memory_order_release);
     if (import_thread_.joinable()) import_thread_.join();
     bg_pool_.shutdown();

@@ -132,7 +132,8 @@ public:
     bool handle_event(const SDL_Event& e, const Rect& viewport);
     bool update(double dt_seconds, SDL_Renderer* r);
     bool is_animating() const noexcept {
-        return fade_texture_ != nullptr;
+        return fade_texture_ != nullptr ||
+               (anim_surfaces_.size() > 1 && !edit_mode_ && !compare_original_);
     }
     bool slideshow_waiting() const noexcept {
         return slideshow_active_ && !slideshow_paused_ && images_.size() > 1;
@@ -187,6 +188,13 @@ private:
     int tex_w_ = 0;
     int tex_h_ = 0;
 
+    // Animated GIF / WebP playback frames (lazily uploaded to GPU textures)
+    std::vector<SurfacePtr> anim_surfaces_;
+    std::vector<int> anim_delays_ms_;
+    std::vector<SDL_Texture*> anim_textures_;
+    size_t anim_frame_idx_ = 0;
+    double anim_accum_ms_ = 0.0;
+
     // Crossfade transition texture for Slideshow
     SDL_Texture* fade_texture_ = nullptr;
     int fade_w_ = 0;
@@ -215,6 +223,8 @@ private:
         std::atomic<bool> ready{false};
         std::mutex mutex;
         SurfacePtr surface;
+        std::vector<SurfacePtr> anim_frames;
+        std::vector<int> anim_delays_ms;
     };
     std::shared_ptr<LoadJob> active_load_;
 

@@ -54,6 +54,8 @@ void GalleryView::set_items(std::vector<GalleryItem> items, bool reset_scroll) {
     hover_heart_ = false;
     pressed_index_ = -1;
     pressed_heart_ = false;
+    last_selected_index_ = -1;
+    close_context_menu();
     if (reset_scroll) {
         scroll_y_ = 0.0;
         last_frame_scroll_y_ = 0.0;
@@ -150,6 +152,8 @@ void GalleryView::clear_collapsed_sections() {
 
 void GalleryView::set_selection_mode(bool enabled, bool auto_select_new) {
     selection_mode_ = enabled;
+    last_selected_index_ = -1;
+    close_context_menu();
     stream_sel_policy_ = auto_select_new ? StreamSelectionPolicy::NewOnly : StreamSelectionPolicy::None;
     if (selection_mode_) {
         selected_.assign(items_.size(), false);
@@ -191,6 +195,30 @@ void GalleryView::toggle_selection(size_t index) {
     if (index >= items_.size() || !is_media_kind(items_[index].kind)) return;
     if (selected_.size() != items_.size()) selected_.resize(items_.size(), false);
     selected_[index] = !selected_[index];
+    last_selected_index_ = static_cast<int>(index);
+    if (on_selection_changed_) on_selection_changed_(selected_count());
+}
+
+void GalleryView::select_range_to(size_t index) {
+    if (index >= items_.size()) return;
+    if (selected_.size() != items_.size()) selected_.resize(items_.size(), false);
+    if (last_selected_index_ < 0 || static_cast<size_t>(last_selected_index_) >= items_.size()) {
+        if (is_media_kind(items_[index].kind)) {
+            selected_[index] = true;
+            last_selected_index_ = static_cast<int>(index);
+            if (on_selection_changed_) on_selection_changed_(selected_count());
+        }
+        return;
+    }
+    size_t a = std::min(static_cast<size_t>(last_selected_index_), index);
+    size_t b = std::max(static_cast<size_t>(last_selected_index_), index);
+    for (size_t i = a; i <= b; ++i) {
+        if (is_media_kind(items_[i].kind) &&
+            !(!items_[i].previews.empty() && items_[i].previews[0].is_archive_member())) {
+            selected_[i] = true;
+        }
+    }
+    last_selected_index_ = static_cast<int>(index);
     if (on_selection_changed_) on_selection_changed_(selected_count());
 }
 
@@ -440,11 +468,152 @@ int GalleryView::hit_test_item(int mx, int my, const Rect& viewport, bool* hit_h
     return -1;
 }
 
+void GalleryView::open_context_menu(size_t item_idx, int mx, int my, const Rect& viewport) {
+    if (item_idx >= items_.size()) {
+        close_context_menu();
+        return;
+    }
+    const auto& item = items_[item_idx];
+    const bool is_archive_member =
+        (!item.previews.empty() && item.previews[0].is_archive_member());
+    const bool is_media = is_media_kind(item.kind);
+    const bool is_container = (item.kind == ItemKind::Directory || item.kind == ItemKind::Archive);
+
+    ctx_rows_.clear();
+    auto add = [&](GalleryContextAction act, std::string label, IconKind icon,
+                   bool danger = false, bool sep = false) {
+        ContextMenuRow row;
+        row.action = act;
+        row.label = std::move(label);
+        row.icon = icon;
+        row.danger = danger;
+        row.separator_before = sep;
+        ctx_rows_.push_back(std::move(row));
+    };
+
+    add(GalleryContextAction::Open,
+        item.kind == ItemKind::Video ? tr("ctx.play_video", "Play Video")
+                                     : tr("ctx.open", "Open"),
+        item.kind == ItemKind::Video ? IconKind::Play : IconKind::Folder);
+
+    if (is_container) {
+        add(GalleryContextAction::ReadAsComic, tr("ctx.read_comic", "Read as Comic"),
+            IconKind::StripMode);
+    }
+    if (is_media && !is_archive_member) {
+        add(GalleryContextAction::ToggleFavorite, tr("btn.favorite"),
+            item.favorite ? IconKind::HeartFilled : IconKind::Heart);
+        if (!selection_mode_) {
+            add(GalleryContextAction::SelectItem, tr("ctx.select", "Select"), IconKind::Save);
+        }
+    }
+
+    if (!is_archive_member) {
+        add(GalleryContextAction::Rename, tr("ctx.rename", "Rename (F2)"), IconKind::Edit, false, true);
+        if (is_media) {
+            add(GalleryContextAction::CopyTo, tr("btn.copy_to"), IconKind::Folder);
+            add(GalleryContextAction::MoveTo, tr("btn.move_to", "Move to..."), IconKind::Folder);
+        }
+    }
+    add(GalleryContextAction::RevealInFolder, tr("menu.open_folder"), IconKind::Folder, false,
+        is_archive_member);
+
+    if (is_media && !is_archive_member) {
+        add(GalleryContextAction::TrashItem, tr("menu.trash_image"), IconKind::Trash, true, true);
+    }
+
+    const int menu_w = 248;
+    const int pad_y = 6;
+    const int row_h = 32;
+    const int row_gap = 2;
+    const int sep_extra = 9;
+
+    int total_h = pad_y * 2;
+    for (size_t i = 0; i < ctx_rows_.size(); ++i) {
+        if (ctx_rows_[i].separator_before) total_h += sep_extra;
+        total_h += row_h;
+        if (i + 1 < ctx_rows_.size()) total_h += row_gap;
+    }
+
+    int x = mx;
+    int y = my;
+    if (x + menu_w > viewport.x + viewport.w - 8) x = mx - menu_w;
+    if (y + total_h > viewport.y + viewport.h - 8) y = my - total_h;
+    x = std::clamp(x, viewport.x + 8, std::max(viewport.x + 8, viewport.x + viewport.w - menu_w - 8));
+    y = std::clamp(y, viewport.y + 8, std::max(viewport.y + 8, viewport.y + viewport.h - total_h - 8));
+
+    ctx_rect_ = Rect{x, y, menu_w, total_h};
+    int cy = y + pad_y;
+    for (auto& row : ctx_rows_) {
+        if (row.separator_before) cy += sep_extra;
+        row.rect = Rect{x + 6, cy, menu_w - 12, row_h};
+        cy += row_h + row_gap;
+    }
+    ctx_open_ = true;
+    ctx_item_index_ = static_cast<int>(item_idx);
+    ctx_hover_ = -1;
+}
+
 bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
     const GridLayout& gl = ensure_layout(viewport);
     scrollbar_.set_bounds(Rect{viewport.x + viewport.w - gl.scrollbar_w, viewport.y,
                                gl.scrollbar_w, viewport.h});
     scrollbar_.set_metrics(scroll_y_, viewport.h, gl.content_h);
+
+    // Floating right-click context menu interaction
+    if (ctx_open_) {
+        if (e.type == SDL_MOUSEMOTION) {
+            ctx_hover_ = -1;
+            for (size_t i = 0; i < ctx_rows_.size(); ++i) {
+                if (ctx_rows_[i].rect.contains(e.motion.x, e.motion.y)) {
+                    ctx_hover_ = static_cast<int>(i);
+                    break;
+                }
+            }
+            return ctx_rect_.contains(e.motion.x, e.motion.y);
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+            for (const auto& row : ctx_rows_) {
+                if (row.rect.contains(e.button.x, e.button.y)) {
+                    GalleryContextAction act = row.action;
+                    int ti = ctx_item_index_;
+                    close_context_menu();
+                    if (ti >= 0 && static_cast<size_t>(ti) < items_.size() && on_context_action_) {
+                        on_context_action_(static_cast<size_t>(ti),
+                                           items_[static_cast<size_t>(ti)], act);
+                    }
+                    return true;
+                }
+            }
+            close_context_menu();
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) {
+            int idx = hit_test_item(e.button.x, e.button.y, viewport, nullptr);
+            if (context_menu_enabled_ && idx >= 0) {
+                open_context_menu(static_cast<size_t>(idx), e.button.x, e.button.y, viewport);
+            } else {
+                close_context_menu();
+            }
+            return true;
+        }
+        if (e.type == SDL_MOUSEWHEEL || e.type == SDL_FINGERDOWN) {
+            close_context_menu();
+        }
+    }
+
+    if (context_menu_enabled_ && e.type == SDL_MOUSEBUTTONDOWN &&
+        e.button.button == SDL_BUTTON_RIGHT && viewport.contains(e.button.x, e.button.y)) {
+        int idx = hit_test_item(e.button.x, e.button.y, viewport, nullptr);
+        if (idx >= 0) {
+            autoscroll_active_ = false;
+            mouse_drag_armed_ = false;
+            mouse_dragging_ = false;
+            hovered_index_ = idx;
+            open_context_menu(static_cast<size_t>(idx), e.button.x, e.button.y, viewport);
+            return true;
+        }
+    }
 
     if (autoscroll_active_) {
         if (e.type == SDL_MOUSEMOTION) {
@@ -779,8 +948,20 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         pressed_heart_ = false;
         if (idx >= 0 && idx == was_pressed) {
             size_t ui = static_cast<size_t>(idx);
+            const SDL_Keymod mods = SDL_GetModState();
+            const bool shift_held = (mods & KMOD_SHIFT) != 0;
+            const bool ctrl_held = platform::is_ctrl_pressed();
+            const bool selectable_media =
+                is_media_kind(items_[ui].kind) &&
+                !(!items_[ui].previews.empty() && items_[ui].previews[0].is_archive_member());
             if (selection_mode_) {
-                toggle_selection(ui);
+                if (shift_held && last_selected_index_ >= 0) {
+                    select_range_to(ui);
+                } else {
+                    toggle_selection(ui);
+                }
+            } else if ((ctrl_held || shift_held) && selectable_media && on_quick_select_) {
+                on_quick_select_(ui, shift_held);
             } else if (was_heart && hh) {
                 if (on_toggle_favorite_) on_toggle_favorite_(ui, items_[ui]);
             } else {
@@ -936,6 +1117,7 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
 }
 
 bool GalleryView::wants_hand_cursor() const noexcept {
+    if (ctx_open_) return ctx_hover_ >= 0;
     return hovered_header_ >= 0 || hovered_index_ >= 0 || scrollbar_.wants_hand_cursor();
 }
 
@@ -1406,6 +1588,50 @@ void GalleryView::render(SDL_Renderer* r,
         const int dir_y = (std::abs(dy) > 16) ? ((dy > 0) ? 1 : -1) : 0;
         ui_draw::draw_autoscroll_indicator(r, autoscroll_origin_x_, autoscroll_origin_y_,
                                            false, true, 0, dir_y, theme);
+    }
+
+    // Floating Right-Click Context Menu
+    if (ctx_open_ && !ctx_rows_.empty()) {
+        const bool dark_theme = (theme.bg.r < 128);
+        ui_draw::fill_rounded_rect(
+            r, Rect{ctx_rect_.x + 2, ctx_rect_.y + 4, ctx_rect_.w, ctx_rect_.h},
+            9, Color{0, 0, 0, 115});
+        ui_draw::fill_rounded_rect(r, ctx_rect_, 9, theme.topbar_bg);
+        ui_draw::draw_rounded_rect(r, ctx_rect_, 9, theme.card_border);
+
+        const Color danger_fg = dark_theme ? Color{245, 115, 115, 255} : Color{195, 42, 48, 255};
+        const Color danger_hover = dark_theme ? Color{195, 55, 65, 58} : Color{220, 60, 70, 34};
+
+        for (size_t i = 0; i < ctx_rows_.size(); ++i) {
+            const auto& row = ctx_rows_[i];
+            if (row.separator_before) {
+                int sy = row.rect.y - 5;
+                ui_draw::fill_rect(r, Rect{ctx_rect_.x + 10, sy, ctx_rect_.w - 20, 1},
+                                   theme.topbar_border);
+            }
+
+            const bool hovered = (static_cast<int>(i) == ctx_hover_);
+            if (hovered) {
+                ui_draw::fill_rounded_rect(r, row.rect, 6,
+                                           row.danger ? danger_hover : theme.button_hover);
+            }
+
+            Color fg = row.danger ? danger_fg : theme.text;
+            Color icon_c = row.danger
+                               ? danger_fg
+                               : (row.icon == IconKind::HeartFilled ? theme.accent : theme.text_muted);
+            if (row.icon != IconKind::None) {
+                Rect ibox{row.rect.x + 10, row.rect.y + (row.rect.h - 15) / 2, 15, 15};
+                vector_icons::draw(r, row.icon, ibox, icon_c);
+            }
+
+            int tx = row.rect.x + 34;
+            int max_w = (row.rect.x + row.rect.w) - tx - 10;
+            int tw = 0, th = 0;
+            fonts.measure(row.label, 14, tw, th);
+            fonts.draw_text_ellipsized(r, row.label, tx,
+                                       row.rect.y + (row.rect.h - th) / 2, max_w, 14, fg);
+        }
     }
 
     SDL_RenderSetClipRect(r, nullptr);

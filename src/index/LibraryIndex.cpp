@@ -475,35 +475,30 @@ void inspect_subdirectory(const fs::path& dir,
 
 } // namespace
 
-void LibraryIndex::sort_items(std::vector<GalleryItem>& items, SortMode sort_mode) {
-    std::sort(items.begin(), items.end(), [sort_mode](const GalleryItem& a, const GalleryItem& b) {
-        // Keep folders & archives gently grouped or intermixed?
-        // For mom-friendly browsing, putting folders/archives first when sorting by Name,
-        // and newest-first across everything when sorting by Date feels super intuitive.
+void LibraryIndex::sort_items(std::vector<GalleryItem>& items,
+                              SortMode sort_mode,
+                              bool sort_reversed) {
+    std::sort(items.begin(), items.end(),
+              [sort_mode, sort_reversed](const GalleryItem& a, const GalleryItem& b) {
         if (sort_mode == SortMode::Date) {
             int64_t da = a.date_taken > 0 ? a.date_taken : a.mtime;
             int64_t db = b.date_taken > 0 ? b.date_taken : b.mtime;
-            if (da != db) return da > db; // Newest first
-            return natural_less(a.name, b.name);
+            if (da != db) return sort_reversed ? (da < db) : (da > db);
+            return sort_reversed ? natural_less(b.name, a.name) : natural_less(a.name, b.name);
         }
 
-        // Name sort: loose images and albums in natural order (directories/archives slightly grouped?
-        // Actually grouping folders/archives or mixing: let's put loose photos vs collections cleanly:
-        // Wait — in pics/, whale wallpapers + folders 12-15 + 184-187.cbz all look great with
-        // Folders/CBZs cleanly sorted alongside or after loose photos. Let's group Images first,
-        // then Folders & CBZ books, or Folders first? Actually Folders/Books first is standard in OS galleries,
-        // OR Images first so photos are immediately visible! Let's put Images first, then Folders & CBZs,
-        // so family photos are always front-and-center while manga folders/CBZs sit neatly together!)
         const bool a_container = !is_media_kind(a.kind);
         const bool b_container = !is_media_kind(b.kind);
         if (a_container != b_container) {
-            return !a_container; // Images first, then folders & CBZ books
+            return !a_container; // Media first, then folders & archives
         }
-        return natural_less(a.name, b.name);
+        return sort_reversed ? natural_less(b.name, a.name) : natural_less(a.name, b.name);
     });
 }
 
-std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir, SortMode sort_mode) {
+std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir,
+                                                      SortMode sort_mode,
+                                                      bool sort_reversed) {
     std::vector<GalleryItem> items;
     std::error_code ec;
     if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) {
@@ -546,21 +541,22 @@ std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir, SortM
     }
 
     ExifDateCache::instance().flush();
-    sort_items(items, sort_mode);
+    sort_items(items, sort_mode, sort_reversed);
     return items;
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_roots(const std::vector<fs::path>& roots,
-                                                  SortMode sort_mode) {
+                                                  SortMode sort_mode,
+                                                  bool sort_reversed) {
     if (roots.size() == 1) {
-        return scan_directory(roots[0], sort_mode);
+        return scan_directory(roots[0], sort_mode, sort_reversed);
     }
 
     std::vector<GalleryItem> all;
     std::unordered_set<std::string> seen;
 
     for (const auto& root : roots) {
-        auto part = scan_directory(root, sort_mode);
+        auto part = scan_directory(root, sort_mode, sort_reversed);
         for (auto& item : part) {
             std::error_code ec;
             fs::path canon = fs::weakly_canonical(item.path, ec);
@@ -571,17 +567,19 @@ std::vector<GalleryItem> LibraryIndex::scan_roots(const std::vector<fs::path>& r
         }
     }
 
-    sort_items(all, sort_mode);
+    sort_items(all, sort_mode, sort_reversed);
     return all;
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_directory_expanded(const fs::path& dir,
-                                                               SortMode sort_mode) {
-    return scan_roots_expanded({dir}, sort_mode);
+                                                               SortMode sort_mode,
+                                                               bool sort_reversed) {
+    return scan_roots_expanded({dir}, sort_mode, sort_reversed);
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs::path>& roots,
-                                                           SortMode sort_mode) {
+                                                           SortMode sort_mode,
+                                                           bool sort_reversed) {
     std::vector<GalleryItem> root_loose;
     std::vector<GalleryItem> root_archives;
 
@@ -679,7 +677,7 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
                         int64_t parsed = parse_folder_date_name(fname);
                         sec.latest_date = (parsed > 0) ? parsed : dir_mt;
                     }
-                    sort_items(sec.items, sort_mode);
+                    sort_items(sec.items, sort_mode, sort_reversed);
                     folder_sections.push_back(std::move(sec));
                 }
             }
@@ -687,8 +685,8 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
     }
 
     ExifDateCache::instance().flush();
-    sort_items(root_loose, sort_mode);
-    sort_items(root_archives, sort_mode);
+    sort_items(root_loose, sort_mode, sort_reversed);
+    sort_items(root_archives, sort_mode, sort_reversed);
 
     std::vector<GalleryItem> result;
     result.reserve(root_loose.size() + root_archives.size() + folder_sections.size() * 16);
@@ -739,9 +737,13 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
         }
 
         std::sort(timeline.begin(), timeline.end(),
-                  [](const TimelineSection& a, const TimelineSection& b) {
-                      if (a.latest_date != b.latest_date) return a.latest_date > b.latest_date;
-                      return natural_less(a.sort_name, b.sort_name);
+                  [sort_reversed](const TimelineSection& a, const TimelineSection& b) {
+                      if (a.latest_date != b.latest_date) {
+                          return sort_reversed ? (a.latest_date < b.latest_date)
+                                               : (a.latest_date > b.latest_date);
+                      }
+                      return sort_reversed ? natural_less(b.sort_name, a.sort_name)
+                                           : natural_less(a.sort_name, b.sort_name);
                   });
 
         for (auto& ts_sec : timeline) {
@@ -752,8 +754,9 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
         }
     } else {
         std::sort(folder_sections.begin(), folder_sections.end(),
-                  [](const FolderSection& a, const FolderSection& b) {
-                      return natural_less(a.name, b.name);
+                  [sort_reversed](const FolderSection& a, const FolderSection& b) {
+                      return sort_reversed ? natural_less(b.name, a.name)
+                                           : natural_less(a.name, b.name);
                   });
 
         // 1. Loose root photos
@@ -796,12 +799,14 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_directory_flat(const fs::path& dir,
-                                                           SortMode sort_mode) {
-    return scan_roots_flat({dir}, sort_mode);
+                                                           SortMode sort_mode,
+                                                           bool sort_reversed) {
+    return scan_roots_flat({dir}, sort_mode, sort_reversed);
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::path>& roots,
-                                                       SortMode sort_mode) {
+                                                       SortMode sort_mode,
+                                                       bool sort_reversed) {
     static constexpr int kMaxFlatDepth = 8;
     std::vector<GalleryItem> items;
     std::unordered_set<std::string> seen_dirs;
@@ -874,14 +879,18 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::pat
     }
 
     ExifDateCache::instance().flush();
-    sort_items(items, sort_mode);
+    sort_items(items, sort_mode, sort_reversed);
     return items;
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_archive(const fs::path& archive_path,
-                                                    SortMode /*sort_mode*/) {
+                                                    SortMode /*sort_mode*/,
+                                                    bool sort_reversed) {
     std::vector<GalleryItem> items;
     auto imgs = list_archive_images(archive_path);
+    if (sort_reversed) {
+        std::reverse(imgs.begin(), imgs.end());
+    }
     items.reserve(imgs.size());
     for (auto& mk : imgs) {
         GalleryItem item;
@@ -901,7 +910,8 @@ std::vector<GalleryItem> LibraryIndex::scan_archive(const fs::path& archive_path
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_file_list(const std::vector<fs::path>& files,
-                                                      SortMode sort_mode) {
+                                                      SortMode sort_mode,
+                                                      bool sort_reversed) {
     std::vector<GalleryItem> items;
     std::error_code ec;
     for (const auto& p : files) {
@@ -910,7 +920,7 @@ std::vector<GalleryItem> LibraryIndex::scan_file_list(const std::vector<fs::path
         items.push_back(make_image_item(p, fs::file_size(p, ec), sort_mode == SortMode::Date, true));
     }
     ExifDateCache::instance().flush();
-    sort_items(items, sort_mode);
+    sort_items(items, sort_mode, sort_reversed);
     return items;
 }
 

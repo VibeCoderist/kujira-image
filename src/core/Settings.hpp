@@ -11,6 +11,7 @@ struct Settings {
     std::vector<std::filesystem::path> indexed_dirs;
     ThemeMode theme = ThemeMode::DarkOcean;
     SortMode sort_mode = SortMode::Name;
+    bool sort_reversed = false; // False: A-Z / Newest first; True: Z-A / Oldest first
     std::string language = "en"; // Language code matching lang/<code>.lang
     FolderDisplayMode folder_mode = FolderDisplayMode::Card; // Card (2x2), Line (headers), or Flat (recursive grid)
     bool frameless_gallery_tiles = false; // Render gallery images without surrounding rounded card boxes and tighter spacing

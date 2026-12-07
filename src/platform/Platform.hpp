@@ -74,6 +74,16 @@ bool print_image(const std::filesystem::path& path);
 // Opens a file (e.g. a video) in the user's default OS application.
 bool open_with_default_app(const std::filesystem::path& path);
 
+// Opens an http(s) URL in the user's default browser.
+bool open_url(const std::string& url);
+
+// Opt-in only: queries GitHub Releases API for the latest tag (e.g. "0.3.6").
+// Never called automatically; returns std::nullopt if offline or unavailable.
+std::optional<std::string> fetch_latest_github_tag(const std::string& repo_slug);
+
+// Compares dotted version strings ("0.3.5" vs "v0.3.6"): returns -1, 0, or +1.
+int compare_semver(const std::string& a, const std::string& b) noexcept;
+
 // Extracts a video frame thumbnail as tightly packed RGBA32 bytes using zero-bloat OS/system tools.
 // Returns false if no thumbnail could be generated (caller renders a clean video placeholder).
 bool extract_video_thumbnail(const std::filesystem::path& video_path,

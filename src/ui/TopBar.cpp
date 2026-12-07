@@ -32,6 +32,7 @@ enum MenuIds {
     kMenuReverseZoom = 119,
     kMenuTouchMomentum = 120,
     kMenuFramelessTiles = 121,
+    kMenuCheckUpdates = 122,
     kMenuCopyImage = 105,
     kMenuPrintImage = 106,
     kMenuRevealFolder = 107,
@@ -47,6 +48,7 @@ TopBar::TopBar()
       btn_add_folder_("", IconKind::Plus),
       btn_device_import_("Import", IconKind::Camera),
       btn_sort_("Name", IconKind::Sort),
+      btn_sort_dir_("A-Z", IconKind::None),
       btn_expand_folders_("Split", IconKind::GridMode),
       btn_strip_mode_("Strip", IconKind::StripMode),
       slider_thumb_size_(110.0f, 400.0f, 220.0f, "Size"),
@@ -88,9 +90,16 @@ TopBar::TopBar()
       btn_redo_("Redo", IconKind::None),
       btn_reset_edit_("Reset", IconKind::Reset),
       btn_sel_copy_("Copy to...", IconKind::Folder),
+      btn_sel_move_("Move to...", IconKind::Folder),
       btn_sel_fav_("Favorite", IconKind::Heart),
       btn_sel_trash_("Trash", IconKind::Trash),
       btn_filter_clear_("", IconKind::Reset),
+      btn_filter_kind_{
+          Button("All", IconKind::None),
+          Button("Photos", IconKind::None),
+          Button("Videos", IconKind::Play),
+          Button("Favorites", IconKind::Heart),
+      },
       btn_prev_chapter_("< Ch", IconKind::None),
       btn_next_chapter_("Ch >", IconKind::None),
       btn_reader_flow_("Vertical", IconKind::None),
@@ -155,15 +164,20 @@ void TopBar::apply_language() {
     btn_dim_minus_.set_label(tr("btn.dim_minus"));
     btn_dim_plus_.set_label(tr("btn.dim_plus"));
     btn_sel_copy_.set_label(tr("btn.copy_to"));
+    btn_sel_move_.set_label(tr("btn.move_to", "Move to..."));
     btn_sel_fav_.set_label(tr("btn.favorite"));
     btn_sel_trash_.set_label(tr("btn.trash"));
+    btn_filter_kind_[0].set_label(tr("filter.all", "All"));
+    btn_filter_kind_[1].set_label(tr("filter.photos", "Photos"));
+    btn_filter_kind_[2].set_label(tr("filter.videos", "Videos"));
+    btn_filter_kind_[3].set_label(tr("btn.favorites", "Favorites"));
     btn_prev_chapter_.set_label(tr("btn.prev_ch"));
     btn_next_chapter_.set_label(tr("btn.next_ch"));
     btn_reader_flow_.set_label(reader_direction_ == StripDirection::Vertical
                                    ? tr("btn.flow_vertical")
                                    : tr("btn.flow_horizontal"));
     btn_reader_margin_.set_label(tr_fmt("btn.gap", std::to_string(reader_page_margin_)));
-    btn_sort_.set_label(sort_mode_ == SortMode::Date ? tr("btn.sort_date") : tr("btn.sort_name"));
+    set_sort_mode(sort_mode_, sort_reversed_);
     set_folder_mode(folder_mode_);
     btn_root_switcher_.set_label(active_root_label());
     if (!devices_.empty()) {
@@ -216,6 +230,9 @@ void TopBar::set_callbacks(TopBarCallbacks cb) {
         }
     });
     btn_sort_.set_on_click([this]() { if (cb_.on_toggle_sort) cb_.on_toggle_sort(); });
+    btn_sort_dir_.set_on_click([this]() {
+        if (cb_.on_toggle_sort_direction) cb_.on_toggle_sort_direction();
+    });
     btn_expand_folders_.set_on_click([this]() {
         if (cb_.on_toggle_expand_folders) cb_.on_toggle_expand_folders();
     });
@@ -314,9 +331,17 @@ void TopBar::set_callbacks(TopBarCallbacks cb) {
 
     // Gallery batch-select & filter bar
     btn_sel_copy_.set_on_click([this]() { if (cb_.on_batch_copy) cb_.on_batch_copy(); });
+    btn_sel_move_.set_on_click([this]() { if (cb_.on_batch_move) cb_.on_batch_move(); });
     btn_sel_fav_.set_on_click([this]() { if (cb_.on_batch_favorite) cb_.on_batch_favorite(); });
     btn_sel_trash_.set_on_click([this]() { if (cb_.on_batch_trash) cb_.on_batch_trash(); });
     btn_filter_clear_.set_on_click([this]() { if (cb_.on_clear_filter) cb_.on_clear_filter(); });
+    for (int i = 0; i < 4; ++i) {
+        btn_filter_kind_[i].set_on_click([this, i]() {
+            if (cb_.on_filter_kind_changed) {
+                cb_.on_filter_kind_changed(static_cast<GalleryFilterKind>(i));
+            }
+        });
+    }
 
     // Strip / comic reader
     btn_prev_chapter_.set_on_click([this]() { if (cb_.on_prev_chapter) cb_.on_prev_chapter(); });
@@ -361,9 +386,16 @@ void TopBar::set_theme_mode(ThemeMode theme) {
     btn_theme_.set_icon(theme == ThemeMode::DarkOcean ? IconKind::Sun : IconKind::Moon);
 }
 
-void TopBar::set_sort_mode(SortMode sort) {
+void TopBar::set_sort_mode(SortMode sort, bool reversed) {
     sort_mode_ = sort;
+    sort_reversed_ = reversed;
     btn_sort_.set_label(sort == SortMode::Date ? tr("btn.sort_date") : tr("btn.sort_name"));
+    if (sort == SortMode::Date) {
+        btn_sort_dir_.set_label(reversed ? tr("btn.sort_old", "Old") : tr("btn.sort_new", "New"));
+    } else {
+        btn_sort_dir_.set_label(reversed ? "Z-A" : "A-Z");
+    }
+    btn_sort_dir_.set_active(reversed);
 }
 
 void TopBar::set_folder_mode(FolderDisplayMode mode) {
@@ -519,16 +551,25 @@ void TopBar::set_chapter_nav(bool has_prev, bool has_next) {
     has_next_chapter_ = has_next;
 }
 
-void TopBar::set_filter_state(bool open, const std::string& query, size_t shown, size_t total) {
+void TopBar::set_filter_state(bool open,
+                              const std::string& query,
+                              GalleryFilterKind kind,
+                              size_t shown,
+                              size_t total) {
     filter_open_ = open;
     filter_query_ = query;
+    filter_kind_ = kind;
     filter_shown_ = shown;
     filter_total_ = total;
+    for (int i = 0; i < 4; ++i) {
+        btn_filter_kind_[i].set_active(static_cast<int>(kind) == i);
+    }
 }
 
 void TopBar::set_select_count(int selected_count) {
     bool any = selected_count > 0;
     btn_sel_copy_.set_enabled(any);
+    btn_sel_move_.set_enabled(any);
     btn_sel_fav_.set_enabled(any);
     btn_sel_trash_.set_enabled(any);
     btn_sel_copy_.set_primary(any);
@@ -544,12 +585,12 @@ bool TopBar::is_draggable_point(int x, int y) const noexcept {
 
     const Widget* main_widgets[] = {
         &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
         &btn_fullscreen_, &btn_theme_, &btn_menu_,
         &btn_win_min_, &btn_win_max_, &btn_win_close_,
         &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
         &btn_fav_, &btn_info_, &btn_edit_, &btn_fit_,
-        &btn_sel_copy_, &btn_sel_fav_, &btn_sel_trash_,
+        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_,
         &btn_prev_chapter_, &btn_next_chapter_,
         &btn_reader_flow_, &btn_reader_margin_,
         &slider_reader_zoom_, &btn_dim_minus_, &btn_dim_plus_,
@@ -694,6 +735,7 @@ void TopBar::rebuild_menu_rows() {
     add(kMenuFramelessTiles, tr("menu.frameless_tiles"), true, frameless_tiles_);
     add(kMenuDarkTheme, tr("menu.dark_theme"), true, theme_mode_ == ThemeMode::DarkOcean);
     add(kMenuRegisterApp, tr("menu.register_app"));
+    add(kMenuCheckUpdates, tr("menu.check_updates", "Check for Updates..."));
 
     menu_rect_ = Rect{pop_x, pop_y, pop_w, (cy + 6) - pop_y};
     rebuild_lang_submenu_rows(lang_y);
@@ -853,6 +895,7 @@ void TopBar::layout(int window_w, FontManager& fonts) {
     btn_add_folder_.set_visible(false);
     btn_device_import_.set_visible(false);
     btn_sort_.set_visible(false);
+    btn_sort_dir_.set_visible(false);
     btn_expand_folders_.set_visible(false);
     btn_strip_mode_.set_visible(false);
     slider_thumb_size_.set_visible(false);
@@ -869,9 +912,11 @@ void TopBar::layout(int window_w, FontManager& fonts) {
     btn_fit_.set_visible(false);
 
     btn_sel_copy_.set_visible(false);
+    btn_sel_move_.set_visible(false);
     btn_sel_fav_.set_visible(false);
     btn_sel_trash_.set_visible(false);
     btn_filter_clear_.set_visible(false);
+    for (int i = 0; i < 4; ++i) btn_filter_kind_[i].set_visible(false);
 
     btn_prev_chapter_.set_visible(false);
     btn_next_chapter_.set_visible(false);
@@ -961,6 +1006,12 @@ void TopBar::layout(int window_w, FontManager& fonts) {
         slider_thumb_size_.set_bounds(Rect{rx, by, sw, bh});
         rx -= gap;
 
+        int dir_w = btn_sort_dir_.preferred_width(fonts, bh);
+        rx -= dir_w;
+        btn_sort_dir_.set_visible(true);
+        btn_sort_dir_.set_bounds(Rect{rx, by, dir_w, bh});
+        rx -= 4;
+
         int sort_w = btn_sort_.preferred_width(fonts, bh);
         rx -= sort_w;
         btn_sort_.set_visible(true);
@@ -991,6 +1042,12 @@ void TopBar::layout(int window_w, FontManager& fonts) {
         rx -= fw;
         btn_sel_fav_.set_visible(true);
         btn_sel_fav_.set_bounds(Rect{rx, by, fw, bh});
+        rx -= 6;
+
+        int mw = btn_sel_move_.preferred_width(fonts, bh);
+        rx -= mw;
+        btn_sel_move_.set_visible(true);
+        btn_sel_move_.set_bounds(Rect{rx, by, mw, bh});
         rx -= 6;
 
         int cw = btn_sel_copy_.preferred_width(fonts, bh);
@@ -1115,11 +1172,25 @@ void TopBar::layout(int window_w, FontManager& fonts) {
         filter_open_) {
         const int fy = kMainHeight + 5;
         const int fh = kFilterStripHeight - 10;
-        const int fw = std::clamp(window_w_ - 160, 220, 440);
-        const int fx = (window_w_ - fw) / 2;
+        int pills_w = 0;
+        int pw[4]{};
+        for (int i = 0; i < 4; ++i) {
+            pw[i] = btn_filter_kind_[i].preferred_width(fonts, fh);
+            pills_w += pw[i] + 4;
+        }
+        const int fw = std::clamp(window_w_ - pills_w - 130, 180, 340);
+        const int total_w = fw + 10 + pills_w;
+        const int fx = std::max(14, (window_w_ - total_w - 64) / 2);
         filter_box_rect_ = Rect{fx, fy, fw, fh};
         btn_filter_clear_.set_visible(true);
         btn_filter_clear_.set_bounds(Rect{fx + fw - fh, fy + 2, fh - 4, fh - 4});
+
+        int px = fx + fw + 10;
+        for (int i = 0; i < 4; ++i) {
+            btn_filter_kind_[i].set_visible(true);
+            btn_filter_kind_[i].set_bounds(Rect{px, fy, pw[i], fh});
+            px += pw[i] + 4;
+        }
     } else {
         filter_box_rect_ = Rect{};
     }
@@ -1373,6 +1444,9 @@ bool TopBar::handle_event(const SDL_Event& e) {
                         } else if (id == kMenuRegisterApp) {
                             close_dropdown();
                             if (cb_.on_register_default_app) cb_.on_register_default_app();
+                        } else if (id == kMenuCheckUpdates) {
+                            close_dropdown();
+                            if (cb_.on_check_updates) cb_.on_check_updates();
                         } else if (id == kMenuSaveEmail) {
                             close_dropdown();
                             if (cb_.on_save_email_copy) cb_.on_save_email_copy();
@@ -1499,7 +1573,7 @@ bool TopBar::handle_event(const SDL_Event& e) {
 
     Widget* widgets[] = {
         &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
         &btn_fullscreen_, &btn_theme_, &btn_menu_,
         &btn_win_min_, &btn_win_max_, &btn_win_close_,
         &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
@@ -1507,7 +1581,8 @@ bool TopBar::handle_event(const SDL_Event& e) {
         &slider_brightness_, &slider_contrast_, &slider_saturation_, &slider_warmth_,
         &btn_auto_enhance_, &btn_edit_more_, &btn_crop_, &btn_crop_aspect_,
         &btn_compare_, &btn_save_copy_,
-        &btn_sel_copy_, &btn_sel_fav_, &btn_sel_trash_, &btn_filter_clear_,
+        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_, &btn_filter_clear_,
+        &btn_filter_kind_[0], &btn_filter_kind_[1], &btn_filter_kind_[2], &btn_filter_kind_[3],
         &btn_prev_chapter_, &btn_next_chapter_,
         &btn_reader_flow_, &btn_reader_margin_,
         &slider_reader_zoom_, &btn_dim_minus_, &btn_dim_plus_,
@@ -1541,7 +1616,7 @@ bool TopBar::wants_hand_cursor() const noexcept {
 
     const Widget* widgets[] = {
         &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
         &btn_fullscreen_, &btn_theme_, &btn_menu_,
         &btn_win_min_, &btn_win_max_, &btn_win_close_,
         &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
@@ -1555,7 +1630,8 @@ bool TopBar::wants_hand_cursor() const noexcept {
         &btn_preset_[3], &btn_preset_[4], &btn_preset_[5],
         &btn_rot_ccw_, &btn_rot_cw_, &btn_flip_h_,
         &btn_undo_, &btn_redo_, &btn_reset_edit_,
-        &btn_sel_copy_, &btn_sel_fav_, &btn_sel_trash_, &btn_filter_clear_,
+        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_, &btn_filter_clear_,
+        &btn_filter_kind_[0], &btn_filter_kind_[1], &btn_filter_kind_[2], &btn_filter_kind_[3],
         &btn_prev_chapter_, &btn_next_chapter_,
         &btn_reader_flow_, &btn_reader_margin_,
         &slider_reader_zoom_, &btn_dim_minus_, &btn_dim_plus_,
@@ -1604,6 +1680,7 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     btn_add_folder_.render(r, theme, fonts);
     btn_device_import_.render(r, theme, fonts);
     btn_sort_.render(r, theme, fonts);
+    btn_sort_dir_.render(r, theme, fonts);
     btn_expand_folders_.render(r, theme, fonts);
     btn_strip_mode_.render(r, theme, fonts);
     slider_thumb_size_.render(r, theme, fonts);
@@ -1617,6 +1694,7 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     btn_edit_.render(r, theme, fonts);
     btn_fit_.render(r, theme, fonts);
     btn_sel_copy_.render(r, theme, fonts);
+    btn_sel_move_.render(r, theme, fonts);
     btn_sel_fav_.render(r, theme, fonts);
     btn_sel_trash_.render(r, theme, fonts);
     btn_prev_chapter_.render(r, theme, fonts);
@@ -1690,11 +1768,13 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
             ui_draw::fill_rect(r, Rect{cx, ty + 1, 2, std::max(12, qh - 2)}, theme.accent);
         }
         btn_filter_clear_.render(r, theme, fonts);
+        for (int i = 0; i < 4; ++i) btn_filter_kind_[i].render(r, theme, fonts);
 
+        int count_x = btn_filter_kind_[3].bounds().x + btn_filter_kind_[3].bounds().w + 10;
         std::string cnt = std::to_string(filter_shown_) + " / " + std::to_string(filter_total_);
         int cw = 0, ch = 0;
         fonts.measure(cnt, 13, cw, ch);
-        fonts.draw_text(r, cnt, filter_box_rect_.x + filter_box_rect_.w + 12,
+        fonts.draw_text(r, cnt, count_x,
                         filter_box_rect_.y + (filter_box_rect_.h - ch) / 2, 13, theme.text_muted);
     }
 

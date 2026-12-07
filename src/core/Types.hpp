@@ -64,6 +64,13 @@ enum class FolderDisplayMode {
     Flat = 2,
 };
 
+enum class GalleryFilterKind {
+    All = 0,
+    Photos = 1,
+    Videos = 2,
+    Favorites = 3,
+};
+
 enum class StripDirection {
     Vertical,
     Horizontal,

@@ -93,6 +93,8 @@ bool Settings::load(const fs::path& file_path) {
             theme = (val == "light") ? ThemeMode::LightSeaMist : ThemeMode::DarkOcean;
         } else if (key == "sort") {
             sort_mode = (val == "date") ? SortMode::Date : SortMode::Name;
+        } else if (key == "sort_reversed") {
+            sort_reversed = (val == "true" || val == "1" || val == "yes");
         } else if (key == "language" && !val.empty()) {
             language = val;
         } else if (key == "folder_mode") {
@@ -172,6 +174,7 @@ bool Settings::save(const fs::path& file_path) const {
     out << "[general]\n";
     out << "theme = " << (theme == ThemeMode::LightSeaMist ? "light" : "dark") << "\n";
     out << "sort = " << (sort_mode == SortMode::Date ? "date" : "name") << "\n";
+    out << "sort_reversed = " << (sort_reversed ? "true" : "false") << "\n";
     out << "language = " << language << "\n";
     const char* fm_str = "card";
     if (folder_mode == FolderDisplayMode::Line) fm_str = "line";

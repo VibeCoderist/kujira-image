@@ -74,8 +74,14 @@ private:
     void enter_gallery_select_mode();
     void exit_gallery_select_mode();
     void batch_copy_selected();
+    void batch_move_selected();
     void batch_favorite_selected();
     void batch_trash_selected();
+    void copy_or_move_paths(const std::vector<std::filesystem::path>& chosen, bool move_files);
+    void open_rename_dialog(const std::filesystem::path& target);
+    void close_rename_dialog();
+    void commit_rename_dialog();
+    void start_update_check();
     void open_dropped_path(const std::filesystem::path& path);
     void open_import_session(const std::string& source_name,
                              const std::filesystem::path& source_dir,
@@ -173,7 +179,19 @@ private:
     std::vector<GalleryItem> gallery_all_items_;
     bool filter_open_ = false;
     std::string filter_query_;
+    GalleryFilterKind filter_kind_ = GalleryFilterKind::All;
     bool gallery_select_mode_ = false;
+
+    // Inline Rename modal dialog state
+    bool rename_open_ = false;
+    std::filesystem::path rename_target_;
+    bool rename_is_dir_ = false;
+    std::string rename_stem_;
+    std::string rename_ext_;
+    Rect rename_modal_rect_{};
+    Rect rename_ok_rect_{};
+    Rect rename_cancel_rect_{};
+    int rename_hover_btn_ = 0; // 0=none, 1=cancel, 2=ok
 
     // Comic chapter & reading progress tracking
     std::string strip_book_id_;
@@ -220,12 +238,19 @@ private:
         std::vector<MediaKey> keys;
     };
 
+    struct UpdateCheckJob {
+        std::atomic<bool> finished{false};
+        std::mutex mutex;
+        std::optional<std::string> latest_tag;
+    };
+
     double app_time_sec_ = 0.0;
     double device_poll_timer_ = 0.0;
     std::vector<platform::MediaDevice> detected_devices_;
     std::shared_ptr<DevicePollJob> active_device_poll_;
     std::shared_ptr<GalleryScanJob> active_gallery_scan_;
     std::shared_ptr<PrethumbJob> active_prethumb_;
+    std::shared_ptr<UpdateCheckJob> active_update_check_;
 
     std::string import_source_name_;
     std::filesystem::path import_source_dir_;

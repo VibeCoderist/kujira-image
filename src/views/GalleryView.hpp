@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 #include "ui/ScrollBar.hpp"
 #include "ui/TouchTracker.hpp"
+#include "ui/VectorIcons.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -17,12 +18,27 @@ class FontManager;
 class ThumbCache;
 struct ThemePalette;
 
+enum class GalleryContextAction {
+    Open,
+    ReadAsComic,
+    ToggleFavorite,
+    SelectItem,
+    Rename,
+    CopyTo,
+    MoveTo,
+    RevealInFolder,
+    TrashItem,
+};
+
 class GalleryView {
 public:
     using ActivateCallback = std::function<void(size_t index, const GalleryItem& item)>;
     using TileSizeCallback = std::function<void(int new_tile_size)>;
     using FavoriteCallback = std::function<void(size_t index, const GalleryItem& item)>;
     using SelectionCallback = std::function<void(int selected_count)>;
+    using QuickSelectCallback = std::function<void(size_t index, bool shift_range)>;
+    using ContextActionCallback =
+        std::function<void(size_t index, const GalleryItem& item, GalleryContextAction action)>;
 
     GalleryView();
 
@@ -63,8 +79,21 @@ public:
     void select_all();
     void select_none();
     void toggle_selection(size_t index);
+    void select_range_to(size_t index);
+    void set_selection_anchor(int idx) noexcept { last_selected_index_ = idx; }
     const std::vector<bool>& selected_flags() const noexcept { return selected_; }
     int selected_count() const noexcept;
+    int hovered_index() const noexcept { return hovered_index_; }
+    void set_context_menu_enabled(bool enabled) noexcept {
+        context_menu_enabled_ = enabled;
+        if (!enabled) close_context_menu();
+    }
+    bool has_context_menu() const noexcept { return ctx_open_; }
+    void close_context_menu() noexcept {
+        ctx_open_ = false;
+        ctx_hover_ = -1;
+        ctx_item_index_ = -1;
+    }
 
     void set_tile_size(int px, int viewport_w, int viewport_h, double anchor_y_in_vp = 0.0);
     int tile_size() const noexcept { return tile_size_; }
@@ -87,6 +116,8 @@ public:
     void set_on_tile_size_changed(TileSizeCallback cb) { on_tile_size_changed_ = std::move(cb); }
     void set_on_toggle_favorite(FavoriteCallback cb) { on_toggle_favorite_ = std::move(cb); }
     void set_on_selection_changed(SelectionCallback cb) { on_selection_changed_ = std::move(cb); }
+    void set_on_quick_select(QuickSelectCallback cb) { on_quick_select_ = std::move(cb); }
+    void set_on_context_action(ContextActionCallback cb) { on_context_action_ = std::move(cb); }
 
     double scroll_y() const noexcept { return scroll_y_; }
     void set_scroll_y(double y) noexcept;
@@ -136,6 +167,16 @@ private:
     int hit_test_header(int mx, int my, const Rect& viewport) const;
     int hit_test_item(int mx, int my, const Rect& viewport, bool* hit_heart = nullptr) const;
     void clamp_scroll(const Rect& viewport);
+    void open_context_menu(size_t item_idx, int mx, int my, const Rect& viewport);
+
+    struct ContextMenuRow {
+        GalleryContextAction action = GalleryContextAction::Open;
+        std::string label;
+        IconKind icon = IconKind::None;
+        bool danger = false;
+        bool separator_before = false;
+        Rect rect{};
+    };
 
     std::vector<GalleryItem> items_;
     std::vector<int32_t> item_month_keys_; // Precomputed (year*12 + month) for O(N) fast grouping
@@ -193,12 +234,21 @@ private:
     bool hover_heart_ = false;
     int pressed_index_ = -1;
     bool pressed_heart_ = false;
+    int last_selected_index_ = -1;
+    bool context_menu_enabled_ = true;
+    bool ctx_open_ = false;
+    int ctx_item_index_ = -1;
+    int ctx_hover_ = -1;
+    Rect ctx_rect_{};
+    std::vector<ContextMenuRow> ctx_rows_;
     ScrollBar scrollbar_;
 
     ActivateCallback on_activate_;
     TileSizeCallback on_tile_size_changed_;
     FavoriteCallback on_toggle_favorite_;
     SelectionCallback on_selection_changed_;
+    QuickSelectCallback on_quick_select_;
+    ContextActionCallback on_context_action_;
 };
 
 } // namespace kujira
