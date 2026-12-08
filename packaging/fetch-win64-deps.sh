@@ -80,7 +80,7 @@ done
 STRIP_BIN=""
 if command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
     STRIP_BIN="x86_64-w64-mingw32-strip"
-elif [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] && command -v strip >/dev/null 2>&1; then
+elif [[ -n "${MSYSTEM:-}" || "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] && command -v strip >/dev/null 2>&1; then
     STRIP_BIN="strip"
 fi
 if [[ -f "${PREFIX}/bin/SDL2_ttf.dll" && -n "${STRIP_BIN}" ]]; then

@@ -14,7 +14,7 @@ jobs:
     name: Linux (Ubuntu 22.04)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -28,21 +28,21 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   windows:
-    name: Windows (MinGW-w64)
+    name: Windows (MinGW-w64 UCRT64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-SDL2
-            mingw-w64-x86_64-SDL2_image
-            mingw-w64-x86_64-SDL2_ttf
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_image
+            mingw-w64-ucrt-x86_64-SDL2_ttf
       - name: Configure
         shell: msys2 {0}
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKUJIRA_WIN32_GUI=ON
@@ -52,5 +52,5 @@ jobs:
       - name: Test
         shell: msys2 {0}
         run: |
-          export PATH="/mingw64/bin:$PATH"
+          export PATH="/ucrt64/bin:$PATH"
           ctest --test-dir build --output-on-failure

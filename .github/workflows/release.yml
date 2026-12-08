@@ -13,7 +13,7 @@ jobs:
     name: Linux portable tarball
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -27,7 +27,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: Package
         run: ./packaging/package-linux.sh build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-packages
           path: |
@@ -36,18 +36,18 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows portable zip
+    name: Windows portable zip & installer
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
             zip
             curl
             tar
@@ -64,7 +64,7 @@ jobs:
       - name: Test
         shell: msys2 {0}
         run: |
-          export PATH="/mingw64/bin:$PATH"
+          export PATH="/ucrt64/bin:$PATH"
           ctest --test-dir build --output-on-failure
       - name: Package portable zip
         shell: msys2 {0}
@@ -83,7 +83,7 @@ jobs:
           if (-not (Test-Path (Join-Path $target 'lang\en.lang'))) { throw 'language files missing after install' }
           $u = Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "uninstaller exited $($u.ExitCode)" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-packages
           path: |
@@ -95,13 +95,32 @@ jobs:
     name: Snap package
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: snapcore/action-build@v1
-        id: build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v7
+      - name: Build snap
+        run: |
+          sudo chown root:root /
+          if [ -x /usr/bin/lxd ]; then
+            sudo apt-get remove -qy lxd lxd-client
+          fi
+          sudo groupadd --force --system lxd
+          sudo usermod --append --groups lxd "$USER"
+          if [ -x /snap/bin/lxd ]; then
+            sudo snap refresh lxd || true
+          else
+            sudo snap install lxd
+          fi
+          sudo lxd init --auto
+          sudo iptables -P FORWARD ACCEPT
+          if [ -x /snap/bin/snapcraft ]; then
+            sudo snap refresh --classic snapcraft
+          else
+            sudo snap install --classic snapcraft
+          fi
+          sudo -u "$USER" -E env SNAPCRAFT_BUILD_ENVIRONMENT=lxd snapcraft
+      - uses: actions/upload-artifact@v7
         with:
           name: snap
-          path: ${{ steps.build.outputs.snap }}
+          path: '*.snap'
           if-no-files-found: error
 
   publish:
@@ -109,7 +128,7 @@ jobs:
     needs: [linux, windows, snap]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -118,7 +137,7 @@ jobs:
           cd dist
           sha256sum * > SHA256SUMS.txt
           ls -lh
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true

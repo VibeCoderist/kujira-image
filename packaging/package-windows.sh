@@ -36,6 +36,8 @@ fi
 
 DLL_DIRS=("${BUILD_DIR}" "${ROOT}/third_party/win64-deps/prefix/bin")
 [[ -n "${WIN_DLL_DIR:-}" ]] && DLL_DIRS+=("${WIN_DLL_DIR}")
+[[ -n "${MINGW_PREFIX:-}" && -d "${MINGW_PREFIX}/bin" ]] && DLL_DIRS+=("${MINGW_PREFIX}/bin")
+[[ -d /ucrt64/bin ]] && DLL_DIRS+=("/ucrt64/bin")
 [[ -d /mingw64/bin ]] && DLL_DIRS+=("/mingw64/bin")
 
 if [[ -n "${OBJDUMP_BIN}" ]]; then
