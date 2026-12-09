@@ -321,10 +321,19 @@ void I18n::discover(const fs::path& exe_dir) {
 
     std::vector<fs::path> search_dirs;
     if (!exe_dir.empty()) {
-        search_dirs.push_back(exe_dir / "lang");
-        search_dirs.push_back(exe_dir / "assets" / "lang");
-        search_dirs.push_back(exe_dir.parent_path() / "assets" / "lang");
+        fs::path clean_dir = exe_dir.lexically_normal();
+        if (!clean_dir.empty() && clean_dir.filename().empty()) {
+            clean_dir = clean_dir.parent_path();
+        }
+        search_dirs.push_back(clean_dir / "lang");
+        search_dirs.push_back(clean_dir / "assets" / "lang");
+        search_dirs.push_back(clean_dir.parent_path() / "share" / "kujira" / "lang");
+        search_dirs.push_back(clean_dir.parent_path() / "assets" / "lang");
     }
+#ifndef _WIN32
+    search_dirs.push_back(fs::path("/usr/local/share/kujira/lang"));
+    search_dirs.push_back(fs::path("/usr/share/kujira/lang"));
+#endif
     search_dirs.push_back(fs::current_path() / "lang");
     search_dirs.push_back(fs::current_path() / "assets" / "lang");
 

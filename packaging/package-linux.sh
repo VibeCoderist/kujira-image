@@ -49,19 +49,7 @@ done
 if [[ -d "${STAGE}/usr/LICENSES" ]]; then mv "${STAGE}/usr/LICENSES" "${STAGE}/LICENSES"; fi
 
 cp "${ROOT}/assets/linux/kujira.png" "${STAGE}/usr/share/icons/hicolor/256x256/apps/kujira.png"
-cat > "${STAGE}/usr/share/applications/kujira.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Kujira Image
-GenericName=Photo Gallery & Comic Reader
-Comment=A calm, offline photo gallery, comic reader and photo studio
-Exec=kujira %F
-Icon=kujira
-Terminal=false
-Categories=Graphics;Viewer;Photography;
-MimeType=image/jpeg;image/png;image/webp;image/gif;image/bmp;application/vnd.comicbook+zip;application/x-cbz;application/zip;
-Keywords=photos;gallery;comic;cbz;editor;
-EOF
+cp "${ROOT}/assets/linux/kujira.desktop" "${STAGE}/usr/share/applications/kujira.desktop"
 
 if [[ "${BUNDLE}" -eq 1 ]]; then
     LD_VER="1-alpha-20251107-1"

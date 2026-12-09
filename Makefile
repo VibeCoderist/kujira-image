@@ -1,0 +1,73 @@
+# Simple Linux build & install wrapper around CMake.
+#
+# Usage:
+#   make                        Build Kujira Image (Release) into build/
+#   make test                   Build and run unit tests
+#   sudo make install           Install to /usr/local (override with PREFIX=...)
+#   make install PREFIX=~/.local  Install for current user (no root needed)
+#   sudo make uninstall         Remove installed files
+#   make clean                  Remove build/
+
+PREFIX     ?= /usr/local
+DESTDIR    ?=
+BUILD_DIR  ?= build
+BUILD_TYPE ?= Release
+BINDIR      = $(DESTDIR)$(PREFIX)/bin
+DATADIR     = $(DESTDIR)$(PREFIX)/share
+KUJIRADIR   = $(DATADIR)/kujira
+APPSDIR     = $(DATADIR)/applications
+ICONSDIR    = $(DATADIR)/icons/hicolor/256x256/apps
+DOCDIR      = $(DATADIR)/doc/kujira
+
+CMAKE_GEN  := $(shell command -v ninja >/dev/null 2>&1 && echo "-G Ninja")
+NPROC      := $(shell nproc 2>/dev/null || echo 4)
+
+.PHONY: all build configure test install uninstall clean
+
+all: build
+
+configure:
+	cmake -B $(BUILD_DIR) $(CMAKE_GEN) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+
+build:
+	@if [ ! -f "$(BUILD_DIR)/CMakeCache.txt" ]; then \
+		cmake -B $(BUILD_DIR) $(CMAKE_GEN) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE); \
+	fi
+	cmake --build $(BUILD_DIR) -j$(NPROC)
+
+$(BUILD_DIR)/kujira:
+	$(MAKE) build
+
+test: build
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
+
+install: $(BUILD_DIR)/kujira
+	install -Dm755 $(BUILD_DIR)/kujira $(BINDIR)/kujira
+	install -d $(KUJIRADIR)/lang
+	install -m644 assets/lang/*.lang $(KUJIRADIR)/lang/
+	install -d $(APPSDIR)
+	sed 's|^Exec=kujira |Exec=$(PREFIX)/bin/kujira |' assets/linux/kujira.desktop > $(APPSDIR)/kujira.desktop
+	chmod 644 $(APPSDIR)/kujira.desktop
+	install -Dm644 assets/linux/kujira.png $(ICONSDIR)/kujira.png
+	install -d $(DOCDIR)/LICENSES
+	install -m644 LICENSE THIRD_PARTY_LICENSES.md README.md $(DOCDIR)/
+	install -m644 LICENSES/* $(DOCDIR)/LICENSES/
+	@if [ -z "$(DESTDIR)" ]; then \
+		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q $(APPSDIR) || true; \
+		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f $(DATADIR)/icons/hicolor || true; \
+	fi
+	@echo "Installed Kujira Image to $(DESTDIR)$(PREFIX)"
+
+uninstall:
+	rm -f $(BINDIR)/kujira
+	rm -f $(APPSDIR)/kujira.desktop
+	rm -f $(ICONSDIR)/kujira.png
+	rm -rf $(KUJIRADIR) $(DOCDIR)
+	@if [ -z "$(DESTDIR)" ]; then \
+		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q $(APPSDIR) || true; \
+		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f $(DATADIR)/icons/hicolor || true; \
+	fi
+	@echo "Uninstalled Kujira Image from $(DESTDIR)$(PREFIX)"
+
+clean:
+	rm -rf $(BUILD_DIR)

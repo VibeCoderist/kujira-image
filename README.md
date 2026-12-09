@@ -131,19 +131,24 @@ sudo snap install --dangerous kujira-image_0.3.6_amd64.snap
 
 The snap targets Ubuntu 24.04+ and uses classic confinement so it can open any photo folder and removable media.
 
-## Building on Linux
+## Building & Installing on Linux
 
-Dependencies: CMake ≥ 3.20, Ninja, a C++20 compiler, and SDL2 development packages.
+Dependencies: `make`, CMake ≥ 3.20, a C++20 compiler, and SDL2 development packages (`ninja-build` is optional and used automatically when installed).
 
 ```bash
-sudo apt install cmake ninja-build g++ libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-ctest --test-dir build --output-on-failure
-./build/kujira
+sudo apt install build-essential cmake ninja-build libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+make
+sudo make install                         # installs to /usr/local (binary, icon, .desktop & languages)
 ```
 
-`miniz` is vendored in `third_party/miniz/`; no external zip library is required.
+For a per-user install without `sudo`, or to uninstall later:
+
+```bash
+make install PREFIX="$HOME/.local"
+sudo make uninstall                       # or: make uninstall PREFIX="$HOME/.local"
+```
+
+You can also run `make test` to execute the unit tests, or invoke CMake directly (`cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build`). `miniz` is vendored in `third_party/miniz/`; no external zip library is required.
 
 ### Tests
 
