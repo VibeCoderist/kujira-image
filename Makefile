@@ -43,18 +43,28 @@ test: build
 
 install: $(BUILD_DIR)/kujira
 	install -Dm755 $(BUILD_DIR)/kujira $(BINDIR)/kujira
-	install -d $(KUJIRADIR)/lang
+	install -dm755 $(KUJIRADIR)/lang
 	install -m644 assets/lang/*.lang $(KUJIRADIR)/lang/
-	install -d $(APPSDIR)
-	sed 's|^Exec=kujira |Exec=$(PREFIX)/bin/kujira |' assets/linux/kujira.desktop > $(APPSDIR)/kujira.desktop
+	install -dm755 $(APPSDIR)
+	sed -e 's|^Exec=kujira |Exec=$(PREFIX)/bin/kujira |' \
+	    -e 's|^TryExec=kujira$$|TryExec=$(PREFIX)/bin/kujira|' \
+	    assets/linux/kujira.desktop > $(APPSDIR)/kujira.desktop
 	chmod 644 $(APPSDIR)/kujira.desktop
 	install -Dm644 assets/linux/kujira.png $(ICONSDIR)/kujira.png
-	install -d $(DOCDIR)/LICENSES
+	install -dm755 $(DOCDIR)/LICENSES
 	install -m644 LICENSE THIRD_PARTY_LICENSES.md README.md $(DOCDIR)/
 	install -m644 LICENSES/* $(DOCDIR)/LICENSES/
 	@if [ -z "$(DESTDIR)" ]; then \
-		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q $(APPSDIR) || true; \
+		if command -v update-desktop-database >/dev/null 2>&1; then \
+			update-desktop-database -q $(APPSDIR) || true; \
+			[ -f "$(APPSDIR)/mimeinfo.cache" ] && chmod 644 "$(APPSDIR)/mimeinfo.cache" || true; \
+		fi; \
 		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f $(DATADIR)/icons/hicolor || true; \
+		if [ -n "$$SUDO_USER" ]; then \
+			su - "$$SUDO_USER" -c 'command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 || (command -v kbuildsycoca5 >/dev/null 2>&1 && kbuildsycoca5) || true' >/dev/null 2>&1 || true; \
+		else \
+			command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 || (command -v kbuildsycoca5 >/dev/null 2>&1 && kbuildsycoca5) || true; \
+		fi; \
 	fi
 	@echo "Installed Kujira Image to $(DESTDIR)$(PREFIX)"
 
@@ -64,8 +74,16 @@ uninstall:
 	rm -f $(ICONSDIR)/kujira.png
 	rm -rf $(KUJIRADIR) $(DOCDIR)
 	@if [ -z "$(DESTDIR)" ]; then \
-		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q $(APPSDIR) || true; \
+		if command -v update-desktop-database >/dev/null 2>&1; then \
+			update-desktop-database -q $(APPSDIR) || true; \
+			[ -f "$(APPSDIR)/mimeinfo.cache" ] && chmod 644 "$(APPSDIR)/mimeinfo.cache" || true; \
+		fi; \
 		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f $(DATADIR)/icons/hicolor || true; \
+		if [ -n "$$SUDO_USER" ]; then \
+			su - "$$SUDO_USER" -c 'command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 || (command -v kbuildsycoca5 >/dev/null 2>&1 && kbuildsycoca5) || true' >/dev/null 2>&1 || true; \
+		else \
+			command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 || (command -v kbuildsycoca5 >/dev/null 2>&1 && kbuildsycoca5) || true; \
+		fi; \
 	fi
 	@echo "Uninstalled Kujira Image from $(DESTDIR)$(PREFIX)"
 

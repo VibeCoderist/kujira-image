@@ -1686,20 +1686,40 @@ bool register_file_associations() {
     fs::path app_dir = fs::path(home) / ".local" / "share" / "applications";
     std::error_code ec;
     fs::create_directories(app_dir, ec);
-    fs::path desktop = app_dir / "kujira-image.desktop";
+    fs::path desktop = app_dir / "kujira.desktop";
+    // Remove legacy filename if present to avoid duplicate Open With entries
+    fs::remove(app_dir / "kujira-image.desktop", ec);
+
     std::ofstream out(desktop, std::ios::trunc);
     if (!out) return false;
 
     out << "[Desktop Entry]\n"
+        << "Version=1.0\n"
         << "Type=Application\n"
         << "Name=Kujira Image\n"
-        << "Comment=Calm Photo Gallery, Comic Reader & Editor\n"
+        << "GenericName=Photo Gallery & Comic Reader\n"
+        << "Comment=A calm, offline photo gallery, comic reader and photo studio\n"
+        << "TryExec=" << exe_buf << "\n"
         << "Exec=" << exe_buf << " %F\n"
+        << "Icon=kujira\n"
         << "Terminal=false\n"
-        << "Categories=Graphics;Photography;Viewer;\n"
-        << "MimeType=image/jpeg;image/png;image/webp;image/bmp;image/gif;application/vnd.comicbook+zip;application/x-cbz;application/zip;\n";
+        << "StartupNotify=true\n"
+        << "StartupWMClass=kujira\n"
+        << "Categories=Graphics;Viewer;Photography;\n"
+        << "MimeType=image/jpeg;image/jpg;image/pjpeg;image/png;image/x-png;image/webp;"
+           "image/gif;image/bmp;image/x-bmp;image/x-ms-bmp;image/tiff;image/x-tga;"
+           "image/x-targa;image/x-ico;image/vnd.microsoft.icon;image/x-portable-anymap;"
+           "image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;"
+           "image/qoi;application/vnd.comicbook+zip;application/x-cbz;application/zip;\n"
+        << "Keywords=photos;gallery;comic;cbz;editor;\n";
     out.close();
-    return static_cast<bool>(out);
+    if (!out) return false;
+
+    // Refresh desktop MIME caches so file managers immediately list Kujira in "Open With"
+    run_pipe_command("update-desktop-database " + shell_quote(app_dir.string()) + " 2>/dev/null");
+    run_pipe_command("(command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6) || "
+                     "(command -v kbuildsycoca5 >/dev/null 2>&1 && kbuildsycoca5) 2>/dev/null");
+    return true;
 }
 
 void configure_frameless_window(SDL_Window* /*window*/) {}

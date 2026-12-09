@@ -36,6 +36,36 @@ std::vector<std::string> get_utf8_args(int argc, char* argv[]) {
     return out;
 }
 
+std::string decode_file_uri_if_needed(const std::string& arg) {
+    constexpr const char* kPrefix = "file://";
+    if (arg.rfind(kPrefix, 0) != 0) return arg;
+    size_t pos = 7;
+    if (arg.compare(pos, 9, "localhost") == 0 && pos + 9 < arg.size() && arg[pos + 9] == '/') {
+        pos += 9;
+    }
+    std::string out;
+    out.reserve(arg.size() - pos);
+    auto hex_val = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    for (size_t i = pos; i < arg.size(); ++i) {
+        if (arg[i] == '%' && i + 2 < arg.size()) {
+            int hi = hex_val(arg[i + 1]);
+            int lo = hex_val(arg[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(arg[i]);
+    }
+    return out;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -78,7 +108,7 @@ int main(int argc, char* argv[]) {
             kujira::platform::set_device_debug_logging(true);
             continue;
         }
-        cli_paths.push_back(kujira::utf8_to_path(arg));
+        cli_paths.push_back(kujira::utf8_to_path(decode_file_uri_if_needed(arg)));
     }
 
     kujira::App app;
