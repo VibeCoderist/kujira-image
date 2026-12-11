@@ -1688,25 +1688,34 @@ void test_adaptive_frame_pacer() {
     CHECK(std::abs(total_dt - 0.300) < 0.002);
     CHECK(std::abs(p60.target_fps() - 50.0) < 0.1);
 
-    // Further overload while at 50 fps steps subtly 50 -> 40 -> 30
-    for (int i = 0; i < 6; ++i) {
+    // Further overload after the 1.5s hold steps subtly 50 -> 40
+    for (int i = 0; i < 65; ++i) {
         p60.observe_frame(0.035, 0.019, 0.035, false, false);
     }
     CHECK(std::abs(p60.target_fps() - 40.0) < 0.1);
 
-    // Sustained headroom cleanly upshifts 40 -> 50 -> 60
-    for (int i = 0; i < 180; ++i) {
+    // Calm hysteresis: 3 seconds of healthy frames must NOT jump straight back to 60
+    for (int i = 0; i < 120; ++i) {
+        p60.observe_frame(p60.paced_dt(), 0.002, 0.012, false, false);
+    }
+    CHECK(std::abs(p60.target_fps() - 40.0) < 0.1);
+
+    // Sustained headroom (~11s total) calmly upshifts 40 -> 50 -> 60
+    for (int i = 0; i < 450; ++i) {
         p60.observe_frame(p60.paced_dt(), 0.002, 0.012, false, false);
     }
     CHECK(std::abs(p60.target_fps() - 60.0) < 0.1);
 
-    // Brief idle (< 2s) preserves cap, longer idle (> 2s) resets to native 60
+    // Bounce-back backoff: dropping right back down after an upshift increases recovery wait
     p60.observe_frame(0.0333, 0.005, 0.0333, true, false);
     p60.observe_frame(0.0333, 0.005, 0.0333, true, false);
     CHECK(std::abs(p60.target_fps() - 50.0) < 0.1);
-    p60.on_idle(0.8);
+    CHECK(p60.upshift_wait_sec() > FramePacer::kBaseUpshiftSec + 1.0);
+
+    // Normal reading pause (< 10s) preserves cap, longer idle (>= 10s) resets to native 60
+    p60.on_idle(4.0);
     CHECK(std::abs(p60.target_fps() - 50.0) < 0.1);
-    p60.on_idle(1.5);
+    p60.on_idle(7.0);
     CHECK(std::abs(p60.target_fps() - 60.0) < 0.1);
 
     // 120 Hz display steps down by 10 fps (120 -> 110) with 30 fps floor

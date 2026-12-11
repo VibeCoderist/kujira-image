@@ -5,7 +5,7 @@
 
 namespace kujira {
 
-// Adaptive 10-FPS Step Frame Pacer with asymmetric hysteresis.
+// Adaptive 10-FPS Step Frame Pacer with calm asymmetric hysteresis & bounce-back backoff.
 //
 // Under heavy CPU/GPU load from other applications, instead of dropping abruptly
 // from 60 -> 30 fps (which looks harsh), FramePacer steps down in subtle 10-fps
@@ -14,11 +14,16 @@ namespace kujira {
 //     changes regardless of the active FPS cap.
 //   - Uses EMA frame-interval tracking so fractional caps like 50 fps or 40 fps
 //     on a 60 Hz VSync panel don't falsely trigger cascading downshifts.
-//   - Upshifts slowly (+10 fps) only after sustained headroom, and preserves the
-//     current cap across short pauses (< 2 s) between scroll flicks.
+//   - Upshifts calmly (+10 fps only after >= 5.5 s of steady headroom, backing off
+//     up to ~11.5 s if the background load immediately forces another downshift).
+//   - Preserves the active cap across normal reading/browsing pauses (< 10 s idle).
 class FramePacer {
 public:
     static constexpr double kStepFps = 10.0;
+    static constexpr double kBaseUpshiftSec = 4.0;
+    static constexpr double kMaxUpshiftSec = 10.0;
+    static constexpr double kDownshiftHoldSec = 1.5;
+    static constexpr double kIdleResetSec = 10.0;
 
     explicit FramePacer(double base_dt = 1.0 / 60.0) noexcept {
         set_base_dt(base_dt);
@@ -42,6 +47,8 @@ public:
     double target_fps() const noexcept { return target_fps_; }
     double min_fps() const noexcept { return (native_fps_ >= 100.0) ? 30.0 : 20.0; }
     bool is_throttled() const noexcept { return target_fps_ < native_fps_ - 0.5; }
+    double upshift_wait_sec() const noexcept { return upshift_req_sec_; }
+
     // 0 = native, 1 = mild throttle (-10 fps), 2+ = heavier throttle (-20+ fps)
     int throttle_level() const noexcept {
         if (!is_throttled()) return 0;
@@ -117,6 +124,13 @@ public:
         if (hold_sec_ > 0.0) {
             hold_sec_ = std::max(0.0, hold_sec_ - clamped_dt);
         }
+        if (post_upshift_sec_ > 0.0) {
+            post_upshift_sec_ = std::max(0.0, post_upshift_sec_ - clamped_dt);
+            if (post_upshift_sec_ <= 0.0 && !is_throttled()) {
+                // Held native rate cleanly past the probation window: relax backoff
+                upshift_req_sec_ = kBaseUpshiftSec;
+            }
+        }
 
         const bool heavy_cpu = (cpu_sec > paced * 0.85);
         // At native rate, a single beat miss counts; when throttled at fractional FPS (e.g. 50/40),
@@ -130,13 +144,18 @@ public:
             if (hold_sec_ <= 0.0) {
                 miss_score_ += (missed_beat || heavy_cpu) ? 1.0 : 0.65;
                 if (miss_score_ >= 2.0 && target_fps_ > min_fps()) {
+                    // If we bounced right back down after a recent upshift, back off recovery time
+                    if (post_upshift_sec_ > 0.0) {
+                        upshift_req_sec_ = std::min(kMaxUpshiftSec, upshift_req_sec_ + 3.0);
+                    }
                     // Subtle -10 fps step (snapped to clean tens: 60->50->40->30->20, 75->70->60...)
                     const double next_fps =
                         std::floor((target_fps_ - 0.5) / kStepFps) * kStepFps;
                     target_fps_ = std::max(min_fps(), next_fps);
                     miss_score_ = 0.0;
                     good_sec_ = 0.0;
-                    hold_sec_ = 0.45;
+                    hold_sec_ = kDownshiftHoldSec;
+                    post_upshift_sec_ = 0.0;
                     ema_dt_ = paced_dt();
                 }
             }
@@ -148,39 +167,43 @@ public:
 
         if (!is_throttled() || hold_sec_ > 0.0) return;
 
-        // Asymmetric hysteresis: require sustained headroom for target_fps_ + 10 before upshifting.
+        // Calm asymmetric hysteresis: require zero pending misses and sustained headroom
+        // for target_fps_ + 10 before stepping back up.
         const double faster_fps = std::min(native_fps_, target_fps_ + kStepFps);
         const double faster_dt = 1.0 / faster_fps;
-        const bool dt_on_target = (ema_dt_ <= paced * 1.08);
-        const bool cpu_fits_faster = (ema_cpu_sec_ <= faster_dt * 0.65) && (cpu_sec <= faster_dt * 0.75);
+        const bool dt_on_target = (ema_dt_ <= paced * 1.05) && (miss_score_ <= 0.01);
+        const bool cpu_fits_faster = (ema_cpu_sec_ <= faster_dt * 0.60) && (cpu_sec <= faster_dt * 0.70);
         const bool active_fits_faster =
-            vsync_broken ? (ema_active_sec_ <= faster_dt * 0.78)
-                         : (ema_active_sec_ <= std::max(base_dt_ * 1.15, faster_dt * 0.92));
+            vsync_broken ? (ema_active_sec_ <= faster_dt * 0.75)
+                         : (ema_active_sec_ <= std::max(base_dt_ * 1.12, faster_dt * 0.90));
 
         if (dt_on_target && cpu_fits_faster && active_fits_faster) {
             good_sec_ += clamped_dt;
-            if (good_sec_ >= 0.90) {
+            if (good_sec_ >= upshift_req_sec_) {
                 target_fps_ = faster_fps;
                 good_sec_ = 0.0;
                 miss_score_ = 0.0;
-                hold_sec_ = 0.45;
+                hold_sec_ = 0.60;
+                post_upshift_sec_ = 3.5;
                 ema_dt_ = paced_dt();
             }
         } else {
-            good_sec_ = std::max(0.0, good_sec_ - clamped_dt * 0.5);
+            good_sec_ = 0.0;
         }
     }
 
-    // Preserves the active cap across brief pauses (< 2 s) between scroll flicks,
+    // Preserves the active cap across normal reading/browsing pauses (< 10 s),
     // then resets smoothly back to native refresh rate once idle longer.
     void on_idle(double elapsed_sec) noexcept {
         if (elapsed_sec <= 0.0) return;
         idle_sec_ += elapsed_sec;
         miss_score_ = 0.0;
-        if (idle_sec_ >= 2.0 && is_throttled()) {
+        if (idle_sec_ >= kIdleResetSec && is_throttled()) {
             target_fps_ = native_fps_;
             good_sec_ = 0.0;
             hold_sec_ = 0.0;
+            post_upshift_sec_ = 0.0;
+            upshift_req_sec_ = kBaseUpshiftSec;
             ema_dt_ = 0.0;
             ema_cpu_sec_ = 0.0;
             ema_active_sec_ = 0.0;
@@ -192,6 +215,8 @@ public:
         miss_score_ = 0.0;
         good_sec_ = 0.0;
         hold_sec_ = 0.0;
+        post_upshift_sec_ = 0.0;
+        upshift_req_sec_ = kBaseUpshiftSec;
         idle_sec_ = 0.0;
         ema_dt_ = 0.0;
         ema_cpu_sec_ = 0.0;
@@ -205,6 +230,8 @@ private:
     double miss_score_ = 0.0;
     double good_sec_ = 0.0;
     double hold_sec_ = 0.0;
+    double post_upshift_sec_ = 0.0;
+    double upshift_req_sec_ = kBaseUpshiftSec;
     double idle_sec_ = 0.0;
     double ema_dt_ = 0.0;
     double ema_cpu_sec_ = 0.0;
