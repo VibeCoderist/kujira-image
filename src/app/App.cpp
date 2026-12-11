@@ -2207,12 +2207,14 @@ int App::run() {
     bool vsync_broken = !has_vsync_;
     bool pace_active = false;
     clock::time_point pace_deadline = prev_time;
+    bool throttle_pace_active = false;
+    clock::time_point throttle_deadline = prev_time;
     clock::time_point last_present_end = prev_time;
     double steady_dt_sum = 0.0;
     double steady_dt_ref = 0.0;
     int steady_dt_count = 0;
 
-    // Optional --frame-stats diagnostics (zero cost when disabled)
+    // Optional --frame-stats diagnostics & on-screen collapsible HUD (zero cost when disabled)
     double stats_accum_sec = 0.0;
     int stats_frames = 0;
     int stats_drops = 0;
@@ -2222,6 +2224,28 @@ int App::run() {
     double stats_max_upd = 0.0;
     double stats_max_rnd = 0.0;
     double stats_max_present = 0.0;
+
+    double hud_accum_sec = 0.0;
+    int hud_frames = 0;
+    int hud_drops = 0;
+    double hud_min_dt = 1e9;
+    double hud_max_dt = 0.0;
+    double hud_max_cpu = 0.0;
+    double hud_max_upd = 0.0;
+    double hud_max_rnd = 0.0;
+    double hud_max_present = 0.0;
+
+    double disp_fps = 0.0;
+    double disp_avg_dt_ms = target_dt * 1000.0;
+    double disp_min_dt_ms = target_dt * 1000.0;
+    double disp_max_dt_ms = target_dt * 1000.0;
+    double disp_cpu_ms = 0.0;
+    double disp_upd_ms = 0.0;
+    double disp_rnd_ms = 0.0;
+    double disp_present_ms = 0.0;
+    int disp_drops = 0;
+    int disp_cap_fps = static_cast<int>(std::round(pacer.target_fps()));
+    int disp_native_fps = static_cast<int>(std::round(pacer.native_fps()));
     if (frame_stats_) {
         SDL_RendererInfo ri{};
         SDL_GetRendererInfo(renderer_, &ri);
@@ -2271,31 +2295,37 @@ int App::run() {
         SDL_Event first_event{};
         bool have_first_event = false;
         if (!needs_redraw && !animating && !thumbs_ready) {
+            throttle_pace_active = false;
             int wait_ms = (thumbs_busy || gallery_settling) ? 10 : (waiting_io ? 50 : 250);
             if (SDL_WaitEventTimeout(&first_event, wait_ms) != 0) {
                 have_first_event = true;
                 needs_redraw = true;
             }
         } else if (was_animating && animating && pacer.is_throttled() && !vsync_broken) {
-            // Adaptive VSync gear-shifting: when downshifted (e.g. 2x = 30 fps on 60 Hz),
-            // sleep BEFORE polling input & rendering so we skip intermediate VSync beats
-            // cleanly, keep input latency low, and yield CPU/GPU time to competing apps.
-            const double pre_sleep = pacer.compute_pre_frame_sleep_sec(vsync_broken);
-            if (pre_sleep > 0.001) {
-                auto wake_at = last_present_end +
-                               std::chrono::duration_cast<clock::duration>(
-                                   std::chrono::duration<double>(pre_sleep));
-                auto now = clock::now();
-                if (wake_at > now) {
-                    constexpr auto kSpinMargin = std::chrono::microseconds(1500);
-                    if (wake_at - now > kSpinMargin) {
-                        std::this_thread::sleep_until(wake_at - kSpinMargin);
-                    }
-                    while (clock::now() < wake_at) {
-                        std::this_thread::yield();
-                    }
+            // Adaptive 10-FPS step pacing: advance a continuous fractional deadline
+            // (e.g. 20 ms for 50 fps, 25 ms for 40 fps, 33.3 ms for 30 fps) and sleep
+            // BEFORE polling input & rendering so input stays snappy while yielding GPU/CPU.
+            auto paced_dur = std::chrono::duration_cast<clock::duration>(
+                std::chrono::duration<double>(pacer.paced_dt()));
+            auto now = clock::now();
+            if (!throttle_pace_active || throttle_deadline < now - paced_dur) {
+                throttle_deadline = last_present_end + paced_dur;
+                throttle_pace_active = true;
+            } else {
+                throttle_deadline += paced_dur;
+            }
+            auto wake_at = throttle_deadline - std::chrono::microseconds(3500);
+            if (wake_at > now) {
+                constexpr auto kSpinMargin = std::chrono::microseconds(1500);
+                if (wake_at - now > kSpinMargin) {
+                    std::this_thread::sleep_until(wake_at - kSpinMargin);
+                }
+                while (clock::now() < wake_at) {
+                    std::this_thread::yield();
                 }
             }
+        } else {
+            throttle_pace_active = false;
         }
 
         auto frame_start = clock::now();
@@ -2332,7 +2362,10 @@ int App::run() {
         pacer.set_base_dt(step_dt);
         bool missed_beat = false;
         const double dt = pacer.compute_dt(raw_dt, prev_raw_dt, was_animating, vsync_broken, missed_beat);
-        if (missed_beat && frame_stats_) ++stats_drops;
+        if (missed_beat && frame_stats_) {
+            ++stats_drops;
+            ++hud_drops;
+        }
         prev_raw_dt = raw_dt;
         app_time_sec_ += std::clamp(raw_dt, 0.0, 0.5);
 
@@ -2485,6 +2518,20 @@ int App::run() {
                 }
                 if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP ||
                     e.type == SDL_MOUSEWHEEL) {
+                    return;
+                }
+            }
+
+            // Collapsible on-screen --frame-stats HUD box (click to minimize / expand)
+            if (frame_stats_ && frame_stats_rect_.w > 0 && frame_stats_rect_.h > 0) {
+                if (e.type == SDL_MOUSEMOTION) {
+                    frame_stats_hover_ = frame_stats_rect_.contains(e.motion.x, e.motion.y);
+                } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
+                           frame_stats_rect_.contains(e.button.x, e.button.y)) {
+                    frame_stats_minimized_ = !frame_stats_minimized_;
+                    return;
+                } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
+                           frame_stats_rect_.contains(e.button.x, e.button.y)) {
                     return;
                 }
             }
@@ -3009,11 +3056,11 @@ int App::run() {
             ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
              gallery_.is_animating());
         // Shed GPU thumbnail upload work when downshifted under heavy system load
-        const bool shed_uploads = (pacer.divisor() >= 3 && gallery_coasting);
+        const bool shed_uploads = (pacer.throttle_level() >= 3 && gallery_coasting);
         if (thumbs_ && !strip_coasting && !shed_uploads) {
             double budget_ms = gallery_coasting ? 2.5 : (animating ? 3.5 : 10.0);
             if (pacer.is_throttled()) {
-                budget_ms = gallery_coasting ? 0.5 : (animating ? 1.2 : 4.0);
+                budget_ms = gallery_coasting ? 0.6 : (animating ? 1.4 : 4.0);
             }
             if (thumbs_->pump_uploads(renderer_, budget_ms) > 0) {
                 needs_redraw = true;
@@ -3095,6 +3142,7 @@ int App::run() {
             pacer.on_idle(std::clamp(raw_dt, 0.0, 0.5));
             was_animating = false;
             pace_active = false;
+            throttle_pace_active = false;
             fast_present_streak = 0;
             steady_dt_count = 0;
             continue;
@@ -3105,7 +3153,9 @@ int App::run() {
         content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
 
         bool hand = false;
-        if (rename_open_) {
+        if (frame_stats_ && frame_stats_hover_) {
+            hand = true;
+        } else if (rename_open_) {
             hand = (rename_hover_btn_ > 0);
         } else {
             hand = show_top && topbar_.wants_hand_cursor();
@@ -3262,6 +3312,81 @@ int App::run() {
                              theme.badge_text.with_alpha(alpha));
         }
 
+        // Collapsible on-screen --frame-stats HUD box (bottom-right, click to shrink/expand)
+        if (frame_stats_) {
+            const bool throttled = (disp_cap_fps < disp_native_fps);
+            const Color bg_col = Color{8, 16, 26, frame_stats_hover_ ? uint8_t{232} : uint8_t{206}};
+            const Color border_col = frame_stats_hover_
+                                         ? theme.accent
+                                         : (throttled ? Color{240, 185, 80, 210} : theme.topbar_border);
+            const Color text_main{235, 244, 252, 245};
+            const Color text_dim{164, 188, 208, 235};
+            const Color fps_col = throttled ? Color{255, 200, 92, 255} : theme.accent;
+
+            if (frame_stats_minimized_) {
+                char mini[64];
+                if (disp_fps > 0.5) {
+                    if (throttled) {
+                        std::snprintf(mini, sizeof(mini), "%.0f/%d fps  [+]", disp_fps, disp_cap_fps);
+                    } else {
+                        std::snprintf(mini, sizeof(mini), "%.0f fps  [+]", disp_fps);
+                    }
+                } else {
+                    std::snprintf(mini, sizeof(mini), "Stats (%d)  [+]", disp_cap_fps);
+                }
+                int tw = 0, th = 0;
+                fonts_.measure(mini, 12, tw, th);
+                const int pw = tw + 18;
+                const int ph = 26;
+                frame_stats_rect_ = Rect{std::max(10, win_w - pw - 18), std::max(10, win_h - ph - 14), pw, ph};
+                ui_draw::fill_rounded_rect(renderer_, frame_stats_rect_, 7, bg_col);
+                ui_draw::draw_rounded_rect(renderer_, frame_stats_rect_, 7, border_col);
+                fonts_.draw_text(renderer_, mini,
+                                 frame_stats_rect_.x + 9,
+                                 frame_stats_rect_.y + (ph - th) / 2,
+                                 12, fps_col);
+            } else {
+                const int bw = 252;
+                const int bh = 104;
+                frame_stats_rect_ = Rect{std::max(10, win_w - bw - 18), std::max(10, win_h - bh - 14), bw, bh};
+                ui_draw::fill_rounded_rect(renderer_, frame_stats_rect_, 9, bg_col);
+                ui_draw::draw_rounded_rect(renderer_, frame_stats_rect_, 9, border_col);
+
+                const int lx = frame_stats_rect_.x + 11;
+                int ly = frame_stats_rect_.y + 8;
+                fonts_.draw_text(renderer_, "Frame Stats", lx, ly, 12, text_main);
+                int mw = 0, mh = 0;
+                fonts_.measure("[-]", 12, mw, mh);
+                fonts_.draw_text(renderer_, "[-]",
+                                 frame_stats_rect_.x + frame_stats_rect_.w - mw - 10, ly, 12,
+                                 frame_stats_hover_ ? theme.accent : text_dim);
+                ly += 19;
+
+                char line1[96], line2[96], line3[96], line4[96];
+                if (disp_fps > 0.5) {
+                    std::snprintf(line1, sizeof(line1), "FPS: %.1f  (cap %d / %d)",
+                                  disp_fps, disp_cap_fps, disp_native_fps);
+                } else {
+                    std::snprintf(line1, sizeof(line1), "FPS: idle  (cap %d / %d)",
+                                  disp_cap_fps, disp_native_fps);
+                }
+                std::snprintf(line2, sizeof(line2), "Frame: %.1f ms  (%.1f - %.1f)",
+                              disp_avg_dt_ms, disp_min_dt_ms, disp_max_dt_ms);
+                std::snprintf(line3, sizeof(line3), "CPU: %.2f ms  (upd %.2f / rnd %.2f)",
+                              disp_cpu_ms, disp_upd_ms, disp_rnd_ms);
+                std::snprintf(line4, sizeof(line4), "Present: %.1f ms   Drops: %d",
+                              disp_present_ms, disp_drops);
+
+                fonts_.draw_text(renderer_, line1, lx, ly, 12, fps_col);      ly += 18;
+                fonts_.draw_text(renderer_, line2, lx, ly, 12, text_main);    ly += 18;
+                fonts_.draw_text(renderer_, line3, lx, ly, 12, text_dim);     ly += 18;
+                fonts_.draw_text(renderer_, line4, lx, ly, 12, text_dim);
+            }
+        } else {
+            frame_stats_rect_ = Rect{};
+            frame_stats_hover_ = false;
+        }
+
         if (!is_maximized_ && !is_fullscreen_) {
             ui_draw::set_color(renderer_, theme.topbar_border);
             SDL_Rect border{0, 0, win_w, win_h};
@@ -3304,13 +3429,47 @@ int App::run() {
             stats_max_upd = std::max(stats_max_upd, upd_sec);
             stats_max_rnd = std::max(stats_max_rnd, rnd_sec);
             stats_max_present = std::max(stats_max_present, present_sec);
+
+            hud_accum_sec += raw_dt;
+            ++hud_frames;
+            hud_min_dt = std::min(hud_min_dt, raw_dt);
+            hud_max_dt = std::max(hud_max_dt, raw_dt);
+            hud_max_cpu = std::max(hud_max_cpu, cpu_sec);
+            hud_max_upd = std::max(hud_max_upd, upd_sec);
+            hud_max_rnd = std::max(hud_max_rnd, rnd_sec);
+            hud_max_present = std::max(hud_max_present, present_sec);
+            disp_cap_fps = static_cast<int>(std::round(pacer.target_fps()));
+            disp_native_fps = static_cast<int>(std::round(pacer.native_fps()));
+
+            if (hud_accum_sec >= 0.25) {
+                disp_fps = static_cast<double>(hud_frames) / hud_accum_sec;
+                disp_avg_dt_ms = (hud_accum_sec / std::max(1, hud_frames)) * 1000.0;
+                disp_min_dt_ms = hud_min_dt * 1000.0;
+                disp_max_dt_ms = hud_max_dt * 1000.0;
+                disp_cpu_ms = hud_max_cpu * 1000.0;
+                disp_upd_ms = hud_max_upd * 1000.0;
+                disp_rnd_ms = hud_max_rnd * 1000.0;
+                disp_present_ms = hud_max_present * 1000.0;
+                disp_drops = hud_drops;
+                hud_accum_sec = 0.0;
+                hud_frames = 0;
+                hud_drops = 0;
+                hud_min_dt = 1e9;
+                hud_max_dt = 0.0;
+                hud_max_cpu = 0.0;
+                hud_max_upd = 0.0;
+                hud_max_rnd = 0.0;
+                hud_max_present = 0.0;
+            }
+
             if (stats_accum_sec >= 1.0) {
                 std::fprintf(stderr,
-                             "[frame-stats] fps=%.1f vsync=%.2fms gear=%dx raw_dt=[%.2f/%.2f/%.2f]ms "
+                             "[frame-stats] fps=%.1f cap=%d/%d vsync=%.2fms raw_dt=[%.2f/%.2f/%.2f]ms "
                              "max_cpu=%.2fms(upd=%.2f,rnd=%.2f) max_present=%.2fms paced=%d drops=%d\n",
                              static_cast<double>(stats_frames) / stats_accum_sec,
+                             static_cast<int>(std::round(pacer.target_fps())),
+                             static_cast<int>(std::round(pacer.native_fps())),
                              step_dt * 1000.0,
-                             pacer.divisor(),
                              stats_min_dt * 1000.0,
                              (stats_accum_sec / std::max(1, stats_frames)) * 1000.0,
                              stats_max_dt * 1000.0,
@@ -3331,6 +3490,9 @@ int App::run() {
                 stats_max_rnd = 0.0;
                 stats_max_present = 0.0;
             }
+        } else if (frame_stats_) {
+            disp_cap_fps = static_cast<int>(std::round(pacer.target_fps()));
+            disp_native_fps = static_cast<int>(std::round(pacer.native_fps()));
         }
 
         was_animating = still_animating;

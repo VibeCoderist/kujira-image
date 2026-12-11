@@ -138,6 +138,9 @@ private:
     bool is_maximized_ = false;
     bool has_vsync_ = false;
     bool frame_stats_ = false;
+    bool frame_stats_minimized_ = false;
+    bool frame_stats_hover_ = false;
+    Rect frame_stats_rect_{};
     std::string last_strip_subtitle_;
     bool use_manual_drag_ = false; // X11: handle TopBar drag + double-click maximize in-app
     bool win_drag_pending_ = false;

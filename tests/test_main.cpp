@@ -1639,64 +1639,83 @@ void test_sort_reverse_and_semver() {
 }
 
 void test_adaptive_frame_pacer() {
-    // 60 Hz display: max divisor 3 (60 -> 30 -> 20 fps)
+    // 60 Hz display: subtle 10-fps steps (60 -> 50 -> 40 -> 30 -> 20)
     const double dt60 = 1.0 / 60.0;
     FramePacer p60(dt60);
-    CHECK(p60.divisor() == 1);
-    CHECK(p60.max_divisor() == 3);
+    CHECK(std::abs(p60.native_fps() - 60.0) < 0.1);
+    CHECK(std::abs(p60.target_fps() - 60.0) < 0.1);
     CHECK(!p60.is_throttled());
 
     // Isolated 1-frame hiccup must NOT downshift
     bool missed = false;
     double dt = p60.compute_dt(0.0333, dt60, true, false, missed);
     CHECK(missed);
-    CHECK(std::abs(dt - 2.0 * dt60) < 0.001);
+    CHECK(std::abs(dt - 0.0333) < 0.001);
     p60.observe_frame(0.0333, 0.004, 0.0333, missed, false);
-    CHECK(p60.divisor() == 1);
+    CHECK(std::abs(p60.target_fps() - 60.0) < 0.1);
 
     // 4 clean frames decay miss_score back down
     for (int i = 0; i < 4; ++i) {
         p60.observe_frame(dt60, 0.002, dt60, false, false);
     }
-    CHECK(p60.divisor() == 1);
+    CHECK(std::abs(p60.target_fps() - 60.0) < 0.1);
 
-    // Sustained missed beats shift cleanly 1x -> 2x (locked 30 fps)
+    // Sustained missed beats shift subtly by -10 fps: 60 -> 50 (NOT straight to 30!)
     p60.observe_frame(0.0333, 0.005, 0.0333, true, false);
     p60.observe_frame(0.0333, 0.005, 0.0333, true, false);
-    CHECK(p60.divisor() == 2);
+    CHECK(std::abs(p60.target_fps() - 50.0) < 0.1);
     CHECK(p60.is_throttled());
-    CHECK(std::abs(p60.paced_dt() - 2.0 * dt60) < 0.0005);
+    CHECK(std::abs(p60.paced_dt() - 0.020) < 0.0005);
 
-    // In 2x gear, pre-frame sleep skips 1 VSync beat (~18 ms) and dt locks cleanly to 2*dt60
-    double sleep2 = p60.compute_pre_frame_sleep_sec(false);
-    CHECK(sleep2 > 0.015 && sleep2 < 0.022);
-    double dt2 = p60.compute_dt(0.034, 0.033, true, false, missed);
-    CHECK(!missed);
-    CHECK(std::abs(dt2 - 2.0 * dt60) < 0.0005);
-
-    // Hysteresis: brief healthy frames during 0.5s dwell must NOT prematurely upshift
-    for (int i = 0; i < 10; ++i) {
-        p60.observe_frame(2.0 * dt60, 0.002, 0.015, false, false);
+    // At 50 fps on 60 Hz VSync (5 frames per 100 ms: [33.33, 16.67, 16.67, 16.67, 16.67] ms):
+    //   1) Total physics dt MUST equal exact wall-clock 100 ms (no autoscroll speedup!)
+    //   2) Short 16.67 ms beats MUST return 16.67 ms, never inflated to 20/33 ms!
+    //   3) Healthy 50 fps cadence MUST NOT false-trip down to 40 fps!
+    const double pattern50[5] = {2.0 * dt60, dt60, dt60, dt60, dt60};
+    double total_dt = 0.0;
+    double prev = dt60;
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        for (int k = 0; k < 5; ++k) {
+            double rdt = pattern50[k];
+            double fdt = p60.compute_dt(rdt, prev, true, false, missed);
+            CHECK(!missed);
+            CHECK(std::abs(fdt - rdt) < 0.0005);
+            total_dt += fdt;
+            p60.observe_frame(rdt, 0.003, 0.014, missed, false);
+            prev = rdt;
+        }
     }
-    CHECK(p60.divisor() == 2);
+    CHECK(std::abs(total_dt - 0.300) < 0.002);
+    CHECK(std::abs(p60.target_fps() - 50.0) < 0.1);
 
-    // Sustained healthy headroom (~1.5s total) cleanly upshifts 2x -> 1x and stays at 1x
-    for (int i = 0; i < 45; ++i) {
-        p60.observe_frame(p60.paced_dt(), 0.002, 0.015, false, false);
+    // Further overload while at 50 fps steps subtly 50 -> 40 -> 30
+    for (int i = 0; i < 6; ++i) {
+        p60.observe_frame(0.035, 0.019, 0.035, false, false);
     }
-    CHECK(p60.divisor() == 1);
+    CHECK(std::abs(p60.target_fps() - 40.0) < 0.1);
 
-    // Severe overload jumps to 3x (20 fps), brief idle preserves gear, >2s idle resets to 1x
-    p60.observe_frame(0.055, 0.012, 0.055, true, false);
-    CHECK(p60.divisor() == 3);
+    // Sustained headroom cleanly upshifts 40 -> 50 -> 60
+    for (int i = 0; i < 180; ++i) {
+        p60.observe_frame(p60.paced_dt(), 0.002, 0.012, false, false);
+    }
+    CHECK(std::abs(p60.target_fps() - 60.0) < 0.1);
+
+    // Brief idle (< 2s) preserves cap, longer idle (> 2s) resets to native 60
+    p60.observe_frame(0.0333, 0.005, 0.0333, true, false);
+    p60.observe_frame(0.0333, 0.005, 0.0333, true, false);
+    CHECK(std::abs(p60.target_fps() - 50.0) < 0.1);
     p60.on_idle(0.8);
-    CHECK(p60.divisor() == 3);
+    CHECK(std::abs(p60.target_fps() - 50.0) < 0.1);
     p60.on_idle(1.5);
-    CHECK(p60.divisor() == 1);
+    CHECK(std::abs(p60.target_fps() - 60.0) < 0.1);
 
-    // 120 Hz display allows up to 4x divisor (120 -> 60 -> 40 -> 30 fps)
+    // 120 Hz display steps down by 10 fps (120 -> 110) with 30 fps floor
     FramePacer p120(1.0 / 120.0);
-    CHECK(p120.max_divisor() == 4);
+    CHECK(std::abs(p120.native_fps() - 120.0) < 0.1);
+    CHECK(std::abs(p120.min_fps() - 30.0) < 0.1);
+    p120.observe_frame(0.018, 0.008, 0.018, true, false);
+    p120.observe_frame(0.018, 0.008, 0.018, true, false);
+    CHECK(std::abs(p120.target_fps() - 110.0) < 0.1);
 
     std::printf("[PASS] test_adaptive_frame_pacer\n");
 }

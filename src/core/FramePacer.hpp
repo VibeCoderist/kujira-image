@@ -5,45 +5,57 @@
 
 namespace kujira {
 
-// Adaptive Refresh-Divisor Pacer ("VSync gear-shifting") with asymmetric hysteresis.
+// Adaptive 10-FPS Step Frame Pacer with asymmetric hysteresis.
 //
-// Under heavy CPU/GPU load from other applications, aiming for 1x VSync (e.g. 60 fps)
-// causes frames to oscillate erratically between 16.7 ms and 33.3 ms (judder).
-// Instead, FramePacer steps cleanly through integer divisors of the display refresh
-// rate (60 -> 30 -> 20 fps on 60 Hz; 120 -> 60 -> 40 -> 30 fps on 120 Hz):
-//   - Downshifts quickly (after ~2 missed beats) to lock onto an even cadence.
-//   - Upshifts slowly (after sustained headroom) to avoid gear oscillation.
-//   - Holds the current gear across brief idle gaps (< 2 s) between scroll flicks,
-//     then resets to 1x once the system is idle longer.
+// Under heavy CPU/GPU load from other applications, instead of dropping abruptly
+// from 60 -> 30 fps (which looks harsh), FramePacer steps down in subtle 10-fps
+// increments (60 -> 50 -> 40 -> 30 -> 20 on 60 Hz; 120 -> 110 -> ... -> 30 on 120 Hz):
+//   - Always computes wall-clock-accurate dt so scroll & autoscroll speed NEVER
+//     changes regardless of the active FPS cap.
+//   - Uses EMA frame-interval tracking so fractional caps like 50 fps or 40 fps
+//     on a 60 Hz VSync panel don't falsely trigger cascading downshifts.
+//   - Upshifts slowly (+10 fps) only after sustained headroom, and preserves the
+//     current cap across short pauses (< 2 s) between scroll flicks.
 class FramePacer {
 public:
+    static constexpr double kStepFps = 10.0;
+
     explicit FramePacer(double base_dt = 1.0 / 60.0) noexcept {
         set_base_dt(base_dt);
     }
 
     void set_base_dt(double base_dt) noexcept {
         base_dt_ = std::clamp(base_dt, 1.0 / 360.0, 1.0 / 30.0);
-        if (divisor_ > max_divisor()) {
-            divisor_ = max_divisor();
+        const double new_native = std::max(30.0, std::round(1.0 / base_dt_));
+        if (std::abs(new_native - native_fps_) > 0.5 || target_fps_ <= 0.0 || target_fps_ > new_native) {
+            const bool was_full = (target_fps_ <= 0.0 || std::abs(target_fps_ - native_fps_) < 0.5);
+            native_fps_ = new_native;
+            if (was_full || target_fps_ > native_fps_) {
+                target_fps_ = native_fps_;
+            }
         }
+        target_fps_ = std::clamp(target_fps_, min_fps(), native_fps_);
     }
 
     double base_dt() const noexcept { return base_dt_; }
-    int divisor() const noexcept { return divisor_; }
-    bool is_throttled() const noexcept { return divisor_ > 1; }
-
-    // Maximum integer divisor: floors around ~20 fps on 60 Hz (3x) and ~30 fps on 120 Hz (4x).
-    int max_divisor() const noexcept {
-        return std::clamp(static_cast<int>(std::floor(0.052 / base_dt_)), 2, 4);
+    double native_fps() const noexcept { return native_fps_; }
+    double target_fps() const noexcept { return target_fps_; }
+    double min_fps() const noexcept { return (native_fps_ >= 100.0) ? 30.0 : 20.0; }
+    bool is_throttled() const noexcept { return target_fps_ < native_fps_ - 0.5; }
+    // 0 = native, 1 = mild throttle (-10 fps), 2+ = heavier throttle (-20+ fps)
+    int throttle_level() const noexcept {
+        if (!is_throttled()) return 0;
+        return std::max(1, static_cast<int>(std::round((native_fps_ - target_fps_) / kStepFps)));
     }
 
-    // Active target frame period (always an integer multiple of display VSync).
+    // Active target frame period in seconds (e.g. 20.0 ms at 50 fps, 25.0 ms at 40 fps).
     double paced_dt() const noexcept {
-        return base_dt_ * static_cast<double>(divisor_);
+        return 1.0 / std::max(min_fps(), target_fps_);
     }
 
-    // Computes a clean, jitter-immune physics delta-time for the current frame.
-    // Sets `out_missed_beat = true` when a genuinely dropped frame occurred.
+    // Computes a wall-clock-truthful physics delta-time for the current frame.
+    // Never inflates dt above actual elapsed time, so autoscroll & momentum always
+    // move at the exact same physical pixels/second at 60, 50, 40, 30, or 20 fps.
     double compute_dt(double raw_dt,
                       double prev_raw_dt,
                       bool was_animating,
@@ -57,141 +69,144 @@ public:
             return std::clamp(raw_dt, 0.0, paced);
         }
 
-        if (divisor_ == 1) {
-            if (raw_dt < step * 1.75) {
+        if (!is_throttled()) {
+            // Native full rate: snap small VSync/compositor jitter within [0.65x, 1.45x]
+            // without ever inflating short frames into fake extra time.
+            if (raw_dt >= step * 0.65 && raw_dt <= step * 1.45) {
                 return step;
             }
-            // Absorb triple-buffer pre-fill bounce (fast frame immediately followed by long wait)
+            // Absorb triple-buffer pre-fill bounce (short frame immediately followed by long wait)
             if (!vsync_broken && prev_raw_dt < step * 0.60 &&
                 (prev_raw_dt + raw_dt) <= step * 2.40) {
                 return step;
             }
+            if (raw_dt > step * 1.45) {
+                out_missed_beat = true;
+            }
+            return std::clamp(raw_dt, 0.001, 0.10);
+        }
+
+        // Throttled (e.g. 50/40/30 fps): always use true clamped wall-clock raw_dt!
+        // On a 60 Hz VSync display running at 50 fps (20 ms avg), individual frames naturally
+        // alternate 16.7 ms and 33.3 ms — using real raw_dt guarantees exact 1.0x scroll speed.
+        const double max_expected_beat =
+            vsync_broken ? paced : (std::ceil(paced / step - 1e-6) * step);
+        if (raw_dt > max_expected_beat * 1.35) {
             out_missed_beat = true;
-            double refreshes = std::max(2.0, std::round(raw_dt / step));
-            return std::clamp(refreshes * step, step, 0.10);
         }
-
-        // Downshifted gear (2x, 3x, 4x): snap cleanly to paced_dt when on target.
-        if (raw_dt < paced * 1.38) {
-            return paced;
-        }
-        out_missed_beat = true;
-        double refreshes = std::max(static_cast<double>(divisor_ + 1), std::round(raw_dt / step));
-        return std::clamp(refreshes * step, paced, 0.12);
+        return std::clamp(raw_dt, 0.001, 0.12);
     }
 
-    // How long to sleep BEFORE polling input & rendering the next frame when downshifted
-    // under hardware VSync. Sleeping before input/render minimizes input latency while
-    // ensuring SDL_RenderPresent() does not accidentally flip early on an intermediate VSync.
-    double compute_pre_frame_sleep_sec(bool vsync_broken) const noexcept {
-        if (divisor_ <= 1 || vsync_broken) return 0.0;
-        // Skip (divisor_ - 1) intermediate VSync beats, waking ~1.5 ms past the last skipped
-        // beat so present lands cleanly on beat `divisor_`. If CPU work itself exceeds half
-        // a VSync interval, wake earlier so we don't blow past beat `divisor_`.
-        const double skipped_beats = static_cast<double>(divisor_ - 1) * base_dt_;
-        const double excess_cpu = std::max(0.0, ema_cpu_sec_ - base_dt_ * 0.50);
-        return std::max(0.0, skipped_beats + 0.0015 - excess_cpu);
-    }
-
-    // Feed completed animating-frame timings to update the adaptive gear state.
+    // Feed completed animating-frame timings to update the adaptive 10-fps cap.
     void observe_frame(double raw_dt,
                        double cpu_sec,
                        double active_sec,
                        bool missed_beat,
                        bool vsync_broken) noexcept {
         idle_sec_ = 0.0;
+        const double clamped_dt = std::clamp(raw_dt, 0.001, 0.25);
         const double clamped_cpu = std::clamp(cpu_sec, 0.0, 0.20);
         const double clamped_active = std::clamp(active_sec, 0.0, 0.20);
+        const double paced = paced_dt();
+
+        ema_dt_ = (ema_dt_ <= 0.0) ? clamped_dt : (0.75 * ema_dt_ + 0.25 * clamped_dt);
         ema_cpu_sec_ = (ema_cpu_sec_ <= 0.0) ? clamped_cpu : (0.80 * ema_cpu_sec_ + 0.20 * clamped_cpu);
         ema_active_sec_ =
             (ema_active_sec_ <= 0.0) ? clamped_active : (0.80 * ema_active_sec_ + 0.20 * clamped_active);
 
-        const double paced = paced_dt();
+        if (hold_sec_ > 0.0) {
+            hold_sec_ = std::max(0.0, hold_sec_ - clamped_dt);
+        }
+
         const bool heavy_cpu = (cpu_sec > paced * 0.85);
-        const bool over_budget = missed_beat || heavy_cpu || (raw_dt > paced * 1.38);
+        // At native rate, a single beat miss counts; when throttled at fractional FPS (e.g. 50/40),
+        // also check sustained EMA drift above paced_dt so 5-on-1-off VSync cadence doesn't false-trip.
+        const bool avg_behind = (ema_dt_ > paced * 1.16);
+        const bool over_budget =
+            missed_beat || heavy_cpu || (!is_throttled() ? (raw_dt > paced * 1.38) : avg_behind);
 
         if (over_budget) {
             good_sec_ = 0.0;
-            // Severe stalls (>2.5x paced) count double so we drop gear immediately.
-            miss_score_ += (raw_dt > paced * 2.30) ? 2.0 : 1.0;
-            if (miss_score_ >= 2.0 && divisor_ < max_divisor()) {
-                const int target =
-                    std::clamp(static_cast<int>(std::ceil(raw_dt / base_dt_ - 0.15)),
-                               divisor_ + 1, max_divisor());
-                divisor_ = target;
-                miss_score_ = 0.0;
-                good_sec_ = 0.0;
-                hold_sec_ = 0.50;
+            if (hold_sec_ <= 0.0) {
+                miss_score_ += (missed_beat || heavy_cpu) ? 1.0 : 0.65;
+                if (miss_score_ >= 2.0 && target_fps_ > min_fps()) {
+                    // Subtle -10 fps step (snapped to clean tens: 60->50->40->30->20, 75->70->60...)
+                    const double next_fps =
+                        std::floor((target_fps_ - 0.5) / kStepFps) * kStepFps;
+                    target_fps_ = std::max(min_fps(), next_fps);
+                    miss_score_ = 0.0;
+                    good_sec_ = 0.0;
+                    hold_sec_ = 0.45;
+                    ema_dt_ = paced_dt();
+                }
             }
             return;
         }
 
-        // Clean frame on target beat: decay leaky miss score slowly.
+        // Healthy frame: decay leaky miss score.
         miss_score_ = std::max(0.0, miss_score_ - 0.25);
 
-        if (divisor_ <= 1) return;
+        if (!is_throttled() || hold_sec_ > 0.0) return;
 
-        // Asymmetric hysteresis: hold new gear briefly before testing for upshift.
-        if (hold_sec_ > 0.0) {
-            hold_sec_ = std::max(0.0, hold_sec_ - paced);
-            return;
-        }
+        // Asymmetric hysteresis: require sustained headroom for target_fps_ + 10 before upshifting.
+        const double faster_fps = std::min(native_fps_, target_fps_ + kStepFps);
+        const double faster_dt = 1.0 / faster_fps;
+        const bool dt_on_target = (ema_dt_ <= paced * 1.08);
+        const bool cpu_fits_faster = (ema_cpu_sec_ <= faster_dt * 0.65) && (cpu_sec <= faster_dt * 0.75);
+        const bool active_fits_faster =
+            vsync_broken ? (ema_active_sec_ <= faster_dt * 0.78)
+                         : (ema_active_sec_ <= std::max(base_dt_ * 1.15, faster_dt * 0.92));
 
-        // Require real CPU + GPU headroom for the faster gear before upshifting.
-        const double faster_dt = base_dt_ * static_cast<double>(divisor_ - 1);
-        const bool cpu_fits_faster = (ema_cpu_sec_ <= faster_dt * 0.60) && (cpu_sec <= faster_dt * 0.70);
-        const bool frame_clean = (raw_dt <= paced * 1.15);
-        // Under software pacing, active_sec is pure CPU+GPU work (no VSync wait);
-        // under hardware VSync, active_sec <= base_dt_ * 1.08 means the GPU didn't spill a beat.
-        const bool gpu_fits_faster =
-            vsync_broken ? (ema_active_sec_ <= faster_dt * 0.72)
-                         : (active_sec <= std::max(base_dt_ * 1.08, faster_dt * 0.90));
-
-        if (cpu_fits_faster && frame_clean && gpu_fits_faster) {
-            good_sec_ += paced;
-            if (good_sec_ >= 0.85) {
-                --divisor_;
+        if (dt_on_target && cpu_fits_faster && active_fits_faster) {
+            good_sec_ += clamped_dt;
+            if (good_sec_ >= 0.90) {
+                target_fps_ = faster_fps;
                 good_sec_ = 0.0;
                 miss_score_ = 0.0;
-                hold_sec_ = 0.40;
+                hold_sec_ = 0.45;
+                ema_dt_ = paced_dt();
             }
         } else {
-            good_sec_ = std::max(0.0, good_sec_ - paced * 0.5);
+            good_sec_ = std::max(0.0, good_sec_ - clamped_dt * 0.5);
         }
     }
 
-    // Called while idle (not animating): preserves gear across short pauses between
-    // scroll flicks, then resets smoothly back to 1x after ~2 seconds of idle.
+    // Preserves the active cap across brief pauses (< 2 s) between scroll flicks,
+    // then resets smoothly back to native refresh rate once idle longer.
     void on_idle(double elapsed_sec) noexcept {
         if (elapsed_sec <= 0.0) return;
         idle_sec_ += elapsed_sec;
         miss_score_ = 0.0;
-        if (idle_sec_ >= 2.0 && divisor_ > 1) {
-            divisor_ = 1;
+        if (idle_sec_ >= 2.0 && is_throttled()) {
+            target_fps_ = native_fps_;
             good_sec_ = 0.0;
             hold_sec_ = 0.0;
+            ema_dt_ = 0.0;
             ema_cpu_sec_ = 0.0;
             ema_active_sec_ = 0.0;
         }
     }
 
     void reset() noexcept {
-        divisor_ = 1;
+        target_fps_ = native_fps_;
         miss_score_ = 0.0;
         good_sec_ = 0.0;
         hold_sec_ = 0.0;
         idle_sec_ = 0.0;
+        ema_dt_ = 0.0;
         ema_cpu_sec_ = 0.0;
         ema_active_sec_ = 0.0;
     }
 
 private:
     double base_dt_ = 1.0 / 60.0;
-    int divisor_ = 1;
+    double native_fps_ = 60.0;
+    double target_fps_ = 60.0;
     double miss_score_ = 0.0;
     double good_sec_ = 0.0;
     double hold_sec_ = 0.0;
     double idle_sec_ = 0.0;
+    double ema_dt_ = 0.0;
     double ema_cpu_sec_ = 0.0;
     double ema_active_sec_ = 0.0;
 };
