@@ -1,4 +1,5 @@
 #include "app/App.hpp"
+#include "core/FramePacer.hpp"
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
 #include "core/Utf8.hpp"
@@ -2201,10 +2202,12 @@ int App::run() {
     double target_dt = display_target_dt();
     double vsync_dt = target_dt;
     double prev_raw_dt = target_dt;
+    FramePacer pacer(target_dt);
     int fast_present_streak = 0;
     bool vsync_broken = !has_vsync_;
     bool pace_active = false;
     clock::time_point pace_deadline = prev_time;
+    clock::time_point last_present_end = prev_time;
     double steady_dt_sum = 0.0;
     double steady_dt_ref = 0.0;
     int steady_dt_count = 0;
@@ -2237,7 +2240,8 @@ int App::run() {
             gallery_scan_active && (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14);
         const bool copy_active = import_running_.load(std::memory_order_acquire);
 
-        bool animating = scan_active || gallery_whale_visible || copy_active || (toast_timer_ > 0.0);
+        const bool toast_fading = (toast_timer_ > 0.0 && toast_timer_ <= 0.75);
+        bool animating = scan_active || gallery_whale_visible || copy_active || toast_fading;
         if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
             animating = animating || gallery_.is_animating();
         } else if (view_state_ == ViewState::Lightbox) {
@@ -2255,6 +2259,7 @@ int App::run() {
                           gallery_scan_active ||
                           (active_prethumb_ != nullptr) ||
                           (active_update_check_ != nullptr) ||
+                          (toast_timer_ > 0.0) ||
                           gallery_settling ||
                           (is_fullscreen_ && fs_topbar_visible_ && !is_topbar_pinned_in_fullscreen()) ||
                           (view_state_ == ViewState::Lightbox &&
@@ -2271,14 +2276,36 @@ int App::run() {
                 have_first_event = true;
                 needs_redraw = true;
             }
+        } else if (was_animating && animating && pacer.is_throttled() && !vsync_broken) {
+            // Adaptive VSync gear-shifting: when downshifted (e.g. 2x = 30 fps on 60 Hz),
+            // sleep BEFORE polling input & rendering so we skip intermediate VSync beats
+            // cleanly, keep input latency low, and yield CPU/GPU time to competing apps.
+            const double pre_sleep = pacer.compute_pre_frame_sleep_sec(vsync_broken);
+            if (pre_sleep > 0.001) {
+                auto wake_at = last_present_end +
+                               std::chrono::duration_cast<clock::duration>(
+                                   std::chrono::duration<double>(pre_sleep));
+                auto now = clock::now();
+                if (wake_at > now) {
+                    constexpr auto kSpinMargin = std::chrono::microseconds(1500);
+                    if (wake_at - now > kSpinMargin) {
+                        std::this_thread::sleep_until(wake_at - kSpinMargin);
+                    }
+                    while (clock::now() < wake_at) {
+                        std::this_thread::yield();
+                    }
+                }
+            }
         }
 
         auto frame_start = clock::now();
         double raw_dt = std::chrono::duration<double>(frame_start - prev_time).count();
         prev_time = frame_start;
 
-        // Self-calibrate vsync_dt gently to true display VSync period (handles 59.94Hz or 120Hz+ panels)
-        if (was_animating && has_vsync_ && !vsync_broken && raw_dt >= 0.0025 && raw_dt <= 0.04) {
+        // Self-calibrate vsync_dt gently to true display VSync period (only in 1x gear so
+        // intentional 2x/3x pacing is never mistaken for a 30 Hz monitor!).
+        if (was_animating && has_vsync_ && !vsync_broken && !pacer.is_throttled() &&
+            raw_dt >= 0.0025 && raw_dt <= 0.04) {
             if (std::abs(raw_dt - vsync_dt) <= vsync_dt * 0.25) {
                 vsync_dt = 0.98 * vsync_dt + 0.02 * raw_dt;
                 steady_dt_count = 0;
@@ -2300,21 +2327,12 @@ int App::run() {
             }
         }
 
-        // Swap-queue-immune VSync dt: absorbs X11/compositor wakeup jitter & triple-buffer pre-fill pairs
+        // Swap-queue-immune VSync dt with adaptive gear pacing
         const double step_dt = vsync_broken ? target_dt : vsync_dt;
-        double dt = 0.0;
-        if (!was_animating) {
-            dt = std::clamp(raw_dt, 0.0, step_dt);
-        } else if (raw_dt < step_dt * 1.75) {
-            dt = step_dt;
-        } else if (!vsync_broken && prev_raw_dt < step_dt * 0.60 &&
-                   (prev_raw_dt + raw_dt) <= step_dt * 2.40) {
-            dt = step_dt;
-        } else {
-            double refreshes = std::max(1.0, std::round(raw_dt / step_dt));
-            dt = std::clamp(refreshes * step_dt, step_dt, 0.05);
-            if (frame_stats_) ++stats_drops;
-        }
+        pacer.set_base_dt(step_dt);
+        bool missed_beat = false;
+        const double dt = pacer.compute_dt(raw_dt, prev_raw_dt, was_animating, vsync_broken, missed_beat);
+        if (missed_beat && frame_stats_) ++stats_drops;
         prev_raw_dt = raw_dt;
         app_time_sec_ += std::clamp(raw_dt, 0.0, 0.5);
 
@@ -2391,11 +2409,14 @@ int App::run() {
                     e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
                     target_dt = display_target_dt();
                     vsync_dt = target_dt;
+                    pacer.set_base_dt(target_dt);
+                    pacer.reset();
                     return;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
                     target_dt = display_target_dt();
                     vsync_dt = target_dt;
+                    pacer.set_base_dt(target_dt);
                     if (!is_fullscreen_ && !is_maximized_) {
                         normal_win_w_ = e.window.data1;
                         normal_win_h_ = e.window.data2;
@@ -2987,8 +3008,13 @@ int App::run() {
         const bool gallery_coasting =
             ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
              gallery_.is_animating());
-        if (thumbs_ && !strip_coasting) {
-            const double budget_ms = gallery_coasting ? 2.5 : (animating ? 3.5 : 10.0);
+        // Shed GPU thumbnail upload work when downshifted under heavy system load
+        const bool shed_uploads = (pacer.divisor() >= 3 && gallery_coasting);
+        if (thumbs_ && !strip_coasting && !shed_uploads) {
+            double budget_ms = gallery_coasting ? 2.5 : (animating ? 3.5 : 10.0);
+            if (pacer.is_throttled()) {
+                budget_ms = gallery_coasting ? 0.5 : (animating ? 1.2 : 4.0);
+            }
             if (thumbs_->pump_uploads(renderer_, budget_ms) > 0) {
                 needs_redraw = true;
             }
@@ -3056,12 +3082,17 @@ int App::run() {
         flush_settings_if_due(std::clamp(raw_dt, 0.0, 0.5), false);
 
         if (toast_timer_ > 0.0) {
-            toast_timer_ = std::max(0.0, toast_timer_ - dt);
-            needs_redraw = true;
+            const double prev_toast = toast_timer_;
+            toast_timer_ = std::max(0.0, toast_timer_ - std::clamp(raw_dt, 0.0, 0.5));
+            // Only force redraws while fading out (<= 0.75s) or on final disappearance
+            if (toast_timer_ <= 0.75 || prev_toast <= 0.75) {
+                needs_redraw = true;
+            }
         }
 
         // Skip rendering completely when idle — keeps idle CPU at ~0%!
         if (!needs_redraw) {
+            pacer.on_idle(std::clamp(raw_dt, 0.0, 0.5));
             was_animating = false;
             pace_active = false;
             fast_present_streak = 0;
@@ -3240,6 +3271,7 @@ int App::run() {
         auto present_start = clock::now();
         SDL_RenderPresent(renderer_);
         auto present_end = clock::now();
+        last_present_end = present_end;
         needs_redraw = false;
 
         // Track whether we're actively animating going into the NEXT frame (using post-update state
@@ -3249,14 +3281,19 @@ int App::run() {
              gallery_.is_animating()) ||
             (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
             (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+        const bool toast_still_fading = (toast_timer_ > 0.0 && toast_timer_ <= 0.75);
         bool still_animating = scan_active || gallery_whale_visible || copy_active ||
-                               (toast_timer_ > 0.0) || view_still_anim;
+                               toast_still_fading || view_still_anim;
 
         const double cpu_sec = std::chrono::duration<double>(present_start - frame_start).count();
         const double upd_sec = std::chrono::duration<double>(upd_end - upd_start).count();
         const double rnd_sec = std::chrono::duration<double>(present_start - rnd_start).count();
         const double present_sec = std::chrono::duration<double>(present_end - present_start).count();
         const double frame_sec = std::chrono::duration<double>(present_end - frame_start).count();
+
+        if (was_animating) {
+            pacer.observe_frame(raw_dt, cpu_sec, frame_sec, missed_beat, vsync_broken);
+        }
 
         if (frame_stats_ && was_animating) {
             stats_accum_sec += raw_dt;
@@ -3269,10 +3306,11 @@ int App::run() {
             stats_max_present = std::max(stats_max_present, present_sec);
             if (stats_accum_sec >= 1.0) {
                 std::fprintf(stderr,
-                             "[frame-stats] fps=%.1f vsync=%.2fms raw_dt=[%.2f/%.2f/%.2f]ms "
+                             "[frame-stats] fps=%.1f vsync=%.2fms gear=%dx raw_dt=[%.2f/%.2f/%.2f]ms "
                              "max_cpu=%.2fms(upd=%.2f,rnd=%.2f) max_present=%.2fms paced=%d drops=%d\n",
                              static_cast<double>(stats_frames) / stats_accum_sec,
                              step_dt * 1000.0,
+                             pacer.divisor(),
                              stats_min_dt * 1000.0,
                              (stats_accum_sec / std::max(1, stats_frames)) * 1000.0,
                              stats_max_dt * 1000.0,
@@ -3318,7 +3356,7 @@ int App::run() {
 
             if (vsync_broken) {
                 auto target_dur = std::chrono::duration_cast<clock::duration>(
-                    std::chrono::duration<double>(target_dt));
+                    std::chrono::duration<double>(pacer.paced_dt()));
                 if (!pace_active || pace_deadline < present_end - target_dur) {
                     pace_deadline = frame_start + target_dur;
                     pace_active = true;
