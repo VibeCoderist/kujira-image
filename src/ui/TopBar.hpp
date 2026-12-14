@@ -28,6 +28,7 @@ struct TopBarCallbacks {
     std::function<void()> on_back;
     std::function<void(int root_index)> on_select_root; // -1 = All, -3 = Favorites, >=0 = dir
     std::function<void(int root_index)> on_remove_root;
+    std::function<void(int root_index)> on_pin_temp_root;
     std::function<void()> on_add_folder;
     std::function<void()> on_toggle_sort;
     std::function<void()> on_toggle_sort_direction;
@@ -126,7 +127,7 @@ public:
     void set_title(std::string title, std::string subtitle = {});
     void set_roots(const std::vector<std::filesystem::path>& roots,
                    int active_root_index,
-                   bool cli_override,
+                   size_t saved_root_count,
                    size_t favorites_count);
 
     // Camera / Import state
@@ -200,6 +201,7 @@ private:
         int root_index = -1; // -1=All, -2=Add, -3=Favorites, >=0=root index
         std::string label;
         bool removable = false;
+        bool is_temp = false;
     };
 
     struct MenuActionRow {
@@ -219,6 +221,8 @@ private:
     };
 
     void rebuild_dropdown_rows();
+    void open_root_context_menu(int root_index, bool is_temp, int mx, int my);
+    void close_root_context_menu() noexcept;
     void rebuild_menu_rows();
     void rebuild_lang_submenu_rows(int anchor_y);
     void rebuild_reader_submenu_rows(int anchor_y);
@@ -237,7 +241,7 @@ private:
     std::string subtitle_;
     std::vector<std::filesystem::path> roots_;
     int active_root_index_ = -1;
-    bool cli_override_ = false;
+    size_t saved_root_count_ = 0;
     size_t favorites_count_ = 0;
 
     std::vector<platform::MediaDevice> devices_;
@@ -349,12 +353,18 @@ private:
     Button btn_dim_minus_;
     Button btn_dim_plus_;
 
-    // Root switcher dropdown
+    // Root switcher dropdown & item right-click context menu
     bool dropdown_open_ = false;
     Rect dropdown_rect_{};
     std::vector<DropdownRow> dropdown_rows_;
     int dropdown_hover_row_ = -1;
     bool dropdown_hover_remove_ = false;
+    bool root_ctx_open_ = false;
+    int root_ctx_root_index_ = -1;
+    bool root_ctx_is_temp_ = false;
+    Rect root_ctx_rect_{};
+    Rect root_ctx_item_rect_{};
+    bool root_ctx_hover_ = false;
 
     // Hamburger menu popover + Language & Comic/Scroll sub-menus
     bool menu_open_ = false;

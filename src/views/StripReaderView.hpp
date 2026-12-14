@@ -116,6 +116,7 @@ private:
     double page_left_at(size_t index, const Rect& viewport, double z) const noexcept;
     double compute_total_height(const Rect& viewport) const noexcept;
     double compute_total_width(const Rect& viewport) const noexcept;
+    void sync_viewport(const Rect& viewport) noexcept;
     void clamp_scroll(const Rect& viewport) noexcept;
     int pump_decoded_pages(SDL_Renderer* r, const Rect& viewport);
 
@@ -153,6 +154,7 @@ private:
     int autoscroll_cur_x_ = 0;
     int autoscroll_cur_y_ = 0;
     Rect last_viewport_{0, 54, 1280, 786};
+    bool has_layout_viewport_ = false;
     ScrollBar scrollbar_;
 
     ZoomCallback on_zoom_changed_;

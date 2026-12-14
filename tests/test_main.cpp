@@ -1729,6 +1729,120 @@ void test_adaptive_frame_pacer() {
     std::printf("[PASS] test_adaptive_frame_pacer\n");
 }
 
+void test_strip_resize_and_root_dropdown_ctx() {
+    fs::path pics_dir = fixtures::library().root;
+    auto pages = LibraryIndex::list_archive_images(pics_dir / "184.cbz");
+    CHECK(pages.size() == 18);
+
+    SDL_Window* win = SDL_CreateWindow("resize_ctx_test", 0, 0, 1000, 700, SDL_WINDOW_HIDDEN);
+    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    CHECK(win && ren);
+
+    {
+        FontManager fm;
+        fm.init();
+        const auto& theme = theme_palette(ThemeMode::DarkOcean);
+
+        // 1. Horizontal strip reader stays anchored on the exact same page across
+        //    windowed -> fullscreen -> windowed resize (both LTR and Manga RTL)
+        StripReaderView view;
+        Rect vp_win{0, 54, 1000, 646};
+        Rect vp_full{0, 0, 1920, 1080};
+        Rect vp_small{0, 54, 720, 480};
+
+        view.open("184", pages, 1.0f, 0, StripDirection::Horizontal, 8);
+        view.render(ren, vp_win, theme, fm);
+        view.jump_to_page(8); // 1-based page 9
+        view.render(ren, vp_win, theme, fm);
+        const int h_page = view.current_page_one_based();
+        CHECK(h_page == 9);
+
+        view.render(ren, vp_full, theme, fm);
+        CHECK(view.current_page_one_based() == h_page);
+        view.render(ren, vp_win, theme, fm);
+        CHECK(view.current_page_one_based() == h_page);
+
+        // Manga RTL resize anchoring
+        view.set_direction(StripDirection::HorizontalRTL);
+        view.render(ren, vp_win, theme, fm);
+        view.jump_to_page(10); // 1-based page 11
+        view.render(ren, vp_win, theme, fm);
+        const int rtl_page = view.current_page_one_based();
+        CHECK(rtl_page == 11);
+        view.render(ren, vp_full, theme, fm);
+        CHECK(view.current_page_one_based() == rtl_page);
+
+        // Vertical strip reader resize anchoring (windowed -> fullscreen -> small)
+        view.set_direction(StripDirection::Vertical);
+        view.render(ren, vp_win, theme, fm);
+        view.jump_to_page(7); // 1-based page 8
+        view.render(ren, vp_win, theme, fm);
+        const int v_page = view.current_page_one_based();
+        CHECK(v_page == 8);
+        view.render(ren, vp_full, theme, fm);
+        CHECK(view.current_page_one_based() == v_page);
+        view.render(ren, vp_small, theme, fm);
+        CHECK(view.current_page_one_based() == v_page);
+
+        // 2. TopBar directory dropdown: right-click never passes through, opens context menu
+        //    with "Add to Folder List" on temp folders and "Remove from List" on saved folders
+        TopBar bar;
+        int pinned_idx = -1;
+        int removed_idx = -1;
+        TopBarCallbacks cb;
+        cb.on_pin_temp_root = [&](int idx) { pinned_idx = idx; };
+        cb.on_remove_root = [&](int idx) { removed_idx = idx; };
+        bar.set_callbacks(std::move(cb));
+        bar.set_mode(TopBarMode::GalleryRoot);
+        bar.set_roots({fs::path("/saved/one"), fs::path("/saved/two"), fs::path("/tmp/opened")},
+                      2, 2, 0);
+        bar.layout(1280, fm);
+
+        auto click = [](Uint8 button, int x, int y) {
+            SDL_Event e{};
+            e.type = SDL_MOUSEBUTTONDOWN;
+            e.button.button = button;
+            e.button.x = x;
+            e.button.y = y;
+            return e;
+        };
+        auto release = [](Uint8 button, int x, int y) {
+            SDL_Event e{};
+            e.type = SDL_MOUSEBUTTONUP;
+            e.button.button = button;
+            e.button.x = x;
+            e.button.y = y;
+            return e;
+        };
+
+        // Click the root switcher button (around x=80, y=27) to open dropdown
+        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 80, 27)));
+        CHECK(bar.handle_event(release(SDL_BUTTON_LEFT, 80, 27)));
+        CHECK(bar.dropdown_open());
+
+        // Rows: 0=All(58..92), 1=saved/one(94..128), 2=saved/two(130..164), 3=tmp/opened(166..200)
+        // Right-click temp folder row (row 3 -> y=180): must be consumed (no pass-through!)
+        CHECK(bar.handle_event(click(SDL_BUTTON_RIGHT, 120, 180)));
+        // Left-click "Add to Folder List" inside the context menu at (135, 198)
+        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 135, 198)));
+        CHECK(pinned_idx == 2);
+
+        // Right-click saved folder row 0 (row 1 -> y=110): must be consumed, then click "Remove from List"
+        CHECK(bar.handle_event(click(SDL_BUTTON_RIGHT, 120, 110)));
+        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 135, 128)));
+        CHECK(removed_idx == 0);
+
+        // Right-click outside open dropdown must also be consumed & close dropdown
+        CHECK(bar.dropdown_open());
+        CHECK(bar.handle_event(click(SDL_BUTTON_RIGHT, 900, 400)));
+        CHECK(!bar.dropdown_open());
+    }
+
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+    std::printf("[PASS] test_strip_resize_and_root_dropdown_ctx\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1758,6 +1872,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_flat_folder_scan();
     test_sort_reverse_and_semver();
     test_adaptive_frame_pacer();
+    test_strip_resize_and_root_dropdown_ctx();
 
     fixtures::cleanup();
 

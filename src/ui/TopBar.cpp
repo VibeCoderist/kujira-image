@@ -194,6 +194,7 @@ void TopBar::apply_language() {
 
 void TopBar::close_dropdown() noexcept {
     dropdown_open_ = false;
+    close_root_context_menu();
     menu_open_ = false;
     lang_submenu_open_ = false;
     reader_submenu_open_ = false;
@@ -202,6 +203,30 @@ void TopBar::close_dropdown() noexcept {
     btn_menu_.set_active(false);
     btn_edit_more_.set_active(false);
     btn_imp_opts_.set_active(false);
+}
+
+void TopBar::close_root_context_menu() noexcept {
+    root_ctx_open_ = false;
+    root_ctx_root_index_ = -1;
+    root_ctx_is_temp_ = false;
+    root_ctx_hover_ = false;
+    root_ctx_rect_ = Rect{};
+    root_ctx_item_rect_ = Rect{};
+}
+
+void TopBar::open_root_context_menu(int root_index, bool is_temp, int mx, int my) {
+    root_ctx_open_ = true;
+    root_ctx_root_index_ = root_index;
+    root_ctx_is_temp_ = is_temp;
+    root_ctx_hover_ = false;
+
+    const int w = 204;
+    const int row_h = 32;
+    const int h = row_h + 12;
+    int x = std::clamp(mx, 8, std::max(8, window_w_ - w - 8));
+    int y = std::max(kMainHeight + 4, my);
+    root_ctx_rect_ = Rect{x, y, w, h};
+    root_ctx_item_rect_ = Rect{x + 6, y + 6, w - 12, row_h};
 }
 
 void TopBar::set_callbacks(TopBarCallbacks cb) {
@@ -421,11 +446,11 @@ void TopBar::set_title(std::string title, std::string subtitle) {
 
 void TopBar::set_roots(const std::vector<std::filesystem::path>& roots,
                        int active_root_index,
-                       bool cli_override,
+                       size_t saved_root_count,
                        size_t favorites_count) {
     roots_ = roots;
     active_root_index_ = active_root_index;
-    cli_override_ = cli_override;
+    saved_root_count_ = std::min(saved_root_count, roots_.size());
     favorites_count_ = favorites_count;
     btn_root_switcher_.set_label(active_root_label());
     if (dropdown_open_) rebuild_dropdown_rows();
@@ -609,28 +634,37 @@ std::string TopBar::active_root_label() const {
     if (active_root_index_ >= 0 && active_root_index_ < static_cast<int>(roots_.size())) {
         std::string name = path_filename_utf8(roots_[static_cast<size_t>(active_root_index_)]);
         if (name.empty()) name = path_generic_utf8(roots_[static_cast<size_t>(active_root_index_)]);
+        if (static_cast<size_t>(active_root_index_) >= saved_root_count_) {
+            return name + " (" + tr("folder.temp_badge", "Temp") + ") v";
+        }
         return name + " v";
     }
-    if (roots_.size() == 1) {
+    if (saved_root_count_ == 1) {
         std::string name = path_filename_utf8(roots_[0]);
         if (name.empty()) name = path_generic_utf8(roots_[0]);
         return name + " v";
     }
-    return tr("btn.all_folders") + " (" + std::to_string(roots_.size()) + ") v";
+    if (saved_root_count_ == 0 && roots_.size() == 1) {
+        std::string name = path_filename_utf8(roots_[0]);
+        if (name.empty()) name = path_generic_utf8(roots_[0]);
+        return name + " (" + tr("folder.temp_badge", "Temp") + ") v";
+    }
+    const size_t all_cnt = (saved_root_count_ > 0) ? saved_root_count_ : roots_.size();
+    return tr("btn.all_folders") + " (" + std::to_string(all_cnt) + ") v";
 }
 
 void TopBar::rebuild_dropdown_rows() {
     dropdown_rows_.clear();
     const int x = btn_root_switcher_.bounds().x;
     const int y0 = kMainHeight + 4;
-    const int w = std::clamp(290, 220, std::max(220, window_w_ - x - 16));
+    const int w = std::clamp(300, 230, std::max(230, window_w_ - x - 16));
     const int row_h = 34;
     int cy = y0 + 6;
 
-    if (roots_.size() > 1) {
+    if (saved_root_count_ > 1) {
         DropdownRow all_row;
         all_row.root_index = -1;
-        all_row.label = tr("btn.all_folders") + " (" + std::to_string(roots_.size()) + ")";
+        all_row.label = tr("btn.all_folders") + " (" + std::to_string(saved_root_count_) + ")";
         all_row.row_rect = Rect{x + 6, cy, w - 12, row_h};
         dropdown_rows_.push_back(std::move(all_row));
         cy += row_h + 2;
@@ -639,11 +673,12 @@ void TopBar::rebuild_dropdown_rows() {
     for (size_t i = 0; i < roots_.size(); ++i) {
         DropdownRow r;
         r.root_index = static_cast<int>(i);
+        r.is_temp = (i >= saved_root_count_);
         std::string fn = path_filename_utf8(roots_[i]);
         if (fn.empty()) fn = path_generic_utf8(roots_[i]);
         r.label = fn;
         r.row_rect = Rect{x + 6, cy, w - 12, row_h};
-        r.removable = (!cli_override_ && roots_.size() > 1);
+        r.removable = (!r.is_temp && saved_root_count_ > 1);
         if (r.removable) {
             r.remove_rect = Rect{x + w - 34, cy + 5, 24, 24};
         }
@@ -1299,9 +1334,13 @@ bool TopBar::handle_event(const SDL_Event& e) {
         whale_hovered_ = (!dropdown_open() && hit.contains(e.motion.x, e.motion.y));
     }
 
-    // 1. Root Switcher Dropdown
+    // 1. Root Switcher Dropdown (+ item right-click context menu)
     if (dropdown_open_) {
         if (e.type == SDL_MOUSEMOTION) {
+            if (root_ctx_open_) {
+                root_ctx_hover_ = root_ctx_item_rect_.contains(e.motion.x, e.motion.y);
+                if (root_ctx_rect_.contains(e.motion.x, e.motion.y)) return true;
+            }
             dropdown_hover_row_ = -1;
             dropdown_hover_remove_ = false;
             for (size_t i = 0; i < dropdown_rows_.size(); ++i) {
@@ -1314,27 +1353,95 @@ bool TopBar::handle_event(const SDL_Event& e) {
                 }
             }
             if (dropdown_rect_.contains(e.motion.x, e.motion.y)) return true;
-        } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-            if (dropdown_rect_.contains(e.button.x, e.button.y)) {
-                for (const auto& row : dropdown_rows_) {
-                    if (row.row_rect.contains(e.button.x, e.button.y)) {
-                        if (row.removable && row.remove_rect.contains(e.button.x, e.button.y)) {
-                            if (cb_.on_remove_root) cb_.on_remove_root(row.root_index);
-                        } else if (row.root_index == -2) {
-                            close_dropdown();
-                            if (cb_.on_add_folder) cb_.on_add_folder();
-                        } else {
-                            close_dropdown();
-                            if (cb_.on_select_root) cb_.on_select_root(row.root_index);
-                        }
-                        return true;
+        } else if (e.type == SDL_MOUSEBUTTONDOWN) {
+            if (root_ctx_open_) {
+                if (e.button.button == SDL_BUTTON_LEFT &&
+                    root_ctx_item_rect_.contains(e.button.x, e.button.y)) {
+                    const int target_idx = root_ctx_root_index_;
+                    const bool target_temp = root_ctx_is_temp_;
+                    close_root_context_menu();
+                    if (target_temp) {
+                        if (cb_.on_pin_temp_root) cb_.on_pin_temp_root(target_idx);
+                    } else {
+                        if (cb_.on_remove_root) cb_.on_remove_root(target_idx);
                     }
+                    return true;
+                }
+                if (root_ctx_rect_.contains(e.button.x, e.button.y)) {
+                    return true;
+                }
+                // Right-clicking another directory row immediately moves the context menu there
+                if (e.button.button == SDL_BUTTON_RIGHT &&
+                    dropdown_rect_.contains(e.button.x, e.button.y)) {
+                    for (const auto& row : dropdown_rows_) {
+                        if (row.row_rect.contains(e.button.x, e.button.y) && row.root_index >= 0) {
+                            open_root_context_menu(row.root_index, row.is_temp, e.button.x, e.button.y);
+                            return true;
+                        }
+                    }
+                    close_root_context_menu();
+                    return true;
+                }
+                close_root_context_menu();
+                if (!dropdown_rect_.contains(e.button.x, e.button.y) &&
+                    !btn_root_switcher_.bounds().contains(e.button.x, e.button.y)) {
+                    close_dropdown();
                 }
                 return true;
-            } else if (!btn_root_switcher_.bounds().contains(e.button.x, e.button.y)) {
+            }
+
+            if (e.button.button == SDL_BUTTON_RIGHT) {
+                if (dropdown_rect_.contains(e.button.x, e.button.y)) {
+                    for (const auto& row : dropdown_rows_) {
+                        if (row.row_rect.contains(e.button.x, e.button.y)) {
+                            if (row.root_index >= 0) {
+                                open_root_context_menu(row.root_index, row.is_temp,
+                                                       e.button.x, e.button.y);
+                            }
+                            return true;
+                        }
+                    }
+                    return true;
+                }
                 close_dropdown();
                 return true;
             }
+
+            if (e.button.button == SDL_BUTTON_LEFT) {
+                if (dropdown_rect_.contains(e.button.x, e.button.y)) {
+                    for (const auto& row : dropdown_rows_) {
+                        if (row.row_rect.contains(e.button.x, e.button.y)) {
+                            if (row.removable && row.remove_rect.contains(e.button.x, e.button.y)) {
+                                if (cb_.on_remove_root) cb_.on_remove_root(row.root_index);
+                            } else if (row.root_index == -2) {
+                                close_dropdown();
+                                if (cb_.on_add_folder) cb_.on_add_folder();
+                            } else {
+                                close_dropdown();
+                                if (cb_.on_select_root) cb_.on_select_root(row.root_index);
+                            }
+                            return true;
+                        }
+                    }
+                    return true;
+                } else if (!btn_root_switcher_.bounds().contains(e.button.x, e.button.y)) {
+                    close_dropdown();
+                    return true;
+                }
+            } else {
+                // Consume middle/other clicks so nothing passes through the open directory list
+                if (!dropdown_rect_.contains(e.button.x, e.button.y)) {
+                    close_dropdown();
+                }
+                return true;
+            }
+        } else if (e.type == SDL_MOUSEBUTTONUP) {
+            if (dropdown_rect_.contains(e.button.x, e.button.y) ||
+                (root_ctx_open_ && root_ctx_rect_.contains(e.button.x, e.button.y))) {
+                return true;
+            }
+        } else if (e.type == SDL_MOUSEWHEEL) {
+            return true;
         }
     }
 
@@ -1495,6 +1602,13 @@ bool TopBar::handle_event(const SDL_Event& e) {
                 close_dropdown();
                 return true;
             }
+        } else if (e.type == SDL_MOUSEBUTTONDOWN) {
+            if (!menu_rect_.contains(e.button.x, e.button.y) &&
+                !(lang_submenu_open_ && lang_submenu_rect_.contains(e.button.x, e.button.y)) &&
+                !(reader_submenu_open_ && reader_submenu_rect_.contains(e.button.x, e.button.y))) {
+                close_dropdown();
+            }
+            return true;
         }
     }
 
@@ -1534,6 +1648,11 @@ bool TopBar::handle_event(const SDL_Event& e) {
                 close_dropdown();
                 return true;
             }
+        } else if (e.type == SDL_MOUSEBUTTONDOWN) {
+            if (!import_opts_rect_.contains(e.button.x, e.button.y)) {
+                close_dropdown();
+            }
+            return true;
         }
     }
 
@@ -1558,7 +1677,7 @@ bool TopBar::handle_event(const SDL_Event& e) {
                 return true;
             }
         }
-        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+        if (e.type == SDL_MOUSEBUTTONDOWN) {
             if (edit_more_rect_.contains(e.button.x, e.button.y)) return true;
             if (!btn_edit_more_.bounds().contains(e.button.x, e.button.y)) {
                 close_dropdown();
@@ -1608,6 +1727,7 @@ bool TopBar::handle_event(const SDL_Event& e) {
 }
 
 bool TopBar::wants_hand_cursor() const noexcept {
+    if (dropdown_open_ && root_ctx_open_ && root_ctx_hover_) return true;
     if (dropdown_open_ && dropdown_hover_row_ >= 0) return true;
     if (menu_open_ && menu_hover_row_ >= 0) return true;
     if (menu_open_ && lang_submenu_open_ && lang_submenu_hover_ >= 0) return true;
@@ -1825,16 +1945,59 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
             }
             int tw = 0, th = 0;
             fonts.measure(row.label, 14, tw, th);
-            int max_w = (row.row_rect.x + row.row_rect.w) - tx - (row.removable ? 34 : 10);
+            int right_pad = 10;
+            std::string temp_badge;
+            int badge_w = 0, badge_h = 0;
+            if (row.is_temp) {
+                temp_badge = tr("folder.temp_badge", "Temp");
+                fonts.measure(temp_badge, 11, badge_w, badge_h);
+                right_pad = badge_w + 22;
+            } else if (row.removable) {
+                right_pad = 34;
+            }
+            int max_w = std::max(24, (row.row_rect.x + row.row_rect.w) - tx - right_pad);
             fonts.draw_text_ellipsized(r, row.label, tx,
                                        row.row_rect.y + (row.row_rect.h - th) / 2, max_w, 14, tc);
 
-            if (row.removable) {
+            if (row.is_temp) {
+                const int pw = badge_w + 12;
+                const int ph = 18;
+                Rect pill{row.row_rect.x + row.row_rect.w - pw - 6,
+                          row.row_rect.y + (row.row_rect.h - ph) / 2, pw, ph};
+                ui_draw::fill_rounded_rect(r, pill, 5, theme.accent.with_alpha(40));
+                ui_draw::draw_rounded_rect(r, pill, 5, theme.accent.with_alpha(150));
+                fonts.draw_text(r, temp_badge, pill.x + 6, pill.y + (ph - badge_h) / 2, 11,
+                                theme.accent);
+            } else if (row.removable) {
                 Color xc = (is_hover && dropdown_hover_remove_) ? Color{235, 100, 100, 255}
                                                                 : theme.text_muted;
                 vector_icons::draw(r, IconKind::Reset,
                                    Rect{row.remove_rect.x + 5, row.remove_rect.y + 5, 14, 14}, xc);
             }
+        }
+
+        if (root_ctx_open_) {
+            ui_draw::fill_rounded_rect(
+                r, Rect{root_ctx_rect_.x + 2, root_ctx_rect_.y + 4, root_ctx_rect_.w, root_ctx_rect_.h},
+                8, Color{0, 0, 0, 110});
+            ui_draw::fill_rounded_rect(r, root_ctx_rect_, 8, theme.topbar_bg);
+            ui_draw::draw_rounded_rect(r, root_ctx_rect_, 8, theme.accent.with_alpha(160));
+
+            if (root_ctx_hover_) {
+                Color hbg = root_ctx_is_temp_ ? theme.button_hover : Color{195, 68, 68, 55};
+                ui_draw::fill_rounded_rect(r, root_ctx_item_rect_, 6, hbg);
+            }
+            const std::string lbl = root_ctx_is_temp_
+                                        ? tr("ctx.add_to_folders", "Add to Folder List")
+                                        : tr("ctx.remove_from_list", "Remove from List");
+            const Color lcol = root_ctx_is_temp_
+                                   ? theme.accent
+                                   : (root_ctx_hover_ ? Color{240, 110, 110, 255} : theme.text);
+            int lw = 0, lh = 0;
+            fonts.measure(lbl, 13, lw, lh);
+            fonts.draw_text_ellipsized(r, lbl, root_ctx_item_rect_.x + 10,
+                                       root_ctx_item_rect_.y + (root_ctx_item_rect_.h - lh) / 2,
+                                       root_ctx_item_rect_.w - 16, 13, lcol);
         }
     }
 

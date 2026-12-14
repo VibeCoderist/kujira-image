@@ -27,26 +27,29 @@ App::~App() {
     shutdown();
 }
 
-std::vector<fs::path> App::effective_roots() const {
-    if (cli_override_) {
-        if (cli_active_root_ >= 0 &&
-            cli_active_root_ < static_cast<int>(cli_roots_.size())) {
-            return {cli_roots_[static_cast<size_t>(cli_active_root_)]};
-        }
-        return cli_roots_;
-    }
+std::vector<fs::path> App::all_combined_roots() const {
+    std::vector<fs::path> all = settings_.indexed_dirs;
+    all.insert(all.end(), temp_roots_.begin(), temp_roots_.end());
+    return all;
+}
 
-    if (settings_.active_root_index >= 0 &&
-        settings_.active_root_index < static_cast<int>(settings_.indexed_dirs.size())) {
-        return {settings_.indexed_dirs[static_cast<size_t>(settings_.active_root_index)]};
+std::vector<fs::path> App::effective_roots() const {
+    const size_t saved_cnt = settings_.indexed_dirs.size();
+    if (active_root_index_ >= 0 && active_root_index_ < static_cast<int>(saved_cnt)) {
+        return {settings_.indexed_dirs[static_cast<size_t>(active_root_index_)]};
     }
-    return settings_.indexed_dirs;
+    if (active_root_index_ >= static_cast<int>(saved_cnt) &&
+        static_cast<size_t>(active_root_index_) < saved_cnt + temp_roots_.size()) {
+        return {temp_roots_[static_cast<size_t>(active_root_index_) - saved_cnt]};
+    }
+    if (!settings_.indexed_dirs.empty()) return settings_.indexed_dirs;
+    return temp_roots_;
 }
 
 fs::path App::default_import_dest() const {
     if (!import_dest_dir_.empty()) return import_dest_dir_;
-    if (cli_override_ && !cli_roots_.empty()) return cli_roots_.front();
     if (!settings_.indexed_dirs.empty()) return settings_.indexed_dirs.front();
+    if (!temp_roots_.empty()) return temp_roots_.front();
     auto defs = platform::default_picture_dirs();
     return defs.empty() ? fs::current_path() : defs.front();
 }
@@ -62,25 +65,57 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
 
     fs::path direct_archive;
     fs::path direct_image;
+    active_root_index_ = settings_.active_root_index;
 
     if (!cli_paths.empty()) {
         std::error_code ec;
+        auto find_in = [](const std::vector<fs::path>& list, const fs::path& needle) -> int {
+            std::error_code nec;
+            fs::path cn = fs::weakly_canonical(needle, nec);
+            if (nec) cn = needle;
+            const std::string key = path_generic_utf8(cn);
+            for (size_t i = 0; i < list.size(); ++i) {
+                std::error_code lec;
+                fs::path lp = fs::weakly_canonical(list[i], lec);
+                if (lec) lp = list[i];
+                if (path_generic_utf8(lp) == key) return static_cast<int>(i);
+            }
+            return -1;
+        };
+
+        auto add_cli_dir = [&](const fs::path& raw_dir) {
+            if (raw_dir.empty()) return;
+            std::error_code cec;
+            fs::path norm = fs::weakly_canonical(raw_dir, cec);
+            if (cec) norm = raw_dir;
+            int saved_idx = find_in(settings_.indexed_dirs, norm);
+            if (saved_idx >= 0) {
+                active_root_index_ = saved_idx;
+                return;
+            }
+            int temp_idx = find_in(temp_roots_, norm);
+            if (temp_idx < 0) {
+                temp_roots_.push_back(norm);
+                temp_idx = static_cast<int>(temp_roots_.size() - 1);
+            }
+            active_root_index_ = static_cast<int>(settings_.indexed_dirs.size()) + temp_idx;
+        };
+
         for (const auto& p : cli_paths) {
+            ec.clear();
             if (fs::is_directory(p, ec)) {
-                cli_roots_.push_back(fs::weakly_canonical(p, ec));
+                add_cli_dir(p);
             } else if (fs::is_regular_file(p, ec)) {
                 if (is_supported_archive_extension(p) && direct_archive.empty()) {
                     direct_archive = fs::weakly_canonical(p, ec);
-                    cli_roots_.push_back(direct_archive.parent_path());
+                    if (ec) direct_archive = p;
+                    add_cli_dir(direct_archive.parent_path());
                 } else if (is_supported_image_extension(p) && direct_image.empty()) {
                     direct_image = fs::weakly_canonical(p, ec);
-                    cli_roots_.push_back(direct_image.parent_path());
+                    if (ec) direct_image = p;
+                    add_cli_dir(direct_image.parent_path());
                 }
             }
-        }
-        if (!cli_roots_.empty()) {
-            cli_override_ = true;
-            cli_active_root_ = -1;
         }
     }
 
@@ -199,7 +234,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     reload_gallery(true);
     queue_background_thumbnails();
 
-    monitor_.start(cli_override_ ? cli_roots_ : settings_.indexed_dirs, [this]() {
+    monitor_.start(all_combined_roots(), [this]() {
         monitor_dirty_.store(true, std::memory_order_release);
     });
 
@@ -232,9 +267,8 @@ void App::wire_callbacks() {
     cb.on_back = [this]() { navigate_back(); };
 
     cb.on_select_root = [this](int root_idx) {
-        if (cli_override_) {
-            cli_active_root_ = root_idx;
-        } else {
+        active_root_index_ = root_idx;
+        if (root_idx < static_cast<int>(settings_.indexed_dirs.size())) {
             settings_.active_root_index = root_idx;
             settings_.save(Settings::default_file_path());
         }
@@ -244,14 +278,65 @@ void App::wire_callbacks() {
     };
 
     cb.on_remove_root = [this](int root_idx) {
-        if (cli_override_ || root_idx < 0) return;
+        if (root_idx < 0 || root_idx >= static_cast<int>(settings_.indexed_dirs.size())) return;
+        const int old_active = active_root_index_;
         if (settings_.remove_directory(static_cast<size_t>(root_idx))) {
+            if (old_active == root_idx) {
+                active_root_index_ = -1;
+            } else if (old_active > root_idx) {
+                --active_root_index_;
+            }
             settings_.save(Settings::default_file_path());
-            monitor_.set_roots(settings_.indexed_dirs);
+            monitor_.set_roots(all_combined_roots());
             invalidate_scan_cache();
             reload_gallery(true);
             show_toast(tr("toast.folder_removed"));
         }
+    };
+
+    cb.on_pin_temp_root = [this](int root_idx) {
+        const size_t saved_cnt = settings_.indexed_dirs.size();
+        if (root_idx < static_cast<int>(saved_cnt)) return;
+        const size_t temp_idx = static_cast<size_t>(root_idx) - saved_cnt;
+        if (temp_idx >= temp_roots_.size()) return;
+
+        fs::path dir = temp_roots_[temp_idx];
+        const bool was_active = (active_root_index_ == root_idx);
+        temp_roots_.erase(temp_roots_.begin() + static_cast<ptrdiff_t>(temp_idx));
+        settings_.add_directory(dir);
+
+        // Find promoted index in settings_.indexed_dirs
+        std::error_code ec;
+        fs::path norm = fs::weakly_canonical(dir, ec);
+        if (ec) norm = dir;
+        const std::string key = path_generic_utf8(norm);
+        int new_idx = static_cast<int>(settings_.indexed_dirs.size()) - 1;
+        for (size_t i = 0; i < settings_.indexed_dirs.size(); ++i) {
+            std::error_code lec;
+            fs::path lp = fs::weakly_canonical(settings_.indexed_dirs[i], lec);
+            if (lec) lp = settings_.indexed_dirs[i];
+            if (path_generic_utf8(lp) == key) {
+                new_idx = static_cast<int>(i);
+                break;
+            }
+        }
+        if (was_active) {
+            active_root_index_ = new_idx;
+            settings_.active_root_index = new_idx;
+        } else if (active_root_index_ >= static_cast<int>(saved_cnt)) {
+            // Adjust remaining temp root indices (saved grew by 1, temp erased at temp_idx)
+            const size_t cur_t = static_cast<size_t>(active_root_index_) - saved_cnt;
+            if (cur_t < temp_idx) {
+                active_root_index_ = static_cast<int>(settings_.indexed_dirs.size() + cur_t);
+            } else {
+                active_root_index_ = static_cast<int>(settings_.indexed_dirs.size() + cur_t - 1);
+            }
+        }
+        settings_.save(Settings::default_file_path());
+        monitor_.set_roots(all_combined_roots());
+        sync_topbar();
+        queue_background_thumbnails();
+        show_toast(tr_fmt("toast.folder_indexed", path_filename_utf8(dir)));
     };
 
     cb.on_add_folder = [this]() {
@@ -278,21 +363,17 @@ void App::wire_callbacks() {
             return -1;
         };
 
-        if (cli_override_) {
-            int idx = find_root_idx(cli_roots_);
-            if (idx < 0) {
-                cli_roots_.push_back(norm);
-                idx = static_cast<int>(cli_roots_.size() - 1);
-            }
-            cli_active_root_ = idx;
-            monitor_.set_roots(cli_roots_);
+        // If it was previously a temporary folder, remove the duplicate temp entry
+        if (int tidx = find_root_idx(temp_roots_); tidx >= 0) {
+            temp_roots_.erase(temp_roots_.begin() + tidx);
         }
         settings_.add_directory(norm);
-        if (!cli_override_) {
-            int idx = find_root_idx(settings_.indexed_dirs);
-            if (idx >= 0) settings_.active_root_index = idx;
-            monitor_.set_roots(settings_.indexed_dirs);
+        int idx = find_root_idx(settings_.indexed_dirs);
+        if (idx >= 0) {
+            settings_.active_root_index = idx;
+            active_root_index_ = idx;
         }
+        monitor_.set_roots(all_combined_roots());
         settings_.save(Settings::default_file_path());
         nav_stack_.clear();
         current_subdir_.clear();
@@ -779,8 +860,7 @@ void App::wire_callbacks() {
         if (index < gallery_.mutable_items().size()) {
             gallery_.mutable_items()[index].favorite = now_fav;
         }
-        int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
-        if (active_root == -3 && !now_fav) {
+        if (active_root_index_ == -3 && !now_fav) {
             invalidate_scan_cache();
             reload_gallery(false);
         } else {
@@ -827,10 +907,9 @@ void App::wire_callbacks() {
                     for (auto& gi : gallery_all_items_) {
                         if (gi.path == item.path) gi.favorite = now_fav;
                     }
-                    int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
-                    if ((active_root == -3 || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
+                    if ((active_root_index_ == -3 || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
                         invalidate_scan_cache();
-                        if (active_root == -3) {
+                        if (active_root_index_ == -3) {
                             reload_gallery(false, gallery_.scroll_y());
                         } else {
                             apply_gallery_filter(false, gallery_.scroll_y());
@@ -1005,8 +1084,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         !current_subdir_.empty() && is_supported_archive_extension(current_subdir_);
     monitor_.set_extra_dir(subdir_is_archive ? current_subdir_.parent_path() : current_subdir_);
 
-    const int active_root = cli_override_ ? cli_active_root_ : settings_.active_root_index;
-    const bool is_favorites = (current_subdir_.empty() && active_root == -3);
+    const bool is_favorites = (current_subdir_.empty() && active_root_index_ == -3);
     const FolderDisplayMode folder_mode =
         (is_favorites || subdir_is_archive) ? FolderDisplayMode::Card : settings_.folder_mode;
     const bool use_expanded = (folder_mode == FolderDisplayMode::Line);
@@ -1107,7 +1185,7 @@ void App::queue_background_thumbnails() {
     }
     auto job = std::make_shared<PrethumbJob>();
     active_prethumb_ = job;
-    auto roots = cli_override_ ? cli_roots_ : settings_.indexed_dirs;
+    auto roots = all_combined_roots();
     bg_pool_.enqueue(20, 0, [job, roots = std::move(roots)]() {
         if (job->cancel.load(std::memory_order_acquire)) {
             job->finished.store(true, std::memory_order_release);
@@ -1143,9 +1221,9 @@ void App::sync_topbar() {
     }
     topbar_.set_gallery_has_images(has_imgs);
     topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
-    topbar_.set_roots(cli_override_ ? cli_roots_ : settings_.indexed_dirs,
-                      cli_override_ ? cli_active_root_ : settings_.active_root_index,
-                      cli_override_,
+    topbar_.set_roots(all_combined_roots(),
+                      active_root_index_,
+                      settings_.indexed_dirs.size(),
                       favorites_.count());
 
     if (view_state_ == ViewState::Gallery) {

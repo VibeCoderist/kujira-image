@@ -112,6 +112,7 @@ private:
     void show_toast(std::string message, double duration_sec = 3.0);
     void update_cursor(bool hand);
     void set_cursor_visible(bool visible);
+    std::vector<std::filesystem::path> all_combined_roots() const;
     std::vector<std::filesystem::path> effective_roots() const;
     std::filesystem::path default_import_dest() const;
     StripDirection effective_strip_direction() const noexcept {
@@ -124,9 +125,8 @@ private:
     Settings settings_;
     Favorites favorites_;
     ReadingProgress reading_progress_;
-    std::vector<std::filesystem::path> cli_roots_;
-    int cli_active_root_ = -1;
-    bool cli_override_ = false;
+    std::vector<std::filesystem::path> temp_roots_; // CLI / Open With folders not yet saved
+    int active_root_index_ = -1; // -1=All saved, -3=Favorites, 0..N-1=saved, N..=temp_roots_
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
