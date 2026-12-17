@@ -31,6 +31,8 @@ apps:
     command: usr/bin/kujira
     common-id: io.github.vibecoderist.kujira-image
     extensions: [gpu]
+    environment:
+      LD_LIBRARY_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/pulseaudio:$LD_LIBRARY_PATH
     plugs:
       - desktop
       - desktop-legacy
