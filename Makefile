@@ -7,6 +7,7 @@
 #   make install PREFIX=~/.local  Install for current user (no root needed)
 #   sudo make uninstall         Remove installed files
 #   make snap                   Build .snap package (requires snapcraft)
+#   make snap-clean             Clean snapcraft build artifacts
 #   make clean                  Remove build/
 
 PREFIX     ?= /usr/local
@@ -23,7 +24,7 @@ DOCDIR      = $(DATADIR)/doc/kujira
 CMAKE_GEN  := $(shell command -v ninja >/dev/null 2>&1 && echo "-G Ninja")
 NPROC      := $(shell nproc 2>/dev/null || echo 4)
 
-.PHONY: all build configure test install uninstall snap clean
+.PHONY: all build configure test install uninstall snap snap-clean clean
 
 all: build
 
@@ -93,7 +94,15 @@ snap:
 	@if command -v lxd >/dev/null 2>&1 && id -nG 2>/dev/null | grep -qw lxd; then \
 		snapcraft pack; \
 	else \
-		snapcraft clean --destructive-mode && snapcraft pack --destructive-mode; \
+		snapcraft pack --destructive-mode; \
+	fi
+
+snap-clean:
+	@command -v snapcraft >/dev/null 2>&1 || { echo "error: snapcraft not found" >&2; exit 1; }
+	@if command -v lxd >/dev/null 2>&1 && id -nG 2>/dev/null | grep -qw lxd; then \
+		snapcraft clean; \
+	else \
+		snapcraft clean --destructive-mode; \
 	fi
 
 clean:
