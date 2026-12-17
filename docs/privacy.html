@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — Kujira Image</title>
+<meta name="description" content="Privacy Policy for Kujira Image — a 100% offline photo &amp; video gallery app, image viewer, .cbz comic reader, and photo editor with zero telemetry.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://vibecoderist.github.io/kujira-image/privacy.html">
+<meta name="theme-color" content="#0D1520" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F0F5F9" media="(prefers-color-scheme: light)">
+<link rel="icon" href="img/kujira.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<style>
+  .legal-doc {
+    max-width: 720px;
+    margin: 2.5rem auto 4rem;
+    line-height: 1.7;
+  }
+  .legal-doc h1 {
+    font-size: clamp(1.9rem, 4vw, 2.5rem);
+    margin: 0.25rem 0 0.5rem;
+  }
+  .legal-doc h2 {
+    margin-top: 2rem;
+    margin-bottom: 0.5rem;
+    font-size: 1.2rem;
+  }
+  .legal-doc ul {
+    padding-left: 1.35rem;
+  }
+  .legal-doc li {
+    margin: 0.35rem 0;
+  }
+</style>
+<script>
+  try {
+    var saved = localStorage.getItem('kujira-theme');
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.dataset.theme = saved;
+    } else if (window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  } catch (e) {}
+</script>
+</head>
+<body id="top">
+
+<header class="site-header">
+  <a class="brand" href="./" aria-label="Kujira Image home">
+    <img src="img/kujira.png" alt="Kujira Image whale fluke icon" width="32" height="32">
+    <span>Kujira Image</span>
+  </a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="./">Home</a>
+    <a href="./#features">Features</a>
+    <a href="https://github.com/VibeCoderist/kujira-image">GitHub</a>
+    <a href="https://github.com/VibeCoderist/kujira-image/releases">Releases</a>
+    <button id="theme-toggle" type="button" aria-label="Switch colour theme" title="Switch colour theme">
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <circle cx="12" cy="12" r="4.2"/>
+        <path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/>
+      </svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"/>
+      </svg>
+    </button>
+  </nav>
+</header>
+
+<main>
+  <article class="legal-doc">
+    <p class="eyebrow">Kujira Image · Privacy Policy</p>
+    <h1>Privacy Policy</h1>
+    <p class="muted">Last updated: December 2026</p>
+
+    <h2>Overview</h2>
+    <p>
+      Kujira Image is an offline photo and video gallery, comic reader, and photo editor.
+      Your privacy is respected by design: Kujira Image does not collect, store, sell, or share
+      any personal data, analytics, usage metrics, crash reports, or advertising identifiers.
+    </p>
+
+    <h2>Data Collection</h2>
+    <ul>
+      <li>No user accounts or sign-ins are required.</li>
+      <li>No telemetry, tracking, or third-party analytics SDKs are included.</li>
+      <li>No advertisements are shown.</li>
+    </ul>
+
+    <h2>Local Files and Device Access</h2>
+    <p>
+      Kujira Image reads and—when you choose to edit, rename, move, import, or delete items—modifies
+      media files in the local folders, archives, and removable devices that you explicitly open or
+      configure. All image processing, thumbnail caching, and settings storage happen strictly on
+      your own device and are never transmitted elsewhere.
+    </p>
+
+    <h2>Optional Network Requests</h2>
+    <p>
+      Kujira Image does not make background internet connections. The only network request the app
+      can make is if you manually select <strong>Check for Updates&hellip;</strong> in the menu,
+      which sends a read-only request to the public GitHub Releases API (<code>api.github.com</code>)
+      to check the latest version number. No personal or device-identifying information is sent by
+      the app (standard HTTP metadata such as your IP address is handled by GitHub under GitHub's
+      Privacy Statement).
+    </p>
+
+    <h2>Children&rsquo;s Privacy</h2>
+    <p>
+      Because Kujira Image does not collect any personal information, it does not knowingly collect
+      data from children under 13 (or the applicable age in your jurisdiction).
+    </p>
+
+    <h2>Changes to This Policy</h2>
+    <p>
+      If this privacy policy changes in future versions, the updated policy will be published at
+      this URL and in the project repository.
+    </p>
+
+    <h2>Contact</h2>
+    <p>
+      For questions or privacy inquiries, please open an issue at
+      <a href="https://github.com/VibeCoderist/kujira-image/issues">github.com/VibeCoderist/kujira-image/issues</a>.
+    </p>
+  </article>
+</main>
+
+<footer class="site-footer">
+  <p>
+    <a href="./">Kujira Image</a>
+    <span aria-hidden="true">·</span>
+    <a href="https://github.com/VibeCoderist/kujira-image">Source on GitHub</a>
+    <span aria-hidden="true">·</span>
+    <a href="https://github.com/VibeCoderist/kujira-image/blob/main/LICENSE">MIT License</a>
+  </p>
+  <p class="muted">Built with C++20 and SDL2. No trackers, no cookies, no CDNs on this page.</p>
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var button = document.getElementById('theme-toggle');
+    if (!button) return;
+    function current() {
+      return root.dataset.theme === 'light' ? 'light' : 'dark';
+    }
+    function sync() {
+      button.setAttribute('aria-label', current() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+    }
+    button.addEventListener('click', function () {
+      var next = current() === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      try { localStorage.setItem('kujira-theme', next); } catch (e) {}
+      sync();
+    });
+    sync();
+  }());
+</script>
+
+</body>
+</html>

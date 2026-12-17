@@ -23,4 +23,10 @@
       <image:title>Kujira Image Horizontal Manga and Comic Reader</image:title>
     </image:image>
   </url>
+  <url>
+    <loc>https://vibecoderist.github.io/kujira-image/privacy.html</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
 </urlset>
