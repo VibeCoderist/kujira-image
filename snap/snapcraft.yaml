@@ -15,19 +15,13 @@ description: |
    - Non-destructive edit studio: auto-enhance, crop, straighten, presets, undo/redo
    - Camera, phone (MTP/PTP) and SD card import with date subfolders
    - Six languages, zero telemetry, MIT licensed
-
-  This snap uses classic confinement so it can open any photo folder, removable
-  media and camera mounts on your system.
 contact: https://github.com/VibeCoderist/kujira-image/issues
 license: MIT
 issues: https://github.com/VibeCoderist/kujira-image/issues
 source-code: https://github.com/VibeCoderist/kujira-image
 website: https://vibecoderist.github.io/kujira-image/
 grade: stable
-confinement: classic
-lint:
-  ignore:
-    - library
+confinement: strict
 compression: xz
 platforms:
   amd64:
@@ -36,13 +30,21 @@ apps:
   kujira-image:
     command: usr/bin/kujira
     common-id: io.github.vibecoderist.kujira-image
+    extensions: [gpu]
+    plugs:
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - home
+      - removable-media
+      - network
 
 parts:
   kujira:
     plugin: cmake
-    source: .
-    build-attributes:
-      - enable-patchelf
+    source: cmake
     cmake-parameters:
       - -DCMAKE_BUILD_TYPE=Release
       - -DKUJIRA_BUILD_TESTS=OFF
@@ -55,6 +57,22 @@ parts:
       - libsdl2-image-2.0-0
       - libsdl2-ttf-2.0-0
       - fonts-dejavu-core
+    override-pull: |
+      # Copy only the build inputs so local artifacts/secrets (pics/, build/, login.txt) are skipped.
+      rm -rf "$CRAFT_PART_SRC"/*
+      cp -a "$CRAFT_PROJECT_DIR/CMakeLists.txt" \
+            "$CRAFT_PROJECT_DIR/cmake" \
+            "$CRAFT_PROJECT_DIR/src" \
+            "$CRAFT_PROJECT_DIR/assets" \
+            "$CRAFT_PROJECT_DIR/LICENSE" \
+            "$CRAFT_PROJECT_DIR/LICENSES" \
+            "$CRAFT_PROJECT_DIR/THIRD_PARTY_LICENSES.md" \
+            "$CRAFT_PROJECT_DIR/README.md" \
+            "$CRAFT_PART_SRC/"
+      mkdir -p "$CRAFT_PART_SRC/third_party"
+      cp -a "$CRAFT_PROJECT_DIR/third_party/miniz" \
+            "$CRAFT_PROJECT_DIR/third_party/pfd" \
+            "$CRAFT_PART_SRC/third_party/"
     override-build: |
       craftctl default
       mkdir -p "$CRAFT_PART_INSTALL/usr/bin" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image"
@@ -71,4 +89,11 @@ parts:
         if [ -d "$base/LICENSES" ]; then mv "$base/LICENSES" "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/LICENSES"; fi
         rmdir "$base" 2>/dev/null || true
       done
+      strip --strip-unneeded "$CRAFT_PART_INSTALL/usr/bin/kujira" || true
       true
+    prime:
+      - -usr/lib/*/libpulse-simple.so*
+      - -usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+      - -usr/share/fonts/truetype/dejavu/DejaVuSerif*.ttf
+      - -usr/share/fonts/truetype/dejavu/DejaVuSansMono*.ttf
+      - -usr/share/doc/fonts-dejavu-mono

@@ -39,6 +39,16 @@ fs::path home_dir() {
     return fs::current_path();
 }
 
+// Inside a strict snap, HOME points to the sandboxed $SNAP_USER_DATA directory,
+// while SNAP_REAL_HOME holds the user's actual home directory (accessible via the
+// 'home' plug for non-hidden directories such as ~/Pictures).
+fs::path real_home_dir() {
+    if (const char* h = std::getenv("SNAP_REAL_HOME"); h && *h) {
+        return fs::path(h);
+    }
+    return home_dir();
+}
+
 std::string trim(const std::string& s) {
     size_t start = 0;
     while (start < s.size() && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) {
@@ -52,7 +62,10 @@ std::string trim(const std::string& s) {
 }
 
 std::optional<fs::path> read_xdg_pictures_dir() {
-    const fs::path home = home_dir();
+    if (const char* pic = std::getenv("XDG_PICTURES_DIR"); pic && *pic) {
+        return fs::path(pic);
+    }
+    const fs::path home = real_home_dir();
     fs::path xdg_cfg = home / ".config";
     if (const char* c = std::getenv("XDG_CONFIG_HOME"); c && *c) {
         xdg_cfg = fs::path(c);
@@ -183,7 +196,7 @@ std::vector<fs::path> default_picture_dirs() {
     if (auto xdg_pic = read_xdg_pictures_dir()) {
         dirs.push_back(*xdg_pic);
     } else {
-        dirs.push_back(home_dir() / "Pictures");
+        dirs.push_back(real_home_dir() / "Pictures");
     }
     return dirs;
 }
@@ -203,6 +216,16 @@ fs::path cache_dir() {
 }
 
 fs::path find_ui_font_path() {
+    std::error_code ec;
+    // Inside a Snap package, prefer the font bundled in $SNAP so UI text always renders
+    // cleanly under strict confinement without relying on host font paths.
+    if (const char* snap = std::getenv("SNAP"); snap && *snap) {
+        fs::path snap_font = fs::path(snap) / "usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+        if (fs::exists(snap_font, ec) && fs::is_regular_file(snap_font, ec)) {
+            return snap_font;
+        }
+    }
+
     static const char* kCandidates[] = {
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -214,7 +237,6 @@ fs::path find_ui_font_path() {
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
     };
 
-    std::error_code ec;
     for (const char* path : kCandidates) {
         if (fs::exists(path, ec) && fs::is_regular_file(path, ec)) {
             return fs::path(path);
@@ -356,13 +378,166 @@ bool try_gtk3_folder_dialog(const std::string& qtitle,
     return true;
 }
 
+// Opens the host desktop's native folder picker via org.freedesktop.portal.FileChooser
+// using core24's built-in python3 + libgio-2.0 / libglib-2.0 (zero extra snap dependencies).
+// Also grants strict-snap sandbox access to any selected directory via the document portal.
+// Returns true if the portal dialog ran (accepted or cancelled); false if unavailable.
+bool try_portal_folder_dialog(const std::string& qtitle,
+                              const std::string& qstart,
+                              std::optional<fs::path>& out_path) {
+    if (std::system("command -v python3 >/dev/null 2>&1") != 0) {
+        return false;
+    }
+
+    static const char* kPortalScript =
+        "import ctypes, os, sys, urllib.parse\n"
+        "title = sys.argv[1] if len(sys.argv) > 1 else 'Select Folder'\n"
+        "start = sys.argv[2] if len(sys.argv) > 2 else ''\n"
+        "try:\n"
+        "    gio = ctypes.CDLL('libgio-2.0.so.0')\n"
+        "    glib = ctypes.CDLL('libglib-2.0.so.0')\n"
+        "    vp = ctypes.c_void_p\n"
+        "    gio.g_bus_get_sync.argtypes = [ctypes.c_int, vp, vp]\n"
+        "    gio.g_bus_get_sync.restype = vp\n"
+        "    gio.g_dbus_connection_get_unique_name.argtypes = [vp]\n"
+        "    gio.g_dbus_connection_get_unique_name.restype = ctypes.c_char_p\n"
+        "    CB = ctypes.CFUNCTYPE(None, vp, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, vp, vp)\n"
+        "    gio.g_dbus_connection_signal_subscribe.argtypes = [vp, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint, CB, vp, vp]\n"
+        "    gio.g_dbus_connection_signal_subscribe.restype = ctypes.c_uint\n"
+        "    gio.g_dbus_connection_signal_unsubscribe.argtypes = [vp, ctypes.c_uint]\n"
+        "    gio.g_dbus_connection_call_sync.argtypes = [vp, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, vp, vp, ctypes.c_int, ctypes.c_int, vp, vp]\n"
+        "    gio.g_dbus_connection_call_sync.restype = vp\n"
+        "    glib.g_main_loop_new.argtypes = [vp, ctypes.c_int]\n"
+        "    glib.g_main_loop_new.restype = vp\n"
+        "    glib.g_main_loop_run.argtypes = [vp]\n"
+        "    glib.g_main_loop_quit.argtypes = [vp]\n"
+        "    glib.g_main_loop_unref.argtypes = [vp]\n"
+        "    glib.g_variant_new_string.argtypes = [ctypes.c_char_p]\n"
+        "    glib.g_variant_new_string.restype = vp\n"
+        "    glib.g_variant_new_boolean.argtypes = [ctypes.c_int]\n"
+        "    glib.g_variant_new_boolean.restype = vp\n"
+        "    glib.g_variant_new_bytestring.argtypes = [ctypes.c_char_p]\n"
+        "    glib.g_variant_new_bytestring.restype = vp\n"
+        "    glib.g_variant_new_variant.argtypes = [vp]\n"
+        "    glib.g_variant_new_variant.restype = vp\n"
+        "    glib.g_variant_new_dict_entry.argtypes = [vp, vp]\n"
+        "    glib.g_variant_new_dict_entry.restype = vp\n"
+        "    glib.g_variant_new_array.argtypes = [vp, ctypes.POINTER(vp), ctypes.c_size_t]\n"
+        "    glib.g_variant_new_array.restype = vp\n"
+        "    glib.g_variant_new_tuple.argtypes = [ctypes.POINTER(vp), ctypes.c_size_t]\n"
+        "    glib.g_variant_new_tuple.restype = vp\n"
+        "    glib.g_variant_get_child_value.argtypes = [vp, ctypes.c_size_t]\n"
+        "    glib.g_variant_get_child_value.restype = vp\n"
+        "    glib.g_variant_get_string.argtypes = [vp, vp]\n"
+        "    glib.g_variant_get_string.restype = ctypes.c_char_p\n"
+        "    glib.g_variant_get_uint32.argtypes = [vp]\n"
+        "    glib.g_variant_get_uint32.restype = ctypes.c_uint32\n"
+        "    glib.g_variant_lookup_value.argtypes = [vp, ctypes.c_char_p, vp]\n"
+        "    glib.g_variant_lookup_value.restype = vp\n"
+        "    glib.g_variant_get_strv.argtypes = [vp, vp]\n"
+        "    glib.g_variant_get_strv.restype = ctypes.POINTER(ctypes.c_char_p)\n"
+        "    glib.g_variant_unref.argtypes = [vp]\n"
+        "    glib.g_free.argtypes = [vp]\n"
+        "    conn = gio.g_bus_get_sync(2, None, None)\n"
+        "    if not conn:\n"
+        "        sys.exit(42)\n"
+        "    uniq = gio.g_dbus_connection_get_unique_name(conn)\n"
+        "    if not uniq:\n"
+        "        sys.exit(42)\n"
+        "    sender = uniq.decode('ascii').lstrip(':').replace('.', '_')\n"
+        "    token = f'kujira_{os.getpid()}'\n"
+        "    req_path = f'/org/freedesktop/portal/desktop/request/{sender}/{token}'.encode('ascii')\n"
+        "    loop = glib.g_main_loop_new(None, 0)\n"
+        "    result = [1, '']\n"
+        "    def on_response(c, s, o, iface, sig, params, ud):\n"
+        "        try:\n"
+        "            code_v = glib.g_variant_get_child_value(params, 0)\n"
+        "            code = glib.g_variant_get_uint32(code_v)\n"
+        "            glib.g_variant_unref(code_v)\n"
+        "            if code == 0:\n"
+        "                res_v = glib.g_variant_get_child_value(params, 1)\n"
+        "                u_v = glib.g_variant_lookup_value(res_v, b'uris', None)\n"
+        "                if u_v:\n"
+        "                    strv = glib.g_variant_get_strv(u_v, None)\n"
+        "                    if strv and strv[0]:\n"
+        "                        uri = strv[0].decode('utf-8', 'surrogateescape')\n"
+        "                        parsed = urllib.parse.urlparse(uri)\n"
+        "                        if parsed.scheme == 'file':\n"
+        "                            result[0] = 0\n"
+        "                            result[1] = urllib.parse.unquote(parsed.path)\n"
+        "                    if strv:\n"
+        "                        glib.g_free(strv)\n"
+        "                    glib.g_variant_unref(u_v)\n"
+        "                glib.g_variant_unref(res_v)\n"
+        "        finally:\n"
+        "            glib.g_main_loop_quit(loop)\n"
+        "    cb = CB(on_response)\n"
+        "    sub_id = gio.g_dbus_connection_signal_subscribe(\n"
+        "        conn, b'org.freedesktop.portal.Desktop', b'org.freedesktop.portal.Request',\n"
+        "        b'Response', req_path, None, 0, cb, None, None)\n"
+        "    def de(k, v):\n"
+        "        return glib.g_variant_new_dict_entry(\n"
+        "            glib.g_variant_new_string(k.encode('ascii')), glib.g_variant_new_variant(v))\n"
+        "    entries = [\n"
+        "        de('handle_token', glib.g_variant_new_string(token.encode('ascii'))),\n"
+        "        de('directory', glib.g_variant_new_boolean(1)),\n"
+        "        de('modal', glib.g_variant_new_boolean(1)),\n"
+        "    ]\n"
+        "    if start and os.path.isdir(start):\n"
+        "        entries.append(de('current_folder', glib.g_variant_new_bytestring(os.fsencode(start))))\n"
+        "    arr = (vp * len(entries))(*entries)\n"
+        "    opts = glib.g_variant_new_array(None, arr, len(entries))\n"
+        "    tup = (vp * 3)(glib.g_variant_new_string(b''), glib.g_variant_new_string(title.encode('utf-8')), opts)\n"
+        "    params = glib.g_variant_new_tuple(tup, 3)\n"
+        "    ret = gio.g_dbus_connection_call_sync(\n"
+        "        conn, b'org.freedesktop.portal.Desktop', b'/org/freedesktop/portal/desktop',\n"
+        "        b'org.freedesktop.portal.FileChooser', b'OpenFile', params, None, 0, 15000, None, None)\n"
+        "    if not ret:\n"
+        "        gio.g_dbus_connection_signal_unsubscribe(conn, sub_id)\n"
+        "        glib.g_main_loop_unref(loop)\n"
+        "        sys.exit(42)\n"
+        "    ret_path_v = glib.g_variant_get_child_value(ret, 0)\n"
+        "    actual_path = glib.g_variant_get_string(ret_path_v, None)\n"
+        "    if actual_path and actual_path != req_path:\n"
+        "        gio.g_dbus_connection_signal_unsubscribe(conn, sub_id)\n"
+        "        sub_id = gio.g_dbus_connection_signal_subscribe(\n"
+        "            conn, b'org.freedesktop.portal.Desktop', b'org.freedesktop.portal.Request',\n"
+        "            b'Response', actual_path, None, 0, cb, None, None)\n"
+        "    glib.g_variant_unref(ret_path_v)\n"
+        "    glib.g_variant_unref(ret)\n"
+        "    glib.g_main_loop_run(loop)\n"
+        "    gio.g_dbus_connection_signal_unsubscribe(conn, sub_id)\n"
+        "    glib.g_main_loop_unref(loop)\n"
+        "    if result[0] == 0 and result[1]:\n"
+        "        print(result[1])\n"
+        "        sys.exit(0)\n"
+        "    sys.exit(1)\n"
+        "except SystemExit:\n"
+        "    raise\n"
+        "except Exception:\n"
+        "    sys.exit(42)\n";
+
+    auto res = run_pipe_command_status(
+        "python3 -c " + shell_quote(kPortalScript) + " " + qtitle + " " + qstart + " 2>/dev/null");
+    if (res.exit_code == 42) {
+        return false;
+    }
+    if (res.exit_code == 0 && !res.output.empty()) {
+        std::error_code ec;
+        fs::path p(res.output);
+        if (fs::is_directory(p, ec)) out_path = std::move(p);
+    }
+    return true;
+}
+
 } // namespace
 
 std::optional<fs::path> pick_folder_dialog(const std::string& title, const fs::path& initial_dir) {
     std::error_code ec;
-    std::string start = initial_dir.empty() ? home_dir().string() : initial_dir.string();
+    const fs::path user_home = real_home_dir();
+    std::string start = initial_dir.empty() ? user_home.string() : initial_dir.string();
     if (!fs::is_directory(fs::path(start), ec)) {
-        start = home_dir().string();
+        start = user_home.string();
     }
 
     const std::string qtitle = shell_quote(title);
@@ -370,6 +545,16 @@ std::optional<fs::path> pick_folder_dialog(const std::string& title, const fs::p
     if (!start_slash.empty() && start_slash.back() != '/') start_slash.push_back('/');
     const std::string qstart = shell_quote(start);
     const std::string qstart_slash = shell_quote(start_slash);
+
+    // Inside a Snap sandbox, always prefer xdg-desktop-portal first so the host's native
+    // file chooser opens and automatically grants sandbox access to any selected folder.
+    const bool in_snap = (std::getenv("SNAP") != nullptr && *std::getenv("SNAP") != '\0');
+    if (in_snap) {
+        std::optional<fs::path> out;
+        if (try_portal_folder_dialog(qtitle, qstart, out)) {
+            return out;
+        }
+    }
 
     const bool xfce = is_xfce_desktop();
 
@@ -436,6 +621,14 @@ std::optional<fs::path> pick_folder_dialog(const std::string& title, const fs::p
         if (tk_res.exit_code == 0 && !tk_res.output.empty()) {
             fs::path p(tk_res.output);
             if (fs::is_directory(p, ec)) return p;
+        }
+    }
+
+    // XDG Desktop Portal fallback on non-Snap systems (Wayland/Flatpak/etc.)
+    if (!in_snap) {
+        std::optional<fs::path> out;
+        if (try_portal_folder_dialog(qtitle, qstart, out)) {
+            return out;
         }
     }
 

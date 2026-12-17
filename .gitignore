@@ -25,6 +25,7 @@ third_party/win64-deps/
 pics/
 Screenshot_*.png
 PUBLISH_AND_WEBSITE_PROMPT.md
+login.txt
 
 # Tooling & OS noise
 .cache/
