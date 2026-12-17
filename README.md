@@ -4,15 +4,15 @@
 Completely offline, lightweight, open source (MIT), and written in C++20 with SDL2 — with a subtle
 ocean / whale theme.
 
-**[Website](https://vibecoderist.github.io/kujira-image/)** · **[Download latest release](https://github.com/VibeCoderist/kujira-image/releases/latest)**
+**[Website](https://vibecoderist.github.io/kujira-image/)** · **[Snap Store](https://snapcraft.io/kujira-image)** · **[Download latest release](https://github.com/VibeCoderist/kujira-image/releases/latest)**
 
 | Platform | Download |
 |---|---|
 | Windows 64-bit installer | [`KujiraImage-setup.exe`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-setup.exe) |
 | Windows 64-bit portable | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
+| Linux (Snap Store) | [`snapcraft.io/kujira-image`](https://snapcraft.io/kujira-image) (`sudo snap install kujira-image`) |
 | Linux 64-bit portable `.zip` | [`KujiraImage-linux-x86_64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.zip) |
 | Linux 64-bit portable `.tar.gz` | [`KujiraImage-linux-x86_64.tar.gz`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz) |
-| Linux (Snap, Ubuntu 24.04+) | [`kujira-image_0.3.8_amd64.snap`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/kujira-image_0.3.8_amd64.snap) |
 
 The Windows installer is per-user (no administrator rights, easy uninstall from
 “Apps & features”). The portable builds need no installation at all, and nothing ever needs
@@ -123,13 +123,13 @@ cd KujiraImage-linux-x86_64
 The portable archive is built on Ubuntu 22.04 and bundles its runtime libraries, so it runs on
 Ubuntu 22.04+ and other current distributions without installing SDL2.
 
-### Snap
+### Snap (Snap Store)
 
 ```bash
-sudo snap install --dangerous kujira-image_0.3.8_amd64.snap
+sudo snap install kujira-image
 ```
 
-The snap targets Ubuntu 24.04+ with strict confinement (`home` and `removable-media` plugs, plus native XDG desktop portal folder selection). To grant access to external drives or SD cards:
+Available on the [Snap Store](https://snapcraft.io/kujira-image) with strict confinement (`home` and `removable-media` plugs, plus native XDG desktop portal folder selection). To grant access to external drives or SD cards:
 
 ```bash
 sudo snap connect kujira-image:removable-media
