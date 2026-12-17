@@ -6,6 +6,7 @@
 #   sudo make install           Install to /usr/local (override with PREFIX=...)
 #   make install PREFIX=~/.local  Install for current user (no root needed)
 #   sudo make uninstall         Remove installed files
+#   make snap                   Build .snap package (requires snapcraft)
 #   make clean                  Remove build/
 
 PREFIX     ?= /usr/local
@@ -22,7 +23,7 @@ DOCDIR      = $(DATADIR)/doc/kujira
 CMAKE_GEN  := $(shell command -v ninja >/dev/null 2>&1 && echo "-G Ninja")
 NPROC      := $(shell nproc 2>/dev/null || echo 4)
 
-.PHONY: all build configure test install uninstall clean
+.PHONY: all build configure test install uninstall snap clean
 
 all: build
 
@@ -86,6 +87,10 @@ uninstall:
 		fi; \
 	fi
 	@echo "Uninstalled Kujira Image from $(DESTDIR)$(PREFIX)"
+
+snap:
+	@command -v snapcraft >/dev/null 2>&1 || { echo "error: snapcraft not found (sudo snap install snapcraft --classic)" >&2; exit 1; }
+	snapcraft pack
 
 clean:
 	rm -rf $(BUILD_DIR)
