@@ -90,7 +90,11 @@ uninstall:
 
 snap:
 	@command -v snapcraft >/dev/null 2>&1 || { echo "error: snapcraft not found (sudo snap install snapcraft --classic)" >&2; exit 1; }
-	snapcraft pack
+	@if command -v lxd >/dev/null 2>&1 && id -nG 2>/dev/null | grep -qw lxd; then \
+		snapcraft pack; \
+	else \
+		snapcraft clean --destructive-mode && snapcraft pack --destructive-mode; \
+	fi
 
 clean:
 	rm -rf $(BUILD_DIR)
