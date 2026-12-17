@@ -72,6 +72,9 @@ jobs:
       - name: Build installer
         shell: msys2 {0}
         run: ./packaging/package-windows-installer.sh build
+      - name: Build MSIX (Microsoft Store)
+        shell: pwsh
+        run: ./packaging/package-msix.ps1
       - name: Smoke-test installer
         shell: pwsh
         run: |
@@ -89,6 +92,7 @@ jobs:
           path: |
             dist/KujiraImage-win64.zip
             dist/KujiraImage-setup.exe
+            dist/KujiraImage-*-x64.msix
           if-no-files-found: error
 
   snap:

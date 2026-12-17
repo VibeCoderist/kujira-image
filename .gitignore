@@ -26,6 +26,7 @@ pics/
 Screenshot_*.png
 PUBLISH_AND_WEBSITE_PROMPT.md
 login.txt
+hey.txt
 
 # Tooling & OS noise
 .cache/

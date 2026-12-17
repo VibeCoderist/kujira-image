@@ -1,0 +1,49 @@
+name: Build Microsoft Store MSIX
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/msix/**'
+      - 'packaging/package-msix.ps1'
+      - '.github/workflows/msix.yml'
+
+jobs:
+  msix:
+    name: Windows x64 MSIX
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
+            zip
+            curl
+            tar
+            unzip
+      - name: Fetch self-contained SDL2 MinGW builds
+        shell: msys2 {0}
+        run: ./packaging/fetch-win64-deps.sh
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKUJIRA_WIN32_GUI=ON \
+            -DCMAKE_PREFIX_PATH="$(cygpath -w "$PWD/third_party/win64-deps/prefix")"
+          cmake --build build
+      - name: Package portable folder
+        shell: msys2 {0}
+        run: ./packaging/package-windows.sh build
+      - name: Build MSIX
+        shell: pwsh
+        run: ./packaging/package-msix.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kujira-msix
+          path: dist/KujiraImage-*-x64.msix
+          if-no-files-found: error
