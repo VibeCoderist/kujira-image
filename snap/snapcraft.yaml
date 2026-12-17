@@ -1,5 +1,6 @@
 name: kujira-image
 title: Kujira Image
+icon: snap/gui/kujira.png
 base: core24
 version: '0.3.8'
 summary: Calm offline photo gallery, comic reader and photo studio
@@ -32,7 +33,7 @@ platforms:
   amd64:
 
 apps:
-  kujira:
+  kujira-image:
     command: usr/bin/kujira
     common-id: io.github.vibecoderist.kujira-image
 
