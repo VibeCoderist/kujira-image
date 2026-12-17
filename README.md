@@ -126,7 +126,7 @@ Ubuntu 22.04+ and other current distributions without installing SDL2.
 ### Snap
 
 ```bash
-sudo snap install --dangerous kujira-image_0.3.8_amd64.snap
+sudo snap install --dangerous --classic kujira-image_0.3.8_amd64.snap
 ```
 
 The snap targets Ubuntu 24.04+ and uses classic confinement so it can open any photo folder and removable media.
