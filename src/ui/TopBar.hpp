@@ -29,6 +29,7 @@ struct TopBarCallbacks {
     std::function<void(int root_index)> on_select_root; // -1 = All, -3 = Favorites, >=0 = dir
     std::function<void(int root_index)> on_remove_root;
     std::function<void(int root_index)> on_pin_temp_root;
+    std::function<void(int root_index, int depth)> on_set_root_depth;
     std::function<void()> on_add_folder;
     std::function<void()> on_toggle_sort;
     std::function<void()> on_toggle_sort_direction;
@@ -126,6 +127,7 @@ public:
     void set_thumb_size(int px);
     void set_title(std::string title, std::string subtitle = {});
     void set_roots(const std::vector<std::filesystem::path>& roots,
+                   const std::vector<int>& root_depths,
                    int active_root_index,
                    size_t saved_root_count,
                    size_t favorites_count);
@@ -186,6 +188,7 @@ public:
     bool dropdown_open() const noexcept {
         return dropdown_open_ || menu_open_ || edit_more_open_ || import_opts_open_;
     }
+    bool has_root_context_menu() const noexcept { return dropdown_open_ && root_ctx_open_; }
     void close_dropdown() noexcept;
     void clear_hover() noexcept { whale_hovered_ = false; }
 
@@ -221,8 +224,10 @@ private:
     };
 
     void rebuild_dropdown_rows();
-    void open_root_context_menu(int root_index, bool is_temp, int mx, int my);
+    void open_root_context_menu(int root_index, bool is_temp, int depth, int mx, int my);
     void close_root_context_menu() noexcept;
+    void commit_root_ctx_depth_edit();
+    void apply_root_ctx_depth(int new_depth);
     void rebuild_menu_rows();
     void rebuild_lang_submenu_rows(int anchor_y);
     void rebuild_reader_submenu_rows(int anchor_y);
@@ -240,6 +245,7 @@ private:
     std::string title_;
     std::string subtitle_;
     std::vector<std::filesystem::path> roots_;
+    std::vector<int> root_depths_;
     int active_root_index_ = -1;
     size_t saved_root_count_ = 0;
     size_t favorites_count_ = 0;
@@ -353,7 +359,9 @@ private:
     Button btn_dim_minus_;
     Button btn_dim_plus_;
 
-    // Root switcher dropdown & item right-click context menu
+    // Root switcher dropdown & item right-click context menu (with numeric scan-depth input 0..10)
+    static constexpr int kMinScanDepth = 0;
+    static constexpr int kMaxScanDepth = 10;
     bool dropdown_open_ = false;
     Rect dropdown_rect_{};
     std::vector<DropdownRow> dropdown_rows_;
@@ -362,9 +370,16 @@ private:
     bool root_ctx_open_ = false;
     int root_ctx_root_index_ = -1;
     bool root_ctx_is_temp_ = false;
+    int root_ctx_depth_ = 1;
+    bool root_ctx_editing_ = false;
+    std::string root_ctx_edit_buf_;
     Rect root_ctx_rect_{};
+    Rect root_ctx_depth_row_rect_{};
+    Rect root_ctx_minus_rect_{};
+    Rect root_ctx_val_rect_{};
+    Rect root_ctx_plus_rect_{};
     Rect root_ctx_item_rect_{};
-    bool root_ctx_hover_ = false;
+    int root_ctx_hover_part_ = 0; // 0=none, 1=minus, 2=value box, 3=plus, 4=action item
 
     // Hamburger menu popover + Language & Comic/Scroll sub-menus
     bool menu_open_ = false;

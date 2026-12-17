@@ -7,6 +7,7 @@
 #include "core/Types.hpp"
 #include "index/DirectoryMonitor.hpp"
 #include "index/Importer.hpp"
+#include "index/LibraryIndex.hpp"
 #include "media/ThumbCache.hpp"
 #include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
@@ -113,7 +114,11 @@ private:
     void update_cursor(bool hand);
     void set_cursor_visible(bool visible);
     std::vector<std::filesystem::path> all_combined_roots() const;
+    std::vector<int> all_combined_root_depths() const;
+    std::vector<ScanRoot> all_combined_scan_roots() const;
     std::vector<std::filesystem::path> effective_roots() const;
+    std::vector<ScanRoot> effective_scan_roots() const;
+    int active_root_scan_depth() const;
     std::filesystem::path default_import_dest() const;
     StripDirection effective_strip_direction() const noexcept {
         if (settings_.strip_direction != StripDirection::Vertical && settings_.strip_manga_rtl) {
@@ -122,10 +127,16 @@ private:
         return settings_.strip_direction;
     }
 
+    struct TempRoot {
+        std::filesystem::path path;
+        int scan_depth = 1;
+        bool depth_customized = false;
+    };
+
     Settings settings_;
     Favorites favorites_;
     ReadingProgress reading_progress_;
-    std::vector<std::filesystem::path> temp_roots_; // CLI / Open With folders not yet saved
+    std::vector<TempRoot> temp_roots_; // CLI / Open With folders not yet saved
     int active_root_index_ = -1; // -1=All saved, -3=Favorites, 0..N-1=saved, N..=temp_roots_
 
     SDL_Window* window_ = nullptr;

@@ -198,6 +198,7 @@ ctx.select = Seleccionar
 ctx.rename = Renombrar (F2)
 ctx.add_to_folders = Añadir a la lista de carpetas
 ctx.remove_from_list = Quitar de la lista
+ctx.scan_depth = Profundidad
 folder.temp_badge = Temp
 dialog.rename_title = Renombrar
 dialog.rename_ok = Renombrar
@@ -215,6 +216,7 @@ toast.checking_updates = Buscando actualizaciones...
 toast.up_to_date = Estás al día (v{0})
 toast.update_available = Actualización disponible: {0} — abriendo descarga
 toast.update_failed = No se pudo comprobar actualizaciones (¿sin conexión?)
+toast.scan_depth_set = Profundidad de escaneo: {0}
 
 month.0 = Enero
 month.1 = Febrero

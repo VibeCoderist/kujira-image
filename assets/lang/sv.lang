@@ -198,6 +198,7 @@ ctx.select = Välj
 ctx.rename = Byt namn (F2)
 ctx.add_to_folders = Lägg till i mapplistan
 ctx.remove_from_list = Ta bort från listan
+ctx.scan_depth = Skanningsdjup
 folder.temp_badge = Tillf.
 dialog.rename_title = Byt namn
 dialog.rename_ok = Byt namn
@@ -215,6 +216,7 @@ toast.checking_updates = Söker efter uppdateringar...
 toast.up_to_date = Du har den senaste versionen (v{0})
 toast.update_available = Uppdatering tillgänglig: {0} — öppnar nedladdningssida
 toast.update_failed = Kunde inte söka efter uppdateringar (offline?)
+toast.scan_depth_set = Mappens skanningsdjup: {0}
 
 month.0 = Januari
 month.1 = Februari

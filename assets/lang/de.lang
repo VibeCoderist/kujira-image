@@ -198,6 +198,7 @@ ctx.select = Auswählen
 ctx.rename = Umbenennen (F2)
 ctx.add_to_folders = Zur Ordnerliste hinzufügen
 ctx.remove_from_list = Aus Liste entfernen
+ctx.scan_depth = Suchtiefe
 folder.temp_badge = Temp
 dialog.rename_title = Umbenennen
 dialog.rename_ok = Umbenennen
@@ -215,6 +216,7 @@ toast.checking_updates = Suche nach Updates...
 toast.up_to_date = Auf dem neuesten Stand (v{0})
 toast.update_available = Update verfügbar: {0} — öffne Download-Seite
 toast.update_failed = Update-Prüfung fehlgeschlagen (offline?)
+toast.scan_depth_set = Ordner-Suchtiefe: {0}
 
 month.0 = Januar
 month.1 = Februar

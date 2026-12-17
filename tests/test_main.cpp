@@ -845,8 +845,8 @@ void test_zip_and_library_index() {
         fs::copy_file(pics_dir / "184.cbz",
                       mroot / "DeepGroup" / "SubSeries" / "Vol01" / "ch1.cbz", ec);
 
-        // Card mode: all 3 non-empty manga folders listed with previews; EmptyDir omitted
-        auto card_items = LibraryIndex::scan_directory(mroot, SortMode::Name);
+        // Card mode at depth 4: all 3 non-empty manga folders listed with previews; EmptyDir omitted
+        auto card_items = LibraryIndex::scan_directory(mroot, SortMode::Name, false, 4);
         CHECK(card_items.size() == 3);
         for (const auto& ci : card_items) {
             CHECK(ci.kind == ItemKind::Directory);
@@ -854,9 +854,18 @@ void test_zip_and_library_index() {
             CHECK(ci.name != "EmptyDir");
         }
 
-        // Expanded / Split mode: lists .cbz chapters inside SeriesCbz AND sub-folders inside
+        // Card mode at default depth 1: only SeriesCbz (has direct files) is listed, deep nested folders skipped
+        auto card_d1 = LibraryIndex::scan_directory(mroot, SortMode::Name, false, 1);
+        CHECK(card_d1.size() == 1);
+        if (!card_d1.empty()) CHECK(card_d1[0].name == "SeriesCbz");
+
+        // Card mode at depth 0: root files only (no subdirectories listed at all)
+        auto card_d0 = LibraryIndex::scan_directory(mroot, SortMode::Name, false, 0);
+        CHECK(card_d0.empty());
+
+        // Expanded / Split mode at depth 4: lists .cbz chapters inside SeriesCbz AND sub-folders inside
         // SeriesFolders & DeepGroup cleanly under their folder headers!
-        auto exp_items = LibraryIndex::scan_directory_expanded(mroot, SortMode::Name);
+        auto exp_items = LibraryIndex::scan_directory_expanded(mroot, SortMode::Name, false, 4);
         int found_cbz = 0, found_subdirs = 0;
         for (const auto& ei : exp_items) {
             if (ei.kind == ItemKind::Archive) ++found_cbz;
@@ -1538,7 +1547,21 @@ void test_flat_folder_scan() {
     write_dummy_video(tmp_root / "trip_a" / "b_clip.mp4");
     write_dummy_video(tmp_root / "trip_b" / "nested" / "c_clip.mkv");
 
-    auto flat = LibraryIndex::scan_directory_flat(tmp_root, SortMode::Name);
+    // Depth 0: root files only (no subdirectories)
+    auto flat_d0 = LibraryIndex::scan_directory_flat(tmp_root, SortMode::Name, false, 0);
+    CHECK(flat_d0.size() == 1);
+    if (!flat_d0.empty()) CHECK(flat_d0[0].name == "a_root.png");
+
+    // Depth 1 (default): root + 1 level of subdirectories (skips trip_b/nested/)
+    auto flat_d1 = LibraryIndex::scan_directory_flat(tmp_root, SortMode::Name);
+    CHECK(flat_d1.size() == 2);
+    if (flat_d1.size() == 2) {
+        CHECK(flat_d1[0].name == "a_root.png");
+        CHECK(flat_d1[1].name == "b_clip.mp4");
+    }
+
+    // Depth 2: includes nested grandchild folder trip_b/nested/c_clip.mkv
+    auto flat = LibraryIndex::scan_directory_flat(tmp_root, SortMode::Name, false, 2);
     CHECK(flat.size() == 3);
     if (flat.size() == 3) {
         CHECK(flat[0].kind == ItemKind::Image && flat[0].name == "a_root.png");
@@ -1785,17 +1808,23 @@ void test_strip_resize_and_root_dropdown_ctx() {
         CHECK(view.current_page_one_based() == v_page);
 
         // 2. TopBar directory dropdown: right-click never passes through, opens context menu
-        //    with "Add to Folder List" on temp folders and "Remove from List" on saved folders
+        //    with numeric scan-depth input (0..10), "Add to Folder List" (temp), and "Remove from List" (saved)
         TopBar bar;
         int pinned_idx = -1;
         int removed_idx = -1;
+        int depth_idx = -1;
+        int depth_val = -1;
         TopBarCallbacks cb;
         cb.on_pin_temp_root = [&](int idx) { pinned_idx = idx; };
         cb.on_remove_root = [&](int idx) { removed_idx = idx; };
+        cb.on_set_root_depth = [&](int idx, int d) {
+            depth_idx = idx;
+            depth_val = d;
+        };
         bar.set_callbacks(std::move(cb));
         bar.set_mode(TopBarMode::GalleryRoot);
         bar.set_roots({fs::path("/saved/one"), fs::path("/saved/two"), fs::path("/tmp/opened")},
-                      2, 2, 0);
+                      {1, 3, 0}, 2, 2, 0);
         bar.layout(1280, fm);
 
         auto click = [](Uint8 button, int x, int y) {
@@ -1814,6 +1843,12 @@ void test_strip_resize_and_root_dropdown_ctx() {
             e.button.y = y;
             return e;
         };
+        auto keydown = [](SDL_Keycode sym) {
+            SDL_Event e{};
+            e.type = SDL_KEYDOWN;
+            e.key.keysym.sym = sym;
+            return e;
+        };
 
         // Click the root switcher button (around x=80, y=27) to open dropdown
         CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 80, 27)));
@@ -1823,19 +1858,51 @@ void test_strip_resize_and_root_dropdown_ctx() {
         // Rows: 0=All(58..92), 1=saved/one(94..128), 2=saved/two(130..164), 3=tmp/opened(166..200)
         // Right-click temp folder row (row 3 -> y=180): must be consumed (no pass-through!)
         CHECK(bar.handle_event(click(SDL_BUTTON_RIGHT, 120, 180)));
-        // Left-click "Add to Folder List" inside the context menu at (135, 198)
-        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 135, 198)));
+        CHECK(bar.has_root_context_menu());
+        // Context menu at x=120, y=180, w=230: depth row y=186..220 (plus btn x=316..340),
+        // action row y=227..261.
+        // Click '+' to bump temp folder depth from 0 -> 1
+        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 325, 200)));
+        CHECK(depth_idx == 2 && depth_val == 1);
+        // Type "1", "0", Enter to set depth to max limit 10
+        CHECK(bar.handle_event(keydown(SDLK_1)));
+        CHECK(bar.handle_event(keydown(SDLK_0)));
+        CHECK(bar.handle_event(keydown(SDLK_RETURN)));
+        CHECK(depth_idx == 2 && depth_val == 10);
+        // Left-click "Add to Folder List" inside the context menu at (140, 244)
+        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 140, 244)));
         CHECK(pinned_idx == 2);
 
         // Right-click saved folder row 0 (row 1 -> y=110): must be consumed, then click "Remove from List"
         CHECK(bar.handle_event(click(SDL_BUTTON_RIGHT, 120, 110)));
-        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 135, 128)));
+        // Context menu at y=110 -> action row at y=157..191
+        CHECK(bar.handle_event(click(SDL_BUTTON_LEFT, 140, 174)));
         CHECK(removed_idx == 0);
 
         // Right-click outside open dropdown must also be consumed & close dropdown
         CHECK(bar.dropdown_open());
         CHECK(bar.handle_event(click(SDL_BUTTON_RIGHT, 900, 400)));
         CHECK(!bar.dropdown_open());
+
+        // 3. Settings scan_depth & per-directory dir_scan_depths INI persistence & clamping
+        fs::path depth_ini = fs::temp_directory_path() / "kujira_test_depths.ini";
+        std::error_code ec;
+        fs::remove(depth_ini, ec);
+        Settings ds;
+        ds.default_scan_depth = 2;
+        ds.add_directory(pics_dir);
+        ds.add_directory(fs::temp_directory_path());
+        ds.set_scan_depth_for(pics_dir, 99);                  // clamped to 10
+        ds.set_scan_depth_for(fs::temp_directory_path(), -4); // clamped to 0
+        CHECK(ds.save(depth_ini));
+
+        Settings ds_loaded;
+        CHECK(ds_loaded.load(depth_ini));
+        CHECK(ds_loaded.default_scan_depth == 2);
+        CHECK(ds_loaded.scan_depth_for(pics_dir) == 10);
+        CHECK(ds_loaded.scan_depth_for(fs::temp_directory_path()) == 0);
+        CHECK(ds_loaded.scan_depth_for(fs::path("/unconfigured/path")) == 2);
+        fs::remove(depth_ini, ec);
     }
 
     SDL_DestroyRenderer(ren);

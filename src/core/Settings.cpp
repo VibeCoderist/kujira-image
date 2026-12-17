@@ -37,6 +37,10 @@ void Settings::ensure_defaults() {
         }
     }
     thumb_size = std::clamp(thumb_size, 110, 400);
+    default_scan_depth = std::clamp(default_scan_depth, kMinScanDepth, kMaxScanDepth);
+    for (auto& [k, v] : dir_scan_depths) {
+        v = std::clamp(v, kMinScanDepth, kMaxScanDepth);
+    }
     strip_zoom = std::clamp(strip_zoom, 0.4f, 2.5f);
     strip_page_margin = std::clamp(strip_page_margin, 0, 120);
     strip_dimmer = std::clamp(strip_dimmer, 0, 210);
@@ -62,6 +66,8 @@ bool Settings::add_directory(const fs::path& dir) {
 
 bool Settings::remove_directory(size_t index) {
     if (index >= indexed_dirs.size()) return false;
+    const std::string key = path_generic_utf8(normalize_path(indexed_dirs[index]));
+    dir_scan_depths.erase(key);
     indexed_dirs.erase(indexed_dirs.begin() + static_cast<ptrdiff_t>(index));
     if (active_root_index == static_cast<int>(index)) {
         active_root_index = -1;
@@ -71,11 +77,27 @@ bool Settings::remove_directory(size_t index) {
     return true;
 }
 
+int Settings::scan_depth_for(const fs::path& dir) const {
+    if (dir.empty()) return std::clamp(default_scan_depth, kMinScanDepth, kMaxScanDepth);
+    const std::string key = path_generic_utf8(normalize_path(dir));
+    if (auto it = dir_scan_depths.find(key); it != dir_scan_depths.end()) {
+        return std::clamp(it->second, kMinScanDepth, kMaxScanDepth);
+    }
+    return std::clamp(default_scan_depth, kMinScanDepth, kMaxScanDepth);
+}
+
+void Settings::set_scan_depth_for(const fs::path& dir, int depth) {
+    if (dir.empty()) return;
+    const std::string key = path_generic_utf8(normalize_path(dir));
+    dir_scan_depths[key] = std::clamp(depth, kMinScanDepth, kMaxScanDepth);
+}
+
 bool Settings::load(const fs::path& file_path) {
     std::ifstream in(file_path);
     if (!in) return false;
 
     std::vector<fs::path> loaded_dirs;
+    std::unordered_map<std::string, int> loaded_depths;
     bool saw_folder_mode = false;
     std::string line;
     while (std::getline(in, line)) {
@@ -89,6 +111,19 @@ bool Settings::load(const fs::path& file_path) {
 
         if (key == "dir" && !val.empty()) {
             loaded_dirs.push_back(utf8_to_path(val));
+        } else if (key == "dir_depth" && !val.empty()) {
+            auto bar = val.find('|');
+            if (bar != std::string::npos && bar > 0 && bar + 1 < val.size()) {
+                try {
+                    int d = std::clamp(std::stoi(val.substr(0, bar)), kMinScanDepth, kMaxScanDepth);
+                    fs::path p = normalize_path(utf8_to_path(val.substr(bar + 1)));
+                    loaded_depths[path_generic_utf8(p)] = d;
+                } catch (...) {}
+            }
+        } else if (key == "scan_depth") {
+            try {
+                default_scan_depth = std::clamp(std::stoi(val), kMinScanDepth, kMaxScanDepth);
+            } catch (...) {}
         } else if (key == "theme") {
             theme = (val == "light") ? ThemeMode::LightSeaMist : ThemeMode::DarkOcean;
         } else if (key == "sort") {
@@ -161,6 +196,7 @@ bool Settings::load(const fs::path& file_path) {
             add_directory(d);
         }
     }
+    dir_scan_depths = std::move(loaded_depths);
     if (!remember_light_level) {
         strip_dimmer = 0;
     }
@@ -180,6 +216,7 @@ bool Settings::save(const fs::path& file_path) const {
     if (folder_mode == FolderDisplayMode::Line) fm_str = "line";
     else if (folder_mode == FolderDisplayMode::Flat) fm_str = "flat";
     out << "folder_mode = " << fm_str << "\n";
+    out << "scan_depth = " << std::clamp(default_scan_depth, kMinScanDepth, kMaxScanDepth) << "\n";
     out << "expand_folders = " << (folder_mode == FolderDisplayMode::Line ? "true" : "false") << "\n";
     out << "frameless_gallery_tiles = " << (frameless_gallery_tiles ? "true" : "false") << "\n";
     out << "thumb_size = " << thumb_size << "\n";
@@ -207,7 +244,13 @@ bool Settings::save(const fs::path& file_path) const {
     out << "active_root_index = " << active_root_index << "\n";
     out << "\n[directories]\n";
     for (const auto& d : indexed_dirs) {
-        out << "dir = " << path_generic_utf8(d) << "\n";
+        const std::string g = path_generic_utf8(d);
+        out << "dir = " << g << "\n";
+        const std::string norm_key = path_generic_utf8(normalize_path(d));
+        if (auto it = dir_scan_depths.find(norm_key); it != dir_scan_depths.end()) {
+            out << "dir_depth = " << std::clamp(it->second, kMinScanDepth, kMaxScanDepth)
+                << "|" << g << "\n";
+        }
     }
     return atomic_write_text_file(file_path, out.str());
 }

@@ -3,12 +3,19 @@
 #include "core/Types.hpp"
 
 #include <filesystem>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace kujira {
 
 struct Settings {
+    static constexpr int kMinScanDepth = 0;
+    static constexpr int kMaxScanDepth = 10;
+
     std::vector<std::filesystem::path> indexed_dirs;
+    int default_scan_depth = 1; // Default subdirectory scan depth (0 = root files only, 1..10 = subdir levels)
+    std::unordered_map<std::string, int> dir_scan_depths; // normalized generic path -> depth (0..10)
     ThemeMode theme = ThemeMode::DarkOcean;
     SortMode sort_mode = SortMode::Name;
     bool sort_reversed = false; // False: A-Z / Newest first; True: Z-A / Oldest first
@@ -40,6 +47,12 @@ struct Settings {
 
     // Removes a directory by index.
     bool remove_directory(size_t index);
+
+    // Returns configured scan depth (0..10) for a directory, falling back to default_scan_depth.
+    int scan_depth_for(const std::filesystem::path& dir) const;
+
+    // Sets a per-directory scan depth override (clamped 0..10).
+    void set_scan_depth_for(const std::filesystem::path& dir, int depth);
 
     // Load from INI file. Returns true if file existed and was parsed.
     bool load(const std::filesystem::path& file_path);

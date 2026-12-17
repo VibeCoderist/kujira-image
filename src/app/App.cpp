@@ -29,27 +29,88 @@ App::~App() {
 
 std::vector<fs::path> App::all_combined_roots() const {
     std::vector<fs::path> all = settings_.indexed_dirs;
-    all.insert(all.end(), temp_roots_.begin(), temp_roots_.end());
+    all.reserve(all.size() + temp_roots_.size());
+    for (const auto& t : temp_roots_) {
+        all.push_back(t.path);
+    }
     return all;
 }
 
-std::vector<fs::path> App::effective_roots() const {
+std::vector<int> App::all_combined_root_depths() const {
+    std::vector<int> depths;
+    depths.reserve(settings_.indexed_dirs.size() + temp_roots_.size());
+    for (const auto& d : settings_.indexed_dirs) {
+        depths.push_back(settings_.scan_depth_for(d));
+    }
+    for (const auto& t : temp_roots_) {
+        depths.push_back(std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth));
+    }
+    return depths;
+}
+
+std::vector<ScanRoot> App::all_combined_scan_roots() const {
+    std::vector<ScanRoot> all;
+    all.reserve(settings_.indexed_dirs.size() + temp_roots_.size());
+    for (const auto& d : settings_.indexed_dirs) {
+        all.push_back(ScanRoot{d, settings_.scan_depth_for(d)});
+    }
+    for (const auto& t : temp_roots_) {
+        all.push_back(ScanRoot{t.path, std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth)});
+    }
+    return all;
+}
+
+std::vector<ScanRoot> App::effective_scan_roots() const {
     const size_t saved_cnt = settings_.indexed_dirs.size();
     if (active_root_index_ >= 0 && active_root_index_ < static_cast<int>(saved_cnt)) {
-        return {settings_.indexed_dirs[static_cast<size_t>(active_root_index_)]};
+        const fs::path& p = settings_.indexed_dirs[static_cast<size_t>(active_root_index_)];
+        return {ScanRoot{p, settings_.scan_depth_for(p)}};
     }
     if (active_root_index_ >= static_cast<int>(saved_cnt) &&
         static_cast<size_t>(active_root_index_) < saved_cnt + temp_roots_.size()) {
-        return {temp_roots_[static_cast<size_t>(active_root_index_) - saved_cnt]};
+        const auto& t = temp_roots_[static_cast<size_t>(active_root_index_) - saved_cnt];
+        return {ScanRoot{t.path, std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth)}};
     }
-    if (!settings_.indexed_dirs.empty()) return settings_.indexed_dirs;
-    return temp_roots_;
+    std::vector<ScanRoot> out;
+    if (!settings_.indexed_dirs.empty()) {
+        out.reserve(settings_.indexed_dirs.size());
+        for (const auto& d : settings_.indexed_dirs) {
+            out.push_back(ScanRoot{d, settings_.scan_depth_for(d)});
+        }
+        return out;
+    }
+    out.reserve(temp_roots_.size());
+    for (const auto& t : temp_roots_) {
+        out.push_back(ScanRoot{t.path, std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth)});
+    }
+    return out;
+}
+
+std::vector<fs::path> App::effective_roots() const {
+    auto sroots = effective_scan_roots();
+    std::vector<fs::path> out;
+    out.reserve(sroots.size());
+    for (auto& sr : sroots) out.push_back(std::move(sr.path));
+    return out;
+}
+
+int App::active_root_scan_depth() const {
+    const size_t saved_cnt = settings_.indexed_dirs.size();
+    if (active_root_index_ >= 0 && active_root_index_ < static_cast<int>(saved_cnt)) {
+        return settings_.scan_depth_for(settings_.indexed_dirs[static_cast<size_t>(active_root_index_)]);
+    }
+    if (active_root_index_ >= static_cast<int>(saved_cnt) &&
+        static_cast<size_t>(active_root_index_) < saved_cnt + temp_roots_.size()) {
+        return std::clamp(temp_roots_[static_cast<size_t>(active_root_index_) - saved_cnt].scan_depth,
+                          Settings::kMinScanDepth, Settings::kMaxScanDepth);
+    }
+    return std::clamp(settings_.default_scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth);
 }
 
 fs::path App::default_import_dest() const {
     if (!import_dest_dir_.empty()) return import_dest_dir_;
     if (!settings_.indexed_dirs.empty()) return settings_.indexed_dirs.front();
-    if (!temp_roots_.empty()) return temp_roots_.front();
+    if (!temp_roots_.empty()) return temp_roots_.front().path;
     auto defs = platform::default_picture_dirs();
     return defs.empty() ? fs::current_path() : defs.front();
 }
@@ -83,7 +144,21 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
             return -1;
         };
 
-        auto add_cli_dir = [&](const fs::path& raw_dir) {
+        auto find_in_temp = [](const std::vector<TempRoot>& list, const fs::path& needle) -> int {
+            std::error_code nec;
+            fs::path cn = fs::weakly_canonical(needle, nec);
+            if (nec) cn = needle;
+            const std::string key = path_generic_utf8(cn);
+            for (size_t i = 0; i < list.size(); ++i) {
+                std::error_code lec;
+                fs::path lp = fs::weakly_canonical(list[i].path, lec);
+                if (lec) lp = list[i].path;
+                if (path_generic_utf8(lp) == key) return static_cast<int>(i);
+            }
+            return -1;
+        };
+
+        auto add_cli_dir = [&](const fs::path& raw_dir, int temp_depth) {
             if (raw_dir.empty()) return;
             std::error_code cec;
             fs::path norm = fs::weakly_canonical(raw_dir, cec);
@@ -93,9 +168,13 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
                 active_root_index_ = saved_idx;
                 return;
             }
-            int temp_idx = find_in(temp_roots_, norm);
+            int temp_idx = find_in_temp(temp_roots_, norm);
             if (temp_idx < 0) {
-                temp_roots_.push_back(norm);
+                temp_roots_.push_back(TempRoot{
+                    norm,
+                    std::clamp(temp_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth),
+                    false,
+                });
                 temp_idx = static_cast<int>(temp_roots_.size() - 1);
             }
             active_root_index_ = static_cast<int>(settings_.indexed_dirs.size()) + temp_idx;
@@ -104,16 +183,18 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
         for (const auto& p : cli_paths) {
             ec.clear();
             if (fs::is_directory(p, ec)) {
-                add_cli_dir(p);
+                add_cli_dir(p, settings_.default_scan_depth);
             } else if (fs::is_regular_file(p, ec)) {
                 if (is_supported_archive_extension(p) && direct_archive.empty()) {
                     direct_archive = fs::weakly_canonical(p, ec);
                     if (ec) direct_archive = p;
-                    add_cli_dir(direct_archive.parent_path());
+                    // Opening a single file: list only direct files in its folder when going back
+                    add_cli_dir(direct_archive.parent_path(), 0);
                 } else if (is_supported_image_extension(p) && direct_image.empty()) {
                     direct_image = fs::weakly_canonical(p, ec);
                     if (ec) direct_image = p;
-                    add_cli_dir(direct_image.parent_path());
+                    // Opening an image file: depth 0 so going back never triggers a recursive scan
+                    add_cli_dir(direct_image.parent_path(), 0);
                 }
             }
         }
@@ -300,10 +381,14 @@ void App::wire_callbacks() {
         const size_t temp_idx = static_cast<size_t>(root_idx) - saved_cnt;
         if (temp_idx >= temp_roots_.size()) return;
 
-        fs::path dir = temp_roots_[temp_idx];
+        TempRoot tr_item = temp_roots_[temp_idx];
+        fs::path dir = tr_item.path;
         const bool was_active = (active_root_index_ == root_idx);
         temp_roots_.erase(temp_roots_.begin() + static_cast<ptrdiff_t>(temp_idx));
         settings_.add_directory(dir);
+        if (tr_item.depth_customized) {
+            settings_.set_scan_depth_for(dir, tr_item.scan_depth);
+        }
 
         // Find promoted index in settings_.indexed_dirs
         std::error_code ec;
@@ -334,9 +419,39 @@ void App::wire_callbacks() {
         }
         settings_.save(Settings::default_file_path());
         monitor_.set_roots(all_combined_roots());
-        sync_topbar();
+        invalidate_scan_cache();
+        if (was_active && view_state_ == ViewState::Gallery) {
+            reload_gallery(false, gallery_.scroll_y());
+        } else {
+            sync_topbar();
+        }
         queue_background_thumbnails();
         show_toast(tr_fmt("toast.folder_indexed", path_filename_utf8(dir)));
+    };
+
+    cb.on_set_root_depth = [this](int root_idx, int depth) {
+        const int clamped = std::clamp(depth, Settings::kMinScanDepth, Settings::kMaxScanDepth);
+        const size_t saved_cnt = settings_.indexed_dirs.size();
+        if (root_idx >= 0 && root_idx < static_cast<int>(saved_cnt)) {
+            settings_.set_scan_depth_for(settings_.indexed_dirs[static_cast<size_t>(root_idx)], clamped);
+            settings_.save(Settings::default_file_path());
+        } else if (root_idx >= static_cast<int>(saved_cnt) &&
+                   static_cast<size_t>(root_idx) < saved_cnt + temp_roots_.size()) {
+            auto& t = temp_roots_[static_cast<size_t>(root_idx) - saved_cnt];
+            t.scan_depth = clamped;
+            t.depth_customized = true;
+        } else {
+            return;
+        }
+        invalidate_scan_cache();
+        if (view_state_ == ViewState::Gallery &&
+            (active_root_index_ == root_idx || active_root_index_ == -1)) {
+            reload_gallery(false, gallery_.scroll_y());
+        } else {
+            sync_topbar();
+        }
+        queue_background_thumbnails();
+        show_toast(tr_fmt("toast.scan_depth_set", std::to_string(clamped)), 2.0);
     };
 
     cb.on_add_folder = [this]() {
@@ -364,8 +479,14 @@ void App::wire_callbacks() {
         };
 
         // If it was previously a temporary folder, remove the duplicate temp entry
-        if (int tidx = find_root_idx(temp_roots_); tidx >= 0) {
-            temp_roots_.erase(temp_roots_.begin() + tidx);
+        for (size_t i = 0; i < temp_roots_.size(); ++i) {
+            std::error_code lec;
+            fs::path lp = fs::weakly_canonical(temp_roots_[i].path, lec);
+            if (lec) lp = temp_roots_[i].path;
+            if (path_generic_utf8(lp) == norm_key) {
+                temp_roots_.erase(temp_roots_.begin() + static_cast<ptrdiff_t>(i));
+                break;
+            }
         }
         settings_.add_directory(norm);
         int idx = find_root_idx(settings_.indexed_dirs);
@@ -1095,7 +1216,10 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     const SortMode sort_mode = settings_.sort_mode;
     const bool sort_reversed = settings_.sort_reversed;
     const fs::path subdir = current_subdir_;
-    const std::vector<fs::path> roots = effective_roots();
+    const std::vector<ScanRoot> scan_roots = effective_scan_roots();
+    const int sub_depth =
+        std::clamp(std::max(1, active_root_scan_depth() - static_cast<int>(nav_stack_.size())),
+                   1, Settings::kMaxScanDepth);
 
     // Cache recent scans so toggling Card <-> Line <-> Flat, Name <-> Date, or going Back is instant!
     std::string cache_key;
@@ -1104,10 +1228,10 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         cache_key += (sort_mode == SortMode::Date ? "D|" : "N|");
         cache_key += (sort_reversed ? "R|" : "A|");
         if (!subdir.empty()) {
-            cache_key += "S:" + path_generic_utf8(subdir);
+            cache_key += "S:" + path_generic_utf8(subdir) + "@" + std::to_string(sub_depth);
         } else {
-            for (const auto& r : roots) {
-                cache_key += "R:" + path_generic_utf8(r) + "|";
+            for (const auto& r : scan_roots) {
+                cache_key += "R:" + path_generic_utf8(r.path) + "@" + std::to_string(r.max_depth) + "|";
             }
         }
         auto it = gallery_scan_cache_.find(cache_key);
@@ -1142,7 +1266,8 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     active_gallery_scan_ = job;
     sync_topbar();
 
-    bg_pool_.enqueue(100, 0, [job, subdir, subdir_is_archive, roots, fav_files = std::move(fav_files),
+    bg_pool_.enqueue(100, 0, [job, subdir, subdir_is_archive, scan_roots, sub_depth,
+                              fav_files = std::move(fav_files),
                               is_favorites, folder_mode, sort_mode, sort_reversed]() {
         if (job->cancel.load(std::memory_order_acquire)) {
             job->finished.store(true, std::memory_order_release);
@@ -1153,20 +1278,20 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
             if (is_favorites) {
                 items = LibraryIndex::scan_file_list(fav_files, sort_mode, sort_reversed);
             } else if (folder_mode == FolderDisplayMode::Line) {
-                items = LibraryIndex::scan_roots_expanded(roots, sort_mode, sort_reversed);
+                items = LibraryIndex::scan_roots_expanded(scan_roots, sort_mode, sort_reversed);
             } else if (folder_mode == FolderDisplayMode::Flat) {
-                items = LibraryIndex::scan_roots_flat(roots, sort_mode, sort_reversed);
+                items = LibraryIndex::scan_roots_flat(scan_roots, sort_mode, sort_reversed);
             } else {
-                items = LibraryIndex::scan_roots(roots, sort_mode, sort_reversed);
+                items = LibraryIndex::scan_roots(scan_roots, sort_mode, sort_reversed);
             }
         } else if (subdir_is_archive) {
             items = LibraryIndex::scan_archive(subdir, sort_mode, sort_reversed);
         } else if (folder_mode == FolderDisplayMode::Line) {
-            items = LibraryIndex::scan_directory_expanded(subdir, sort_mode, sort_reversed);
+            items = LibraryIndex::scan_directory_expanded(subdir, sort_mode, sort_reversed, sub_depth);
         } else if (folder_mode == FolderDisplayMode::Flat) {
-            items = LibraryIndex::scan_directory_flat(subdir, sort_mode, sort_reversed);
+            items = LibraryIndex::scan_directory_flat(subdir, sort_mode, sort_reversed, sub_depth);
         } else {
-            items = LibraryIndex::scan_directory(subdir, sort_mode, sort_reversed);
+            items = LibraryIndex::scan_directory(subdir, sort_mode, sort_reversed, sub_depth);
         }
 
         if (!job->cancel.load(std::memory_order_acquire)) {
@@ -1185,7 +1310,7 @@ void App::queue_background_thumbnails() {
     }
     auto job = std::make_shared<PrethumbJob>();
     active_prethumb_ = job;
-    auto roots = all_combined_roots();
+    auto roots = all_combined_scan_roots();
     bg_pool_.enqueue(20, 0, [job, roots = std::move(roots)]() {
         if (job->cancel.load(std::memory_order_acquire)) {
             job->finished.store(true, std::memory_order_release);
@@ -1222,6 +1347,7 @@ void App::sync_topbar() {
     topbar_.set_gallery_has_images(has_imgs);
     topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
     topbar_.set_roots(all_combined_roots(),
+                      all_combined_root_depths(),
                       active_root_index_,
                       settings_.indexed_dirs.size(),
                       favorites_.count());
@@ -2632,6 +2758,12 @@ int App::run() {
                     }
                     return;
                 }
+            }
+
+            // Route keyboard input to folder right-click context menu (numeric scan depth 0..10)
+            if (is_topbar_shown() && topbar_.has_root_context_menu() &&
+                (e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT)) {
+                if (topbar_.handle_event(e)) return;
             }
 
             if (e.type == SDL_TEXTINPUT && view_state_ == ViewState::Gallery && filter_open_) {

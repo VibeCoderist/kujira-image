@@ -180,6 +180,7 @@ void I18n::load_builtin_english() {
         {"ctx.rename", "Rename (F2)"},
         {"ctx.add_to_folders", "Add to Folder List"},
         {"ctx.remove_from_list", "Remove from List"},
+        {"ctx.scan_depth", "Scan depth"},
         {"folder.temp_badge", "Temp"},
         {"dialog.rename_title", "Rename"},
         {"dialog.rename_ok", "Rename"},
@@ -257,6 +258,7 @@ void I18n::load_builtin_english() {
         {"toast.up_to_date", "You're up to date (v{0})"},
         {"toast.update_available", "Update available: {0} — opening download page"},
         {"toast.update_failed", "Could not check for updates (offline?)"},
+        {"toast.scan_depth_set", "Folder scan depth: {0}"},
 
         // Months (0..11)
         {"month.0", "January"},

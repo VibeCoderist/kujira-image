@@ -52,9 +52,10 @@ public:
 
     bool lookup(const fs::path& dir,
                 int64_t mtime,
+                int max_inspect_depth,
                 int& out_count,
                 std::vector<MediaKey>& out_previews) {
-        const std::string key = path_generic_utf8(dir);
+        const std::string key = path_generic_utf8(dir) + "|" + std::to_string(max_inspect_depth);
         std::lock_guard<std::mutex> lock(mu_);
         auto it = map_.find(key);
         if (it != map_.end() && it->second.mtime == mtime) {
@@ -65,8 +66,12 @@ public:
         return false;
     }
 
-    void store(const fs::path& dir, int64_t mtime, int count, const std::vector<MediaKey>& previews) {
-        const std::string key = path_generic_utf8(dir);
+    void store(const fs::path& dir,
+               int64_t mtime,
+               int max_inspect_depth,
+               int count,
+               const std::vector<MediaKey>& previews) {
+        const std::string key = path_generic_utf8(dir) + "|" + std::to_string(max_inspect_depth);
         std::lock_guard<std::mutex> lock(mu_);
         if (map_.size() > 8192) map_.clear();
         map_[key] = Cached{mtime, count, previews};
@@ -308,17 +313,17 @@ std::optional<GalleryItem> make_archive_item(const fs::path& p,
 }
 
 // Collects up to max_previews naturally-sorted images from a subdirectory (direct images first,
-// then recursively into nested subfolders / archives up to 4 levels deep) and counts total items.
+// then recursively into nested subfolders / archives up to max_inspect_depth levels deep).
 void inspect_subdirectory(const fs::path& dir,
                           size_t max_previews,
                           int& total_count,
                           std::vector<MediaKey>& previews,
                           int depth,
+                          int max_inspect_depth,
                           int& dirs_visited) {
-    static constexpr int kMaxInspectDepth = 4;
     static constexpr int kMaxDirsBudget = 32;
     static constexpr int kMaxEntriesPerDir = 600;
-    if (depth > kMaxInspectDepth || dirs_visited >= kMaxDirsBudget) return;
+    if (depth > max_inspect_depth || dirs_visited >= kMaxDirsBudget) return;
     ++dirs_visited;
 
     std::error_code ec;
@@ -407,7 +412,7 @@ void inspect_subdirectory(const fs::path& dir,
     }
 
     // If direct images or archives already filled all previews, skip deep nested recursion!
-    if (depth < kMaxInspectDepth && !sub_dirs.empty() &&
+    if (depth < max_inspect_depth && !sub_dirs.empty() &&
         (previews.size() < max_previews || total_count == 0)) {
         std::sort(sub_dirs.begin(), sub_dirs.end(), by_natural_name);
         if (previews.size() < max_previews && sub_dirs.size() > 1) {
@@ -417,7 +422,8 @@ void inspect_subdirectory(const fs::path& dir,
                 if (dirs_visited >= kMaxDirsBudget) break;
                 int sub_count = 0;
                 std::vector<MediaKey> sub_prev;
-                inspect_subdirectory(sd.path(), 1, sub_count, sub_prev, depth + 1, dirs_visited);
+                inspect_subdirectory(sd.path(), 1, sub_count, sub_prev, depth + 1,
+                                     max_inspect_depth, dirs_visited);
                 if (sub_count > 0) {
                     total_count += sub_count;
                     non_empty_subs.push_back(sd.path());
@@ -435,7 +441,8 @@ void inspect_subdirectory(const fs::path& dir,
                     if (previews.size() >= max_previews || dirs_visited >= kMaxDirsBudget) break;
                     int dummy_count = 0;
                     std::vector<MediaKey> sub_prev;
-                    inspect_subdirectory(sp, max_previews, dummy_count, sub_prev, depth + 1, dirs_visited);
+                    inspect_subdirectory(sp, max_previews, dummy_count, sub_prev, depth + 1,
+                                         max_inspect_depth, dirs_visited);
                     for (auto& mk : sub_prev) {
                         if (previews.size() >= max_previews) break;
                         if (std::find(previews.begin(), previews.end(), mk) == previews.end()) {
@@ -447,7 +454,8 @@ void inspect_subdirectory(const fs::path& dir,
         } else {
             for (const auto& sd : sub_dirs) {
                 if (dirs_visited >= kMaxDirsBudget) break;
-                inspect_subdirectory(sd.path(), max_previews, total_count, previews, depth + 1, dirs_visited);
+                inspect_subdirectory(sd.path(), max_previews, total_count, previews, depth + 1,
+                                     max_inspect_depth, dirs_visited);
                 if (previews.size() >= max_previews && total_count > 0) {
                     break;
                 }
@@ -460,17 +468,29 @@ void inspect_subdirectory(const fs::path& dir,
                           size_t max_previews,
                           int& total_count,
                           std::vector<MediaKey>& previews,
-                          int64_t known_mtime = -1) {
+                          int64_t known_mtime = -1,
+                          int max_inspect_depth = 0) {
+    max_inspect_depth = std::clamp(max_inspect_depth, 0, LibraryIndex::kMaxScanDepth);
     int64_t mt = (known_mtime >= 0) ? known_mtime : platform::file_mtime_seconds(dir);
     if (max_previews == LibraryIndex::kMaxPreviewCount &&
-        SubdirInspectCache::instance().lookup(dir, mt, total_count, previews)) {
+        SubdirInspectCache::instance().lookup(dir, mt, max_inspect_depth, total_count, previews)) {
         return;
     }
     int dirs_visited = 0;
-    inspect_subdirectory(dir, max_previews, total_count, previews, 0, dirs_visited);
+    inspect_subdirectory(dir, max_previews, total_count, previews, 0, max_inspect_depth, dirs_visited);
     if (max_previews == LibraryIndex::kMaxPreviewCount) {
-        SubdirInspectCache::instance().store(dir, mt, total_count, previews);
+        SubdirInspectCache::instance().store(dir, mt, max_inspect_depth, total_count, previews);
     }
+}
+
+std::vector<ScanRoot> wrap_scan_roots(const std::vector<fs::path>& roots, int max_depth) {
+    std::vector<ScanRoot> out;
+    out.reserve(roots.size());
+    int clamped = std::clamp(max_depth, 0, LibraryIndex::kMaxScanDepth);
+    for (const auto& r : roots) {
+        out.push_back(ScanRoot{r, clamped});
+    }
+    return out;
 }
 
 } // namespace
@@ -498,12 +518,14 @@ void LibraryIndex::sort_items(std::vector<GalleryItem>& items,
 
 std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir,
                                                       SortMode sort_mode,
-                                                      bool sort_reversed) {
+                                                      bool sort_reversed,
+                                                      int max_depth) {
     std::vector<GalleryItem> items;
     std::error_code ec;
     if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) {
         return items;
     }
+    max_depth = std::clamp(max_depth, 0, kMaxScanDepth);
 
     for (const auto& entry : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
         const fs::path p = entry.path();
@@ -520,11 +542,11 @@ std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir,
                     items.push_back(std::move(*ar));
                 }
             }
-        } else if (entry.is_directory(eec)) {
+        } else if (max_depth > 0 && entry.is_directory(eec)) {
             int count = 0;
             std::vector<MediaKey> previews;
             int64_t dir_mt = entry_mtime_seconds(entry);
-            inspect_subdirectory(p, kMaxPreviewCount, count, previews, dir_mt);
+            inspect_subdirectory(p, kMaxPreviewCount, count, previews, dir_mt, max_depth - 1);
             if (count == 0) continue;
 
             GalleryItem item;
@@ -545,18 +567,18 @@ std::vector<GalleryItem> LibraryIndex::scan_directory(const fs::path& dir,
     return items;
 }
 
-std::vector<GalleryItem> LibraryIndex::scan_roots(const std::vector<fs::path>& roots,
+std::vector<GalleryItem> LibraryIndex::scan_roots(const std::vector<ScanRoot>& roots,
                                                   SortMode sort_mode,
                                                   bool sort_reversed) {
     if (roots.size() == 1) {
-        return scan_directory(roots[0], sort_mode, sort_reversed);
+        return scan_directory(roots[0].path, sort_mode, sort_reversed, roots[0].max_depth);
     }
 
     std::vector<GalleryItem> all;
     std::unordered_set<std::string> seen;
 
     for (const auto& root : roots) {
-        auto part = scan_directory(root, sort_mode, sort_reversed);
+        auto part = scan_directory(root.path, sort_mode, sort_reversed, root.max_depth);
         for (auto& item : part) {
             std::error_code ec;
             fs::path canon = fs::weakly_canonical(item.path, ec);
@@ -571,13 +593,29 @@ std::vector<GalleryItem> LibraryIndex::scan_roots(const std::vector<fs::path>& r
     return all;
 }
 
+std::vector<GalleryItem> LibraryIndex::scan_roots(const std::vector<fs::path>& roots,
+                                                  SortMode sort_mode,
+                                                  bool sort_reversed,
+                                                  int max_depth) {
+    return scan_roots(wrap_scan_roots(roots, max_depth), sort_mode, sort_reversed);
+}
+
 std::vector<GalleryItem> LibraryIndex::scan_directory_expanded(const fs::path& dir,
                                                                SortMode sort_mode,
-                                                               bool sort_reversed) {
-    return scan_roots_expanded({dir}, sort_mode, sort_reversed);
+                                                               bool sort_reversed,
+                                                               int max_depth) {
+    return scan_roots_expanded({ScanRoot{dir, std::clamp(max_depth, 0, kMaxScanDepth)}},
+                               sort_mode, sort_reversed);
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs::path>& roots,
+                                                           SortMode sort_mode,
+                                                           bool sort_reversed,
+                                                           int max_depth) {
+    return scan_roots_expanded(wrap_scan_roots(roots, max_depth), sort_mode, sort_reversed);
+}
+
+std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<ScanRoot>& roots,
                                                            SortMode sort_mode,
                                                            bool sort_reversed) {
     std::vector<GalleryItem> root_loose;
@@ -594,7 +632,9 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
 
     const bool dedup_multi_root = (roots.size() > 1);
     std::error_code ec;
-    for (const auto& root : roots) {
+    for (const auto& root_cfg : roots) {
+        const fs::path& root = root_cfg.path;
+        const int max_depth = std::clamp(root_cfg.max_depth, 0, kMaxScanDepth);
         if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) continue;
 
         for (const auto& entry :
@@ -620,7 +660,7 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
                         root_archives.push_back(std::move(*ar));
                     }
                 }
-            } else if (entry.is_directory(eec)) {
+            } else if (max_depth > 0 && entry.is_directory(eec)) {
                 FolderSection sec;
                 sec.name = fname;
                 sec.path = p;
@@ -651,11 +691,12 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
                                 sec.items.push_back(std::move(*ar));
                             }
                         }
-                    } else if (sub.is_directory(sec_ec)) {
+                    } else if (max_depth >= 2 && sub.is_directory(sec_ec)) {
                         int count = 0;
                         std::vector<MediaKey> previews;
                         int64_t sub_mt = entry_mtime_seconds(sub);
-                        inspect_subdirectory(sp, kMaxPreviewCount, count, previews, sub_mt);
+                        inspect_subdirectory(sp, kMaxPreviewCount, count, previews, sub_mt,
+                                             max_depth - 2);
                         if (count == 0) continue;
 
                         GalleryItem sub_dir;
@@ -761,8 +802,8 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
 
         // 1. Loose root photos
         if (!root_loose.empty()) {
-            std::string root_hdr = (roots.size() == 1 && !roots[0].filename().empty())
-                                       ? path_filename_utf8(roots[0])
+            std::string root_hdr = (roots.size() == 1 && !roots[0].path.filename().empty())
+                                       ? path_filename_utf8(roots[0].path)
                                        : tr("gallery.photos_section", "Photos");
             std::string full_hdr = root_hdr + "  (" + std::to_string(root_loose.size()) + ")";
             for (auto& img : root_loose) {
@@ -800,14 +841,22 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_expanded(const std::vector<fs:
 
 std::vector<GalleryItem> LibraryIndex::scan_directory_flat(const fs::path& dir,
                                                            SortMode sort_mode,
-                                                           bool sort_reversed) {
-    return scan_roots_flat({dir}, sort_mode, sort_reversed);
+                                                           bool sort_reversed,
+                                                           int max_depth) {
+    return scan_roots_flat({ScanRoot{dir, std::clamp(max_depth, 0, kMaxScanDepth)}},
+                           sort_mode, sort_reversed);
 }
 
 std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::path>& roots,
                                                        SortMode sort_mode,
+                                                       bool sort_reversed,
+                                                       int max_depth) {
+    return scan_roots_flat(wrap_scan_roots(roots, max_depth), sort_mode, sort_reversed);
+}
+
+std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<ScanRoot>& roots,
+                                                       SortMode sort_mode,
                                                        bool sort_reversed) {
-    static constexpr int kMaxFlatDepth = 8;
     std::vector<GalleryItem> items;
     std::unordered_set<std::string> seen_dirs;
     std::unordered_set<std::string> seen_files;
@@ -815,13 +864,14 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::pat
     struct Frame {
         fs::path dir;
         int depth = 0;
+        int max_depth = kDefaultScanDepth;
     };
     std::vector<Frame> stack;
     std::error_code ec;
 
     for (auto it = roots.rbegin(); it != roots.rend(); ++it) {
-        if (!fs::exists(*it, ec) || !fs::is_directory(*it, ec)) continue;
-        stack.push_back(Frame{*it, 0});
+        if (!fs::exists(it->path, ec) || !fs::is_directory(it->path, ec)) continue;
+        stack.push_back(Frame{it->path, 0, std::clamp(it->max_depth, 0, kMaxScanDepth)});
     }
 
     while (!stack.empty()) {
@@ -861,7 +911,7 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::pat
                     }
                 } else {
                     eec.clear();
-                    if (cur.depth < kMaxFlatDepth && it->is_directory(eec) && !eec &&
+                    if (cur.depth < cur.max_depth && it->is_directory(eec) && !eec &&
                         !is_ignored_nested_dir(fname)) {
                         subdirs.push_back(p);
                     }
@@ -874,7 +924,7 @@ std::vector<GalleryItem> LibraryIndex::scan_roots_flat(const std::vector<fs::pat
         }
 
         for (auto sit = subdirs.rbegin(); sit != subdirs.rend(); ++sit) {
-            stack.push_back(Frame{std::move(*sit), cur.depth + 1});
+            stack.push_back(Frame{std::move(*sit), cur.depth + 1, cur.max_depth});
         }
     }
 
@@ -965,7 +1015,7 @@ std::vector<MediaKey> LibraryIndex::list_archive_images(const fs::path& archive_
     return result;
 }
 
-std::vector<MediaKey> LibraryIndex::collect_background_thumb_keys(const std::vector<fs::path>& roots) {
+std::vector<MediaKey> LibraryIndex::collect_background_thumb_keys(const std::vector<ScanRoot>& roots) {
     std::vector<MediaKey> keys;
     std::unordered_set<std::string> seen;
 
@@ -978,6 +1028,11 @@ std::vector<MediaKey> LibraryIndex::collect_background_thumb_keys(const std::vec
         }
     }
     return keys;
+}
+
+std::vector<MediaKey> LibraryIndex::collect_background_thumb_keys(const std::vector<fs::path>& roots,
+                                                                  int max_depth) {
+    return collect_background_thumb_keys(wrap_scan_roots(roots, max_depth));
 }
 
 void LibraryIndex::clear_inspect_cache() {

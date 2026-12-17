@@ -198,6 +198,7 @@ ctx.select = Velg
 ctx.rename = Gi nytt navn (F2)
 ctx.add_to_folders = Legg til i mappelisten
 ctx.remove_from_list = Fjern fra listen
+ctx.scan_depth = Skannedybde
 folder.temp_badge = Midl.
 dialog.rename_title = Gi nytt navn
 dialog.rename_ok = Gi nytt navn
@@ -215,6 +216,7 @@ toast.checking_updates = Ser etter oppdateringer...
 toast.up_to_date = Du har nyeste versjon (v{0})
 toast.update_available = Oppdatering tilgjengelig: {0} — åpner nedlastingsside
 toast.update_failed = Kunne ikke se etter oppdateringer (frakoblet?)
+toast.scan_depth_set = Skannedybde for mappe: {0}
 
 month.0 = Januar
 month.1 = Februar
