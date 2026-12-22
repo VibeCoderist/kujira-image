@@ -31,6 +31,7 @@ namespace fs = std::filesystem;
 namespace {
 
 std::atomic<bool> g_device_debug{false};
+std::atomic<bool> g_video_debug{false};
 
 fs::path home_dir() {
     if (const char* h = std::getenv("HOME"); h && *h) {
@@ -814,21 +815,77 @@ bool extract_video_thumbnail(const fs::path& video_path,
     out_h = 0;
     out_rgba.clear();
 
+    const bool vdbg = g_video_debug.load(std::memory_order_relaxed);
     std::error_code ec;
-    if (!fs::is_regular_file(video_path, ec)) return false;
+    if (!fs::is_regular_file(video_path, ec)) {
+        if (vdbg) {
+            std::fprintf(stderr, "[video-debug] skip non-regular file: %s (ec=%s)\n",
+                         video_path.c_str(), ec.message().c_str());
+            std::fflush(stderr);
+        }
+        return false;
+    }
 
-    static const bool has_timeout = (std::system("command -v timeout >/dev/null 2>&1") == 0);
+    static const std::string snap_ffmpeg = []() -> std::string {
+        if (const char* snap = std::getenv("SNAP"); snap && *snap) {
+            std::error_code sec;
+            fs::path p = fs::path(snap) / "usr/bin/ffmpeg";
+            if (fs::is_regular_file(p, sec)) return p.string();
+        }
+        return {};
+    }();
+    // Actually execute `timeout 1 true` instead of `command -v timeout`: inside a strict
+    // Snap sandbox, `/usr/bin/timeout` exists on PATH but AppArmor denies executing it (rc=126).
+    static const bool has_timeout = (std::system("timeout 1 true >/dev/null 2>&1") == 0);
     static const bool has_ffmpegthumb = (std::system("command -v ffmpegthumbnailer >/dev/null 2>&1") == 0);
-    static const bool has_ffmpeg = (std::system("command -v ffmpeg >/dev/null 2>&1") == 0);
+    static const bool has_ffmpeg =
+        !snap_ffmpeg.empty() || (std::system("command -v ffmpeg >/dev/null 2>&1") == 0);
     static const bool has_totem = (std::system("command -v totem-video-thumbnailer >/dev/null 2>&1") == 0);
     static const bool has_mpv = (std::system("command -v mpv >/dev/null 2>&1") == 0);
+    static const std::string ffmpeg_bin = snap_ffmpeg.empty() ? std::string("ffmpeg") : snap_ffmpeg;
+
+    static std::atomic<bool> logged_env{false};
+    if (vdbg && !logged_env.exchange(true, std::memory_order_relaxed)) {
+        const char* snap_env = std::getenv("SNAP");
+        const char* path_env = std::getenv("PATH");
+        const char* tmp_env = std::getenv("TMPDIR");
+        std::fprintf(stderr,
+                     "[video-debug] env SNAP=%s TMPDIR=%s\n"
+                     "[video-debug] PATH=%s\n"
+                     "[video-debug] tools: timeout=%d ffmpegthumbnailer=%d ffmpeg=%d (%s) totem=%d mpv=%d\n",
+                     snap_env ? snap_env : "(unset)",
+                     tmp_env ? tmp_env : "(unset)",
+                     path_env ? path_env : "(unset)",
+                     has_timeout ? 1 : 0, has_ffmpegthumb ? 1 : 0, has_ffmpeg ? 1 : 0,
+                     ffmpeg_bin.c_str(), has_totem ? 1 : 0, has_mpv ? 1 : 0);
+        std::fflush(stderr);
+    }
 
     if (!has_ffmpegthumb && !has_ffmpeg && !has_totem && !has_mpv) {
+        if (vdbg) {
+            std::fprintf(stderr, "[video-debug] no thumbnailer tool available for %s\n",
+                         video_path.c_str());
+            std::fflush(stderr);
+        }
         return false;
     }
 
     auto wrap_to = [](const std::string& cmd) -> std::string {
         return has_timeout ? ("timeout 8 " + cmd) : cmd;
+    };
+
+    auto run_tool = [&](const std::string& label, const std::string& raw_cmd) -> bool {
+        if (!vdbg) {
+            return std::system((raw_cmd + " >/dev/null 2>&1").c_str()) == 0;
+        }
+        PipeResult pr = run_pipe_command_status(raw_cmd + " 2>&1");
+        std::fprintf(stderr, "[video-debug] %s rc=%d cmd=%s\n",
+                     label.c_str(), pr.exit_code, raw_cmd.c_str());
+        if (!pr.output.empty()) {
+            std::fprintf(stderr, "[video-debug] %s out: %s\n", label.c_str(), pr.output.c_str());
+        }
+        std::fflush(stderr);
+        return pr.exit_code == 0;
     };
 
     static std::atomic<uint64_t> seq{1};
@@ -837,9 +894,22 @@ bool extract_video_thumbnail(const fs::path& video_path,
         fs::temp_directory_path(ec) /
         ("kujira_vthumb_" + std::to_string(static_cast<unsigned long>(getpid())) + "_" +
          std::to_string(seq.fetch_add(1, std::memory_order_relaxed)));
-    if (ec) return false;
+    if (ec) {
+        if (vdbg) {
+            std::fprintf(stderr, "[video-debug] temp_directory_path failed: %s\n", ec.message().c_str());
+            std::fflush(stderr);
+        }
+        return false;
+    }
     fs::create_directories(tmp_dir, ec);
-    if (ec) return false;
+    if (ec) {
+        if (vdbg) {
+            std::fprintf(stderr, "[video-debug] create_directories(%s) failed: %s\n",
+                         tmp_dir.c_str(), ec.message().c_str());
+            std::fflush(stderr);
+        }
+        return false;
+    }
 
     struct CleanupDir {
         fs::path dir;
@@ -851,9 +921,25 @@ bool extract_video_thumbnail(const fs::path& video_path,
 
     auto decode_file = [&](const fs::path& img_path) -> bool {
         std::error_code iec;
-        if (!fs::is_regular_file(img_path, iec) || fs::file_size(img_path, iec) == 0) return false;
+        const bool exists = fs::is_regular_file(img_path, iec);
+        const uintmax_t fsz = exists ? fs::file_size(img_path, iec) : 0;
+        if (!exists || fsz == 0) {
+            if (vdbg) {
+                std::fprintf(stderr, "[video-debug] decode_file missing/empty: %s (exists=%d size=%llu)\n",
+                             img_path.c_str(), exists ? 1 : 0, static_cast<unsigned long long>(fsz));
+                std::fflush(stderr);
+            }
+            return false;
+        }
         SDL_Surface* raw = IMG_Load(img_path.c_str());
-        if (!raw) return false;
+        if (!raw) {
+            if (vdbg) {
+                std::fprintf(stderr, "[video-debug] IMG_Load(%s) failed: %s\n",
+                             img_path.c_str(), IMG_GetError());
+                std::fflush(stderr);
+            }
+            return false;
+        }
         SDL_Surface* conv = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
         SDL_FreeSurface(raw);
         if (!conv) return false;
@@ -869,6 +955,11 @@ bool extract_video_thumbnail(const fs::path& video_path,
                         row_bytes);
         }
         SDL_FreeSurface(conv);
+        if (vdbg) {
+            std::fprintf(stderr, "[video-debug] OK %s -> %dx%d (%llu bytes)\n",
+                         video_path.c_str(), out_w, out_h, static_cast<unsigned long long>(fsz));
+            std::fflush(stderr);
+        }
         return out_w > 0 && out_h > 0;
     };
 
@@ -880,28 +971,32 @@ bool extract_video_thumbnail(const fs::path& video_path,
 
     if (has_ffmpegthumb) {
         std::string cmd = wrap_to("ffmpegthumbnailer -i " + qin + " -o " + qjpg +
-                                  " -s " + std::to_string(dim) + " -q 8 >/dev/null 2>&1");
-        if (std::system(cmd.c_str()) == 0 && decode_file(out_jpg)) return true;
+                                  " -s " + std::to_string(dim) + " -q 8");
+        if (run_tool("ffmpegthumbnailer", cmd) && decode_file(out_jpg)) return true;
     }
 
     if (has_ffmpeg) {
+        const std::string qff = shell_quote(ffmpeg_bin);
+        const std::string loglvl = vdbg ? "warning" : "error";
         std::string vf = "scale='min(" + std::to_string(dim) + ",iw)':'min(" +
                          std::to_string(dim) + ",ih)':force_original_aspect_ratio=decrease";
-        std::string cmd1 = wrap_to("ffmpeg -nostdin -hide_banner -loglevel error -y -ss 1 -i " +
-                                   qin + " -frames:v 1 -vf " + shell_quote(vf) + " " + qjpg +
-                                   " >/dev/null 2>&1");
-        if (std::system(cmd1.c_str()) == 0 && decode_file(out_jpg)) return true;
+        std::string cmd1 = wrap_to(qff + " -nostdin -hide_banner -loglevel " + loglvl +
+                                   " -y -ss 1 -i " + qin +
+                                   " -an -sn -dn -frames:v 1 -update 1 -pix_fmt yuvj420p -vf " +
+                                   shell_quote(vf) + " " + qjpg);
+        if (run_tool("ffmpeg(-ss 1)", cmd1) && decode_file(out_jpg)) return true;
 
-        std::string cmd0 = wrap_to("ffmpeg -nostdin -hide_banner -loglevel error -y -ss 0 -i " +
-                                   qin + " -frames:v 1 -vf " + shell_quote(vf) + " " + qjpg +
-                                   " >/dev/null 2>&1");
-        if (std::system(cmd0.c_str()) == 0 && decode_file(out_jpg)) return true;
+        std::string cmd0 = wrap_to(qff + " -nostdin -hide_banner -loglevel " + loglvl +
+                                   " -y -ss 0 -i " + qin +
+                                   " -an -sn -dn -frames:v 1 -update 1 -pix_fmt yuvj420p -vf " +
+                                   shell_quote(vf) + " " + qjpg);
+        if (run_tool("ffmpeg(-ss 0)", cmd0) && decode_file(out_jpg)) return true;
     }
 
     if (has_totem) {
         std::string cmd = wrap_to("totem-video-thumbnailer -s " + std::to_string(dim) + " " +
-                                  qin + " " + qpng + " >/dev/null 2>&1");
-        if (std::system(cmd.c_str()) == 0 && decode_file(out_png)) return true;
+                                  qin + " " + qpng);
+        if (run_tool("totem", cmd) && decode_file(out_png)) return true;
     }
 
     if (has_mpv) {
@@ -910,8 +1005,8 @@ bool extract_video_thumbnail(const fs::path& video_path,
                 "mpv --no-config --no-audio --no-sub --no-terminal --really-quiet "
                 "--vo=image --vo-image-format=jpg --vo-image-outdir=" +
                 shell_quote(tmp_dir.string()) + " --frames=1 " +
-                (seek_1s ? "--start=1 " : "") + qin + " >/dev/null 2>&1");
-            if (std::system(cmd.c_str()) != 0) return false;
+                (seek_1s ? "--start=1 " : "") + qin);
+            if (!run_tool("mpv", cmd)) return false;
             std::error_code dec;
             for (const auto& entry : fs::directory_iterator(tmp_dir, dec)) {
                 if (!entry.is_regular_file(dec)) continue;
@@ -922,6 +1017,10 @@ bool extract_video_thumbnail(const fs::path& video_path,
         if (try_mpv(true) || try_mpv(false)) return true;
     }
 
+    if (vdbg) {
+        std::fprintf(stderr, "[video-debug] FAILED all tools for %s\n", video_path.c_str());
+        std::fflush(stderr);
+    }
     return false;
 }
 
@@ -1460,7 +1559,9 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
     prune_set(handled_usb_keys, cur_usb_keys);
     prune_map(usb_fail_counts, cur_usb_keys);
 
-    static const bool has_timeout = (std::system("command -v timeout >/dev/null 2>&1") == 0);
+    // Actually execute `timeout 1 true` instead of `command -v timeout`: inside a strict
+    // Snap sandbox, `/usr/bin/timeout` exists on PATH but AppArmor denies executing it (rc=126).
+    static const bool has_timeout = (std::system("timeout 1 true >/dev/null 2>&1") == 0);
     auto wrap_timeout = [](const std::string& cmd, int sec) -> std::string {
         return has_timeout ? ("timeout " + std::to_string(sec) + " " + cmd) : cmd;
     };
@@ -1657,6 +1758,10 @@ void automount_newly_connected_devices(std::vector<LsblkRow>& rows) {
 
 void set_device_debug_logging(bool enabled) {
     g_device_debug.store(enabled, std::memory_order_relaxed);
+}
+
+void set_video_debug_logging(bool enabled) {
+    g_video_debug.store(enabled, std::memory_order_relaxed);
 }
 
 std::vector<MediaDevice> detect_camera_devices() {

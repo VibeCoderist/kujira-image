@@ -2,7 +2,7 @@ name: kujira-image
 title: Kujira Image
 icon: snap/gui/kujira.png
 base: core24
-version: '0.3.8'
+version: '0.3.9'
 summary: Calm offline photo gallery, comic reader and photo studio
 description: |
   Kujira Image is a fast, calm, 100% offline photo gallery, .cbz comic reader and
@@ -10,7 +10,8 @@ description: |
 
   Features:
    - Frameless single-bar UI with Dark Ocean / Light Sea Mist themes
-   - Fast photo grid with date timelines, favorites, search and batch actions
+   - Fast photo & video grid with date timelines, favorites, search and batch actions
+   - Compact 64x64 file-manager mode with mouse rectangle selection (auto-enabled on large device imports)
    - Vertical, horizontal and manga (right-to-left) comic reading with resume
    - Non-destructive edit studio: auto-enhance, crop, straighten, presets, undo/redo
    - Camera, phone (MTP/PTP) and SD card import with date subfolders
@@ -99,3 +100,55 @@ parts:
       - -usr/share/fonts/truetype/dejavu/DejaVuSerif*.ttf
       - -usr/share/fonts/truetype/dejavu/DejaVuSansMono*.ttf
       - -usr/share/doc/fonts-dejavu-mono
+
+  # Lightweight BSD-2-Clause AV1 decoder (libdav1d7, ~600 KB) so modern AV1 .mp4/.webm
+  # video thumbnails work out of the box alongside H.264/HEVC/VP8/VP9.
+  dav1d:
+    plugin: nil
+    stage-packages:
+      - libdav1d7
+      - libdav1d-dev
+    prime:
+      - usr/lib/*/libdav1d.so.*
+      - usr/share/doc/libdav1d7/copyright
+
+  # Minimal LGPL-2.1+ thumbnail-only ffmpeg binary (~2 MB compressed) so video thumbnails
+  # work out of the box under strict confinement without pulling in 270+ host codec packages.
+  ffmpeg-thumb:
+    after: [dav1d]
+    plugin: nil
+    source: https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+    override-build: |
+      ARCH_LIBDIR="$CRAFT_STAGE/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR"
+      export PKG_CONFIG_PATH="$ARCH_LIBDIR/pkgconfig"
+      export PKG_CONFIG_SYSROOT_DIR="$CRAFT_STAGE"
+      "$CRAFT_PART_SRC/configure" \
+        --prefix=/usr \
+        --extra-cflags="-I$CRAFT_STAGE/usr/include" \
+        --extra-ldflags="-L$ARCH_LIBDIR -Wl,-rpath-link,$ARCH_LIBDIR" \
+        --enable-small \
+        --disable-everything \
+        --disable-doc \
+        --disable-network \
+        --disable-autodetect \
+        --disable-asm \
+        --disable-ffplay \
+        --disable-ffprobe \
+        --disable-avdevice \
+        --disable-postproc \
+        --disable-swresample \
+        --enable-zlib \
+        --enable-libdav1d \
+        --enable-protocol=file \
+        --enable-demuxer=mov,matroska,avi,mpegts,flv,ogg,asf,mjpeg \
+        --enable-decoder=libdav1d,h264,hevc,vp8,vp9,mpeg4,mjpeg,mpeg2video,mpeg1video,wmv3,wmv2,wmv1,vc1,theora,h263,msmpeg4v3,flv,png \
+        --enable-parser=av1,h264,hevc,vp8,vp9,mpeg4video,mjpeg,mpegvideo,vc1,h263 \
+        --enable-encoder=mjpeg \
+        --enable-muxer=image2,mjpeg \
+        --enable-filter=scale,format,null,copy,fps \
+        --enable-swscale
+      make -j"$(nproc)" ffmpeg
+      install -D -m 755 ffmpeg "$CRAFT_PART_INSTALL/usr/bin/ffmpeg"
+      strip --strip-unneeded "$CRAFT_PART_INSTALL/usr/bin/ffmpeg" || true
+      install -D -m 644 "$CRAFT_PART_SRC/COPYING.LGPLv2.1" \
+        "$CRAFT_PART_INSTALL/usr/share/doc/kujira-image/LICENSES/FFmpeg-LGPL-2.1.txt"

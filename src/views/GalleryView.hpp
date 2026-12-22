@@ -37,6 +37,7 @@ public:
     using FavoriteCallback = std::function<void(size_t index, const GalleryItem& item)>;
     using SelectionCallback = std::function<void(int selected_count)>;
     using QuickSelectCallback = std::function<void(size_t index, bool shift_range)>;
+    using EnsureSelectModeCallback = std::function<void()>;
     using ContextActionCallback =
         std::function<void(size_t index, const GalleryItem& item, GalleryContextAction action)>;
 
@@ -70,6 +71,12 @@ public:
     bool is_section_collapsed(const std::string& header) const;
     void clear_collapsed_sections();
     void invalidate_layout() noexcept { layout_dirty_ = true; }
+
+    // File-manager / compact 64x64 icon mode with mouse rectangle (marquee) selection
+    void set_file_manager_mode(bool enabled) noexcept;
+    bool file_manager_mode() const noexcept { return file_manager_mode_; }
+    bool is_marquee_selecting() const noexcept { return marquee_active_; }
+    void toggle_section_selection(size_t section_index);
 
     // Selection / Import & Gallery Multi-Select mode (reuses gallery grid with tick badges)
     void set_selection_mode(bool enabled, bool auto_select_new = true);
@@ -117,6 +124,9 @@ public:
     void set_on_toggle_favorite(FavoriteCallback cb) { on_toggle_favorite_ = std::move(cb); }
     void set_on_selection_changed(SelectionCallback cb) { on_selection_changed_ = std::move(cb); }
     void set_on_quick_select(QuickSelectCallback cb) { on_quick_select_ = std::move(cb); }
+    void set_on_ensure_select_mode(EnsureSelectModeCallback cb) {
+        on_ensure_select_mode_ = std::move(cb);
+    }
     void set_on_context_action(ContextActionCallback cb) { on_context_action_ = std::move(cb); }
 
     double scroll_y() const noexcept { return scroll_y_; }
@@ -124,7 +134,9 @@ public:
 
     bool handle_event(const SDL_Event& e, const Rect& viewport);
     bool update(double dt_seconds, const Rect& viewport);
-    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 0.5 || autoscroll_active_; }
+    bool is_animating() const noexcept {
+        return std::abs(scroll_vel_) > 0.5 || autoscroll_active_ || marquee_active_;
+    }
     bool is_autoscrolling() const noexcept { return autoscroll_active_; }
     void cancel_autoscroll() noexcept { autoscroll_active_ = false; }
     bool wants_hand_cursor() const noexcept;
@@ -164,8 +176,12 @@ private:
     const GridLayout& ensure_layout(const Rect& viewport) const;
     Rect item_card_rect(size_t idx, const GridLayout& gl, const Rect& viewport) const noexcept;
     Rect heart_rect_for_card(const Rect& card) const noexcept;
-    int hit_test_header(int mx, int my, const Rect& viewport) const;
+    Rect section_select_pill_rect(const Section& sec, const GridLayout& gl, const Rect& viewport) const noexcept;
+    int hit_test_header(int mx, int my, const Rect& viewport, bool* hit_select_pill = nullptr) const;
     int hit_test_item(int mx, int my, const Rect& viewport, bool* hit_heart = nullptr) const;
+    bool is_item_selectable(size_t idx) const noexcept;
+    void apply_marquee_selection(const Rect& viewport);
+    void cancel_marquee() noexcept;
     void clamp_scroll(const Rect& viewport);
     void open_context_menu(size_t item_idx, int mx, int my, const Rect& viewport);
 
@@ -189,6 +205,21 @@ private:
     enum class StreamSelectionPolicy { NewOnly, All, None };
     StreamSelectionPolicy stream_sel_policy_ = StreamSelectionPolicy::NewOnly;
     bool frameless_tiles_ = false;
+    bool file_manager_mode_ = false;
+
+    // File-manager rectangle (marquee) selection state (anchor stored in document Y for edge autoscroll)
+    enum class MarqueeMode { Replace, Add, Toggle };
+    bool marquee_armed_ = false;
+    bool marquee_active_ = false;
+    MarqueeMode marquee_mode_ = MarqueeMode::Replace;
+    int marquee_start_x_ = 0;
+    double marquee_start_doc_y_ = 0.0;
+    int marquee_cur_x_ = 0;
+    int marquee_cur_y_ = 0;
+    std::vector<bool> marquee_base_selected_;
+    int last_fm_click_index_ = -1;
+    bool last_fm_click_prev_sel_ = false;
+    uint32_t last_fm_click_ms_ = 0;
 
     mutable GridLayout cached_layout_{};
     mutable int cached_layout_w_ = -1;
@@ -229,7 +260,9 @@ private:
     int autoscroll_cur_x_ = 0;
     int autoscroll_cur_y_ = 0;
     int hovered_header_ = -1;
+    bool hover_header_select_ = false;
     int pressed_header_ = -1;
+    bool pressed_header_select_ = false;
     int hovered_index_ = -1;
     bool hover_heart_ = false;
     int pressed_index_ = -1;
@@ -248,6 +281,7 @@ private:
     FavoriteCallback on_toggle_favorite_;
     SelectionCallback on_selection_changed_;
     QuickSelectCallback on_quick_select_;
+    EnsureSelectModeCallback on_ensure_select_mode_;
     ContextActionCallback on_context_action_;
 };
 

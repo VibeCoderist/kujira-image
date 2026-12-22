@@ -47,7 +47,7 @@
       "url": "https://vibecoderist.github.io/kujira-image/",
       "downloadUrl": "https://github.com/VibeCoderist/kujira-image/releases/latest",
       "installUrl": "https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-setup.exe",
-      "softwareVersion": "0.3.8",
+      "softwareVersion": "0.3.9",
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Photo Gallery, Image Viewer, Comic Reader",
       "operatingSystem": ["Windows 10", "Windows 11", "Linux"],
@@ -149,7 +149,7 @@
 <main>
 
   <section class="hero">
-    <p class="eyebrow">v0.3.8 beta · Windows &amp; Linux · MIT Open Source</p>
+    <p class="eyebrow">v0.3.9 beta · Windows &amp; Linux · MIT Open Source</p>
     <h1>Kujira Image — a calm photo &amp; video gallery app.</h1>
     <p class="lede">
       Fast, completely offline image gallery software, video thumbnail browser,
@@ -158,9 +158,13 @@
     </p>
 
     <div class="downloads" id="downloads">
-      <a class="btn btn-primary" href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-setup.exe">
-        <span class="btn-title">Download for Windows</span>
-        <span class="btn-meta">64-bit · installer .exe</span>
+      <a class="btn btn-primary" href="https://apps.microsoft.com/detail/9nr7rrzt04gc">
+        <span class="btn-title">Get on Microsoft Store</span>
+        <span class="btn-meta">Windows 10 &amp; 11 · auto-updates</span>
+      </a>
+      <a class="btn" href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-setup.exe">
+        <span class="btn-title">Windows Installer</span>
+        <span class="btn-meta">64-bit · standalone .exe</span>
       </a>
       <a class="btn" href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.zip">
         <span class="btn-title">Download for Linux</span>
@@ -169,13 +173,13 @@
     </div>
 
     <p class="fineprint">
-      Per-user install — no admin rights, no account, no telemetry.
+      Signed Microsoft Store app or per-user standalone install — no admin rights, no account, no telemetry.
     </p>
     <p class="fineprint">
-      Prefer portable?
-      <a href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip">Windows .zip</a>
+      More downloads:
+      <a href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip">Windows portable .zip</a>
       · <a href="https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-linux-x86_64.tar.gz">Linux .tar.gz</a>
-      · <a href="#snap">Snap package</a>
+      · <a href="https://snapcraft.io/kujira-image">Snap Store</a>
       · <a href="https://github.com/VibeCoderist/kujira-image/releases">All releases &amp; source</a>
     </p>
   </section>
@@ -212,7 +216,7 @@
   <section class="highlights" id="features" aria-label="Key features of Kujira Image">
     <article class="card">
       <h2>Calm photo &amp; video gallery</h2>
-      <p>Smooth VSync scrolling, cached video thumbnails, Card / Line / Flat folder views, EXIF date timelines, favourites, live search, and batch copy or trash.</p>
+      <p>Smooth VSync scrolling, cached video thumbnails, Card / Line / Flat folder views, compact 64×64 file-manager mode with mouse rectangle selection, EXIF date timelines, favourites, live search, and batch copy, move, or trash.</p>
     </article>
     <article class="card">
       <h2>Comic &amp; <code>.cbz</code> reader</h2>
@@ -240,7 +244,7 @@
     </details>
     <details>
       <summary>How does camera, phone, and SD card import work?</summary>
-      <p>Plug in an SD card, digital camera, or smartphone after launching Kujira Image. On Windows it uses native WPD (MTP/PTP) and removable drives; on Linux it auto-mounts newly connected drives and MTP/PTP phones via udisks and GVFS without needing sudo, skips duplicates, and can sort imports into <code>YYYY-MM-DD</code> folders.</p>
+      <p>Plug in an SD card, digital camera, or smartphone after launching Kujira Image. On Windows it uses native WPD (MTP/PTP) and removable drives; on Linux it auto-mounts newly connected drives and MTP/PTP phones via udisks and GVFS without needing sudo, skips duplicates, automatically switches to compact 64×64 file-manager mode with rectangle drag-selection when over 200 items are selected, and can sort imports into <code>YYYY-MM-DD</code> folders.</p>
     </details>
     <details>
       <summary>Is Kujira Image really offline and free?</summary>
@@ -267,7 +271,7 @@
     <span aria-hidden="true">·</span>
     <a href="privacy.html">Privacy Policy</a>
     <span aria-hidden="true">·</span>
-    v0.3.8
+    v0.3.9
   </p>
   <p class="muted">Built with C++20 and SDL2. No trackers, no cookies, no CDNs on this page.</p>
 </footer>

@@ -217,6 +217,13 @@ toast.up_to_date = Vous êtes à jour (v{0})
 toast.update_available = Mise à jour disponible : {0} — ouverture du téléchargement
 toast.update_failed = Impossible de vérifier les mises à jour (hors ligne ?)
 toast.scan_depth_set = Profondeur de recherche : {0}
+btn.file_manager = Icônes
+menu.file_manager = Mode gestionnaire (64px)
+gallery.select_group = Sélect.
+gallery.deselect_group = Désél.
+toast.file_manager_on = Mode gestionnaire (64px) : glisser pour sélectionner
+toast.file_manager_off = Vue galerie standard
+toast.import_file_manager_auto = Plus de 200 sélectionnés — mode gestionnaire 64px activé (glisser pour sélectionner)
 
 month.0 = Janvier
 month.1 = Février

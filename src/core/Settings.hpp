@@ -37,6 +37,7 @@ struct Settings {
     int slideshow_interval_sec = 5; // 3, 5, or 8 seconds
     int window_width = 1280;
     int window_height = 840;
+    bool window_maximized = false;
     int active_root_index = -1; // -1 = All roots, >= 0 = specific indexed_dirs[i]
 
     // Populates indexed_dirs with platform defaults if empty.

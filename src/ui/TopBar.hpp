@@ -36,6 +36,7 @@ struct TopBarCallbacks {
     std::function<void()> on_toggle_expand_folders;
     std::function<void(int thumb_size)> on_thumb_size_changed;
     std::function<void()> on_toggle_theme;
+    std::function<void()> on_toggle_file_manager;
     std::function<void()> on_toggle_frameless_tiles;
     std::function<void()> on_toggle_remember_light_level;
     std::function<void(const std::string& lang_code)> on_select_language;
@@ -165,6 +166,11 @@ public:
                           size_t total);
     void set_select_count(int selected_count);
     void set_remember_light_level(bool remember) noexcept { remember_light_level_ = remember; }
+    void set_file_manager_mode(bool enabled) noexcept {
+        file_manager_mode_ = enabled;
+        btn_file_manager_.set_active(enabled);
+        if (menu_open_) rebuild_menu_rows();
+    }
     void set_frameless_tiles(bool frameless) noexcept {
         frameless_tiles_ = frameless;
         if (menu_open_) rebuild_menu_rows();
@@ -190,7 +196,9 @@ public:
     }
     bool has_root_context_menu() const noexcept { return dropdown_open_ && root_ctx_open_; }
     void close_dropdown() noexcept;
-    void clear_hover() noexcept { whale_hovered_ = false; }
+    void clear_hover() noexcept;
+    int middle_drag_gap() const noexcept { return title_rect_.w; }
+    bool is_compact() const noexcept { return compact_level_ > 0; }
 
     void layout(int window_w, FontManager& fonts);
     bool handle_event(const SDL_Event& e);
@@ -265,6 +273,7 @@ private:
     int slideshow_interval_sec_ = 5;
 
     int window_w_ = 1280;
+    int compact_level_ = 0;
     Rect whale_rect_{};
     bool whale_hovered_ = false;
     Rect title_rect_{};
@@ -277,6 +286,7 @@ private:
     Button btn_sort_;
     Button btn_sort_dir_;
     Button btn_expand_folders_;
+    Button btn_file_manager_;
     Button btn_strip_mode_;
     Slider slider_thumb_size_;
     Button btn_fullscreen_;
@@ -386,6 +396,7 @@ private:
     bool lang_submenu_open_ = false;
     bool reader_submenu_open_ = false;
     bool remember_light_level_ = false;
+    bool file_manager_mode_ = false;
     bool frameless_tiles_ = false;
     bool manga_rtl_ = false;
     bool reverse_scroll_ = false;

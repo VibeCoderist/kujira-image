@@ -29,6 +29,21 @@ int32_t epoch_to_month_key(int64_t epoch) noexcept {
     return (tm_val.tm_year + 1900) * 12 + tm_val.tm_mon;
 }
 
+std::string format_short_ymd(int64_t epoch) {
+    if (epoch <= 0) return {};
+    std::time_t t = static_cast<std::time_t>(epoch);
+    std::tm tm_val{};
+#ifdef _WIN32
+    if (localtime_s(&tm_val, &t) != 0) return {};
+#else
+    if (localtime_r(&t, &tm_val) == nullptr) return {};
+#endif
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d",
+                  tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday);
+    return std::string(buf);
+}
+
 } // namespace
 
 GalleryView::GalleryView() {
@@ -55,6 +70,7 @@ void GalleryView::set_items(std::vector<GalleryItem> items, bool reset_scroll) {
     pressed_index_ = -1;
     pressed_heart_ = false;
     last_selected_index_ = -1;
+    cancel_marquee();
     close_context_menu();
     if (reset_scroll) {
         scroll_y_ = 0.0;
@@ -150,9 +166,137 @@ void GalleryView::clear_collapsed_sections() {
     }
 }
 
+void GalleryView::set_file_manager_mode(bool enabled) noexcept {
+    if (file_manager_mode_ == enabled) return;
+    file_manager_mode_ = enabled;
+    cancel_marquee();
+    mouse_drag_armed_ = false;
+    mouse_dragging_ = false;
+    hovered_index_ = -1;
+    hovered_header_ = -1;
+    hover_header_select_ = false;
+    hover_heart_ = false;
+    pressed_index_ = -1;
+    pressed_header_ = -1;
+    pressed_header_select_ = false;
+    pressed_heart_ = false;
+    last_fm_click_index_ = -1;
+    close_context_menu();
+    layout_dirty_ = true;
+}
+
+bool GalleryView::is_item_selectable(size_t idx) const noexcept {
+    if (idx >= items_.size()) return false;
+    if (!is_media_kind(items_[idx].kind)) return false;
+    if (!items_[idx].previews.empty() && items_[idx].previews[0].is_archive_member()) return false;
+    return true;
+}
+
+void GalleryView::cancel_marquee() noexcept {
+    marquee_armed_ = false;
+    marquee_active_ = false;
+    marquee_base_selected_.clear();
+}
+
+void GalleryView::toggle_section_selection(size_t section_index) {
+    if (!selection_mode_ || section_index >= cached_layout_.sections.size()) return;
+    const auto& sec = cached_layout_.sections[section_index];
+    if (selected_.size() != items_.size()) selected_.resize(items_.size(), false);
+
+    bool any_selectable = false;
+    bool all_selected = true;
+    const size_t end = std::min(items_.size(), sec.start_index + sec.count);
+    for (size_t i = sec.start_index; i < end; ++i) {
+        if (!is_item_selectable(i)) continue;
+        any_selectable = true;
+        if (!selected_[i]) {
+            all_selected = false;
+            break;
+        }
+    }
+    if (!any_selectable) return;
+
+    const bool target = !all_selected;
+    for (size_t i = sec.start_index; i < end; ++i) {
+        if (is_item_selectable(i)) {
+            selected_[i] = target;
+        }
+    }
+    stream_sel_policy_ = StreamSelectionPolicy::None;
+    if (on_selection_changed_) on_selection_changed_(selected_count());
+}
+
+void GalleryView::apply_marquee_selection(const Rect& viewport) {
+    if (!marquee_active_ || !selection_mode_) return;
+    const GridLayout& gl = ensure_layout(viewport);
+    if (selected_.size() != items_.size()) selected_.resize(items_.size(), false);
+    if (marquee_base_selected_.size() != items_.size()) {
+        marquee_base_selected_.assign(items_.size(), false);
+    }
+
+    const double cur_doc_y = static_cast<double>(marquee_cur_y_ - viewport.y) + scroll_y_;
+    const int rx0 = std::min(marquee_start_x_, marquee_cur_x_);
+    const int rx1 = std::max(marquee_start_x_, marquee_cur_x_);
+    const double ry0 = std::min(marquee_start_doc_y_, cur_doc_y);
+    const double ry1 = std::max(marquee_start_doc_y_, cur_doc_y);
+
+    if (marquee_mode_ == MarqueeMode::Replace) {
+        std::fill(selected_.begin(), selected_.end(), false);
+    } else {
+        selected_ = marquee_base_selected_;
+    }
+
+    const int col_step = gl.cell_w + gl.gap;
+    const int row_step = gl.cell_h + gl.gap;
+    const int grid_left = viewport.x + gl.pad_x;
+
+    int c0 = std::max(0, static_cast<int>(std::floor(static_cast<double>(rx0 - grid_left) / col_step)));
+    int c1 = std::min(gl.cols - 1,
+                      static_cast<int>(std::floor(static_cast<double>(rx1 - grid_left) / col_step)));
+
+    if (rx1 >= grid_left && c0 <= c1) {
+        for (const auto& sec : gl.sections) {
+            if (sec.collapsed || sec.rows <= 0) continue;
+            const double sec_top = static_cast<double>(sec.y_grid);
+            const double sec_bot = sec_top + static_cast<double>(sec.rows * row_step - gl.gap);
+            if (ry1 < sec_top || ry0 > sec_bot) continue;
+
+            int r0 = std::max(0, static_cast<int>(std::floor((ry0 - sec_top) / row_step)));
+            int r1 = std::min(sec.rows - 1,
+                              static_cast<int>(std::floor((ry1 - sec_top) / row_step)));
+            for (int r = r0; r <= r1; ++r) {
+                const double cell_y0 = sec_top + static_cast<double>(r * row_step);
+                const double cell_y1 = cell_y0 + static_cast<double>(gl.cell_h);
+                if (ry1 < cell_y0 || ry0 > cell_y1) continue;
+
+                for (int c = c0; c <= c1; ++c) {
+                    const int cell_x0 = grid_left + c * col_step;
+                    const int cell_x1 = cell_x0 + gl.cell_w;
+                    if (rx1 < cell_x0 || rx0 > cell_x1) continue;
+
+                    const size_t local = static_cast<size_t>(r) * gl.cols + static_cast<size_t>(c);
+                    if (local >= sec.count) break;
+                    const size_t idx = sec.start_index + local;
+                    if (!is_item_selectable(idx)) continue;
+
+                    if (marquee_mode_ == MarqueeMode::Toggle) {
+                        selected_[idx] = !marquee_base_selected_[idx];
+                    } else {
+                        selected_[idx] = true;
+                    }
+                    last_selected_index_ = static_cast<int>(idx);
+                }
+            }
+        }
+    }
+
+    if (on_selection_changed_) on_selection_changed_(selected_count());
+}
+
 void GalleryView::set_selection_mode(bool enabled, bool auto_select_new) {
     selection_mode_ = enabled;
     last_selected_index_ = -1;
+    if (!enabled) cancel_marquee();
     close_context_menu();
     stream_sel_policy_ = auto_select_new ? StreamSelectionPolicy::NewOnly : StreamSelectionPolicy::None;
     if (selection_mode_) {
@@ -236,17 +380,30 @@ const GalleryView::GridLayout& GalleryView::ensure_layout(const Rect& viewport) 
     }
 
     GridLayout gl;
-    if (frameless_tiles_) {
+    if (file_manager_mode_) {
         gl.gap = 6;
-        gl.pad_x = 10;
+        gl.pad_x = 12;
         gl.pad_y = 10;
-        gl.caption_h = 24;
+        gl.header_h = 30;
+        gl.media_h = 70;   // 64x64 compact icon + 3px vertical breathing room
+        gl.caption_h = 18; // Compact 1-line truncated filename
+        gl.cell_h = gl.media_h + gl.caption_h;
+        int usable_w = std::max(84, viewport.w - gl.pad_x * 2 - gl.scrollbar_w);
+        gl.cols = std::max(1, (usable_w + gl.gap) / (86 + gl.gap));
+        gl.cell_w = std::clamp((usable_w - (gl.cols - 1) * gl.gap) / gl.cols, 76, 108);
+    } else {
+        if (frameless_tiles_) {
+            gl.gap = 6;
+            gl.pad_x = 10;
+            gl.pad_y = 10;
+            gl.caption_h = 24;
+        }
+        int usable_w = std::max(120, viewport.w - gl.pad_x * 2 - gl.scrollbar_w);
+        gl.cols = std::max(1, (usable_w + gl.gap) / (tile_size_ + gl.gap));
+        gl.cell_w = std::max(90, (usable_w - (gl.cols - 1) * gl.gap) / gl.cols);
+        gl.media_h = static_cast<int>(std::lround(gl.cell_w * 0.82));
+        gl.cell_h = gl.media_h + gl.caption_h;
     }
-    int usable_w = std::max(120, viewport.w - gl.pad_x * 2 - gl.scrollbar_w);
-    gl.cols = std::max(1, (usable_w + gl.gap) / (tile_size_ + gl.gap));
-    gl.cell_w = std::max(90, (usable_w - (gl.cols - 1) * gl.gap) / gl.cols);
-    gl.media_h = static_cast<int>(std::lround(gl.cell_w * 0.82));
-    gl.cell_h = gl.media_h + gl.caption_h;
 
     if (items_.empty()) {
         gl.content_h = gl.pad_y * 2;
@@ -411,7 +568,18 @@ void GalleryView::clamp_scroll(const Rect& viewport) {
     scroll_y_ = std::clamp(scroll_y_, 0.0, max_y);
 }
 
-int GalleryView::hit_test_header(int mx, int my, const Rect& viewport) const {
+Rect GalleryView::section_select_pill_rect(const Section& sec,
+                                           const GridLayout& gl,
+                                           const Rect& viewport) const noexcept {
+    const int pill_w = 88;
+    const int pill_h = 22;
+    const int bar_right = viewport.x + viewport.w - gl.scrollbar_w - gl.pad_x;
+    const int hy = viewport.y + sec.y_header - static_cast<int>(std::lround(scroll_y_));
+    return Rect{bar_right - pill_w, hy + (gl.header_h - pill_h) / 2, pill_w, pill_h};
+}
+
+int GalleryView::hit_test_header(int mx, int my, const Rect& viewport, bool* hit_select_pill) const {
+    if (hit_select_pill) *hit_select_pill = false;
     if (!viewport.contains(mx, my) || items_.empty()) return -1;
     const GridLayout& gl = ensure_layout(viewport);
     if (mx < viewport.x + gl.pad_x || mx >= viewport.x + viewport.w - gl.scrollbar_w - gl.pad_x) {
@@ -422,6 +590,12 @@ int GalleryView::hit_test_header(int mx, int my, const Rect& viewport) const {
         const auto& sec = gl.sections[i];
         if (sec.header.empty()) continue;
         if (doc_y >= sec.y_header && doc_y < sec.y_header + gl.header_h) {
+            if (hit_select_pill && selection_mode_) {
+                Rect pill = section_select_pill_rect(sec, gl, viewport);
+                if (pill.contains(mx, my)) {
+                    *hit_select_pill = true;
+                }
+            }
             return static_cast<int>(i);
         }
     }
@@ -607,12 +781,22 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         int idx = hit_test_item(e.button.x, e.button.y, viewport, nullptr);
         if (idx >= 0) {
             autoscroll_active_ = false;
+            cancel_marquee();
             mouse_drag_armed_ = false;
             mouse_dragging_ = false;
             hovered_index_ = idx;
             open_context_menu(static_cast<size_t>(idx), e.button.x, e.button.y, viewport);
             return true;
         }
+    }
+
+    if (marquee_active_ && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) {
+        if (marquee_base_selected_.size() == items_.size()) {
+            selected_ = marquee_base_selected_;
+            if (on_selection_changed_) on_selection_changed_(selected_count());
+        }
+        cancel_marquee();
+        return true;
     }
 
     if (autoscroll_active_) {
@@ -660,6 +844,9 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
                                   : static_cast<double>(e.wheel.y);
         if (std::abs(raw_wy) < 1e-6) return true;
         if (platform::is_ctrl_pressed()) {
+            if (file_manager_mode_) {
+                return true; // Fixed 64x64 compact icon size in file-manager mode
+            }
             int mx = 0, my = 0;
             SDL_GetMouseState(&mx, &my);
             const double wy = reverse_zoom_ ? -raw_wy : raw_wy;
@@ -682,9 +869,11 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
     auto clear_pointer_highlights = [this]() {
         hovered_index_ = -1;
         hovered_header_ = -1;
+        hover_header_select_ = false;
         hover_heart_ = false;
         pressed_index_ = -1;
         pressed_header_ = -1;
+        pressed_header_select_ = false;
         pressed_heart_ = false;
     };
 
@@ -831,11 +1020,39 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         if (pinch_blocked ||
             (e.motion.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse)) {
             hovered_header_ = -1;
+            hover_header_select_ = false;
             hovered_index_ = -1;
             hover_heart_ = false;
+            cancel_marquee();
             mouse_drag_armed_ = false;
             mouse_dragging_ = false;
             return false;
+        }
+        if (marquee_armed_) {
+            const int start_screen_y =
+                viewport.y + static_cast<int>(std::lround(marquee_start_doc_y_ - scroll_y_));
+            const int dx = e.motion.x - marquee_start_x_;
+            const int dy = e.motion.y - start_screen_y;
+            if (!marquee_active_ && (dx * dx + dy * dy) > 25) {
+                marquee_active_ = true;
+                clear_pointer_highlights();
+                if (!selection_mode_ && on_ensure_select_mode_) {
+                    on_ensure_select_mode_();
+                }
+                if (selected_.size() != items_.size()) {
+                    selected_.assign(items_.size(), false);
+                }
+                marquee_base_selected_ = selected_;
+                if (marquee_mode_ == MarqueeMode::Replace) {
+                    stream_sel_policy_ = StreamSelectionPolicy::None;
+                }
+            }
+            if (marquee_active_) {
+                marquee_cur_x_ = e.motion.x;
+                marquee_cur_y_ = e.motion.y;
+                apply_marquee_selection(viewport);
+                return true;
+            }
         }
         if (mouse_drag_armed_) {
             if (!mouse_dragging_ && std::abs(e.motion.y - mouse_drag_start_y_) > 10) {
@@ -864,7 +1081,9 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
                 return true;
             }
         }
-        hovered_header_ = hit_test_header(e.motion.x, e.motion.y, viewport);
+        bool hsel = false;
+        hovered_header_ = hit_test_header(e.motion.x, e.motion.y, viewport, &hsel);
+        hover_header_select_ = hsel;
         bool hh = false;
         hovered_index_ = (hovered_header_ >= 0)
                              ? -1
@@ -878,25 +1097,47 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
             (e.button.which == SDL_TOUCH_MOUSEID &&
              (touch_tracker_.active_count() >= 2 || touch_dragging_))) {
             clear_pointer_highlights();
+            cancel_marquee();
             mouse_drag_armed_ = false;
             mouse_dragging_ = false;
             return true;
         }
-        if (viewport.contains(e.button.x, e.button.y) &&
-            !(e.button.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse)) {
-            mouse_drag_armed_ = true;
-            mouse_dragging_ = false;
-            mouse_drag_start_y_ = e.button.y;
-            mouse_drag_last_y_ = e.button.y;
-            mouse_vel_ema_ = 0.0;
-            mouse_last_ms_ = SDL_GetTicks();
-            scroll_vel_ = 0.0;
-            touch_coasting_ = false;
-        }
-        int hdr = hit_test_header(e.button.x, e.button.y, viewport);
+        bool hsel = false;
+        int hdr = hit_test_header(e.button.x, e.button.y, viewport, &hsel);
         if (hdr >= 0) {
             pressed_header_ = hdr;
+            pressed_header_select_ = hsel;
             return true;
+        }
+        if (viewport.contains(e.button.x, e.button.y) &&
+            !(e.button.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse)) {
+            if (file_manager_mode_) {
+                marquee_armed_ = true;
+                marquee_active_ = false;
+                marquee_start_x_ = e.button.x;
+                marquee_start_doc_y_ = static_cast<double>(e.button.y - viewport.y) + scroll_y_;
+                marquee_cur_x_ = e.button.x;
+                marquee_cur_y_ = e.button.y;
+                const SDL_Keymod mods = SDL_GetModState();
+                if (platform::is_ctrl_pressed()) {
+                    marquee_mode_ = MarqueeMode::Toggle;
+                } else if ((mods & KMOD_SHIFT) != 0) {
+                    marquee_mode_ = MarqueeMode::Add;
+                } else {
+                    marquee_mode_ = MarqueeMode::Replace;
+                }
+                scroll_vel_ = 0.0;
+                touch_coasting_ = false;
+            } else {
+                mouse_drag_armed_ = true;
+                mouse_dragging_ = false;
+                mouse_drag_start_y_ = e.button.y;
+                mouse_drag_last_y_ = e.button.y;
+                mouse_vel_ema_ = 0.0;
+                mouse_last_ms_ = SDL_GetTicks();
+                scroll_vel_ = 0.0;
+                touch_coasting_ = false;
+            }
         }
         bool hh = false;
         int idx = hit_test_item(e.button.x, e.button.y, viewport, &hh);
@@ -905,14 +1146,24 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
             pressed_heart_ = hh;
             return true;
         }
+        if (file_manager_mode_ && marquee_armed_) {
+            return true;
+        }
     }
 
     if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+        const bool was_marquee = marquee_active_;
         const bool was_mouse_drag = mouse_dragging_;
+        cancel_marquee();
         mouse_drag_armed_ = false;
         mouse_dragging_ = false;
         if (pinch_blocked) {
             clear_pointer_highlights();
+            return true;
+        }
+        if (was_marquee) {
+            clear_pointer_highlights();
+            if (on_selection_changed_) on_selection_changed_(selected_count());
             return true;
         }
         if (was_mouse_drag) {
@@ -929,13 +1180,20 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
             return true;
         }
         if (pressed_header_ >= 0) {
-            int hdr = hit_test_header(e.button.x, e.button.y, viewport);
+            bool hsel = false;
+            int hdr = hit_test_header(e.button.x, e.button.y, viewport, &hsel);
             int was_hdr = pressed_header_;
+            bool was_sel = pressed_header_select_;
             pressed_header_ = -1;
+            pressed_header_select_ = false;
             if (hdr >= 0 && hdr == was_hdr &&
                 static_cast<size_t>(hdr) < gl.sections.size()) {
-                toggle_section_collapsed(gl.sections[static_cast<size_t>(hdr)].header);
-                clamp_scroll(viewport);
+                if (was_sel && hsel && selection_mode_) {
+                    toggle_section_selection(static_cast<size_t>(hdr));
+                } else {
+                    toggle_section_collapsed(gl.sections[static_cast<size_t>(hdr)].header);
+                    clamp_scroll(viewport);
+                }
                 return true;
             }
             return true;
@@ -951,13 +1209,29 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
             const SDL_Keymod mods = SDL_GetModState();
             const bool shift_held = (mods & KMOD_SHIFT) != 0;
             const bool ctrl_held = platform::is_ctrl_pressed();
-            const bool selectable_media =
-                is_media_kind(items_[ui].kind) &&
-                !(!items_[ui].previews.empty() && items_[ui].previews[0].is_archive_member());
+            const bool selectable_media = is_item_selectable(ui);
             if (selection_mode_) {
-                if (shift_held && last_selected_index_ >= 0) {
+                const uint32_t click_ms = SDL_GetTicks();
+                const bool is_double_click =
+                    file_manager_mode_ && !shift_held && !ctrl_held &&
+                    (e.button.clicks >= 2 ||
+                     (last_fm_click_index_ == idx && last_fm_click_ms_ != 0 &&
+                      (click_ms - last_fm_click_ms_) <= 420));
+                if (is_double_click && on_activate_) {
+                    if (last_fm_click_index_ == idx && ui < selected_.size()) {
+                        selected_[ui] = last_fm_click_prev_sel_;
+                        if (on_selection_changed_) on_selection_changed_(selected_count());
+                    }
+                    last_fm_click_index_ = -1;
+                    last_fm_click_ms_ = 0;
+                    on_activate_(ui, items_[ui]);
+                } else if (shift_held && last_selected_index_ >= 0) {
+                    last_fm_click_index_ = -1;
                     select_range_to(ui);
                 } else {
+                    last_fm_click_index_ = idx;
+                    last_fm_click_prev_sel_ = (ui < selected_.size()) ? selected_[ui] : false;
+                    last_fm_click_ms_ = click_ms;
                     toggle_selection(ui);
                 }
             } else if ((ctrl_held || shift_held) && selectable_media && on_quick_select_) {
@@ -1031,7 +1305,29 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 bool GalleryView::update(double dt_seconds, const Rect& viewport) {
     bool animating = false;
     double auto_vel = 0.0;
-    if (autoscroll_active_) {
+    if (marquee_active_) {
+        constexpr int kEdgeZone = 44;
+        const int top_limit = viewport.y + kEdgeZone;
+        const int bot_limit = viewport.y + viewport.h - kEdgeZone;
+        double edge_vel = 0.0;
+        if (marquee_cur_y_ < top_limit) {
+            const double depth = static_cast<double>(top_limit - marquee_cur_y_);
+            edge_vel = -std::min(1500.0, 220.0 + depth * 12.0);
+        } else if (marquee_cur_y_ > bot_limit) {
+            const double depth = static_cast<double>(marquee_cur_y_ - bot_limit);
+            edge_vel = std::min(1500.0, 220.0 + depth * 12.0);
+        }
+        if (std::abs(edge_vel) > 1.0) {
+            const double prev_y = scroll_y_;
+            scroll_y_ += edge_vel * dt_seconds;
+            clamp_scroll(viewport);
+            if (scroll_y_ != prev_y) {
+                auto_vel = edge_vel;
+                apply_marquee_selection(viewport);
+                animating = true;
+            }
+        }
+    } else if (autoscroll_active_) {
         constexpr double kDeadzone = 16.0;
         const double dy = static_cast<double>(autoscroll_cur_y_ - autoscroll_origin_y_);
         const double abs_dy = std::abs(dy);
@@ -1244,7 +1540,43 @@ void GalleryView::render(SDL_Renderer* r,
                                   15, hhov ? theme.accent : theme.text);
 
                 int line_x = bar_x + 22 + hw + 14;
-                int line_w = (bar_x + bar_w) - line_x;
+                int line_right = bar_x + bar_w;
+                if (selection_mode_) {
+                    Rect sp = section_select_pill_rect(sec, gl, viewport);
+                    line_right = sp.x - 10;
+
+                    bool any_sel_item = false;
+                    bool all_sel = true;
+                    const size_t sec_end = std::min(items_.size(), sec.start_index + sec.count);
+                    for (size_t k = sec.start_index; k < sec_end; ++k) {
+                        if (!is_item_selectable(k)) continue;
+                        any_sel_item = true;
+                        if (k >= selected_.size() || !selected_[k]) {
+                            all_sel = false;
+                            break;
+                        }
+                    }
+                    if (any_sel_item) {
+                        const bool pill_hov = hhov && hover_header_select_;
+                        Color pbg = all_sel
+                                        ? theme.accent.with_alpha(pill_hov ? 235 : 200)
+                                        : (pill_hov ? theme.button_hover : theme.button_bg);
+                        Color pfg = all_sel ? theme.text_on_accent : theme.text_muted;
+                        ui_draw::fill_rounded_rect(r, sp, 6, pbg);
+                        ui_draw::draw_rounded_rect(r, sp, 6,
+                                                   (all_sel || pill_hov) ? theme.accent : theme.card_border);
+                        std::string plabel = all_sel
+                                                 ? tr("gallery.deselect_group", "Deselect")
+                                                 : tr("gallery.select_group", "Select");
+                        int pw = 0, ph = 0;
+                        fonts.measure(plabel, 12, pw, ph);
+                        fonts.draw_text_ellipsized(r, plabel,
+                                                   sp.x + std::max(6, (sp.w - pw) / 2),
+                                                   sp.y + (sp.h - ph) / 2,
+                                                   sp.w - 10, 12, pfg);
+                    }
+                }
+                int line_w = line_right - line_x;
                 if (line_w > 20) {
                     SDL_FRect hline{static_cast<float>(line_x),
                                     hyf + static_cast<float>(gl.header_h) * 0.5f - 1.0f,
@@ -1303,8 +1635,22 @@ void GalleryView::render(SDL_Renderer* r,
                 const bool is_selected = (selection_mode_ && idx < selected_.size() && selected_[idx]);
 
                 Rect card{x, y, gl.cell_w, gl.cell_h};
-                const bool frameless_img = (frameless_tiles_ && is_media_kind(item.kind));
-                if (!frameless_img) {
+                const bool compact_fm = file_manager_mode_;
+                const bool frameless_img = (!compact_fm && frameless_tiles_ && is_media_kind(item.kind));
+                if (compact_fm) {
+                    const bool dark_theme = (theme.bg.r < 128);
+                    if (is_selected) {
+                        ui_draw::fill_rounded_rect_f(
+                            r, static_cast<float>(x), static_cast<float>(yf),
+                            static_cast<float>(gl.cell_w), static_cast<float>(gl.cell_h), 7,
+                            theme.accent.with_alpha(dark_theme ? 62 : 44));
+                    } else if (is_hover) {
+                        ui_draw::fill_rounded_rect_f(
+                            r, static_cast<float>(x), static_cast<float>(yf),
+                            static_cast<float>(gl.cell_w), static_cast<float>(gl.cell_h), 7,
+                            theme.card_hover);
+                    }
+                } else if (!frameless_img) {
                     ui_draw::fill_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
                                                  static_cast<float>(gl.cell_w),
                                                  static_cast<float>(gl.cell_h),
@@ -1313,7 +1659,10 @@ void GalleryView::render(SDL_Renderer* r,
                 }
 
                 const int inset = frameless_img ? 0 : (frameless_tiles_ ? 3 : 6);
-                Rect media_box{x + inset, y + inset, gl.cell_w - inset * 2, gl.media_h - inset};
+                Rect media_box = compact_fm
+                                     ? Rect{x + (gl.cell_w - 64) / 2, y + 4, 64, 64}
+                                     : Rect{x + inset, y + inset, gl.cell_w - inset * 2,
+                                            gl.media_h - inset};
 
                 if (is_media_kind(item.kind)) {
                     ThumbTexture tex{};
@@ -1362,26 +1711,34 @@ void GalleryView::render(SDL_Renderer* r,
 
                     // Video play badge pill (bottom-right) so videos stand out cleanly among photos
                     if (item.kind == ItemKind::Video) {
-                        std::string vtag = path_to_utf8(item.path.extension());
-                        if (!vtag.empty() && vtag[0] == '.') vtag.erase(0, 1);
-                        for (char& ch : vtag) {
-                            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-                        }
-                        if (vtag.empty() || vtag.size() > 5) vtag = "VID";
-
-                        int vtw = 0, vth = 0;
-                        fonts.measure(vtag, 11, vtw, vth);
-                        const int bh = 21;
-                        const int bw = 18 + vtw + 10;
-                        Rect vbadge{img_bounds.x + img_bounds.w - bw - 6,
-                                    img_bounds.y + img_bounds.h - bh - 6, bw, bh};
-                        if (vbadge.x >= img_bounds.x + 2 && vbadge.y >= img_bounds.y + 2) {
-                            ui_draw::fill_rounded_rect(r, vbadge, 6, theme.badge_bg.with_alpha(215));
+                        if (compact_fm) {
+                            Rect vdot{media_box.x + media_box.w - 18,
+                                      media_box.y + media_box.h - 18, 16, 16};
+                            ui_draw::fill_rounded_rect(r, vdot, 8, theme.badge_bg.with_alpha(225));
                             vector_icons::draw(r, IconKind::Play,
-                                               Rect{vbadge.x + 6, vbadge.y + 4, 12, 12},
-                                               theme.accent);
-                            fonts.draw_text(r, vtag, vbadge.x + 21, vbadge.y + (bh - vth) / 2,
-                                            11, theme.badge_text);
+                                               Rect{vdot.x + 3, vdot.y + 3, 10, 10}, theme.accent);
+                        } else {
+                            std::string vtag = path_to_utf8(item.path.extension());
+                            if (!vtag.empty() && vtag[0] == '.') vtag.erase(0, 1);
+                            for (char& ch : vtag) {
+                                ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                            }
+                            if (vtag.empty() || vtag.size() > 5) vtag = "VID";
+
+                            int vtw = 0, vth = 0;
+                            fonts.measure(vtag, 11, vtw, vth);
+                            const int bh = 21;
+                            const int bw = 18 + vtw + 10;
+                            Rect vbadge{img_bounds.x + img_bounds.w - bw - 6,
+                                        img_bounds.y + img_bounds.h - bh - 6, bw, bh};
+                            if (vbadge.x >= img_bounds.x + 2 && vbadge.y >= img_bounds.y + 2) {
+                                ui_draw::fill_rounded_rect(r, vbadge, 6, theme.badge_bg.with_alpha(215));
+                                vector_icons::draw(r, IconKind::Play,
+                                                   Rect{vbadge.x + 6, vbadge.y + 4, 12, 12},
+                                                   theme.accent);
+                                fonts.draw_text(r, vtag, vbadge.x + 21, vbadge.y + (bh - vth) / 2,
+                                                11, theme.badge_text);
+                            }
                         }
                     }
 
@@ -1397,30 +1754,47 @@ void GalleryView::render(SDL_Renderer* r,
 
                     // Selection / Import tick overlay
                     if (selection_mode_) {
-                        Rect chk{frameless_img ? (img_bounds.x + 6) : (x + 12),
-                                 frameless_img ? (img_bounds.y + 6) : (y + 12), 24, 24};
-                        if (is_selected) {
-                            ui_draw::fill_rounded_rect(r, chk, 6, theme.accent);
-                            vector_icons::draw(r, IconKind::Save,
-                                               Rect{chk.x + 4, chk.y + 4, 16, 16},
-                                               theme.text_on_accent);
+                        if (compact_fm) {
+                            Rect chk{x + 4, y + 4, 16, 16};
+                            if (is_selected) {
+                                ui_draw::fill_rounded_rect(r, chk, 4, theme.accent);
+                                vector_icons::draw(r, IconKind::Save,
+                                                   Rect{chk.x + 2, chk.y + 2, 12, 12},
+                                                   theme.text_on_accent);
+                            } else if (is_hover) {
+                                ui_draw::fill_rounded_rect(r, chk, 4, theme.badge_bg.with_alpha(210));
+                                ui_draw::draw_rounded_rect(r, chk, 4, theme.accent);
+                            }
+                            if (item.already_imported) {
+                                Rect dot{x + gl.cell_w - 14, y + 5, 9, 9};
+                                ui_draw::fill_rounded_rect(r, dot, 4, theme.text_muted.with_alpha(190));
+                            }
                         } else {
-                            ui_draw::fill_rounded_rect(r, chk, 6, theme.badge_bg);
-                            ui_draw::draw_rounded_rect(r, chk, 6,
-                                                       is_hover ? theme.accent : theme.badge_text);
-                        }
+                            Rect chk{frameless_img ? (img_bounds.x + 6) : (x + 12),
+                                     frameless_img ? (img_bounds.y + 6) : (y + 12), 24, 24};
+                            if (is_selected) {
+                                ui_draw::fill_rounded_rect(r, chk, 6, theme.accent);
+                                vector_icons::draw(r, IconKind::Save,
+                                                   Rect{chk.x + 4, chk.y + 4, 16, 16},
+                                                   theme.text_on_accent);
+                            } else {
+                                ui_draw::fill_rounded_rect(r, chk, 6, theme.badge_bg);
+                                ui_draw::draw_rounded_rect(r, chk, 6,
+                                                           is_hover ? theme.accent : theme.badge_text);
+                            }
 
-                        if (item.already_imported) {
-                            const std::string imp_txt = tr("import.badge_imported", "Imported");
-                            int iw = 0, ih = 0;
-                            fonts.measure(imp_txt, 11, iw, ih);
-                            Rect badge{img_bounds.x + img_bounds.w - iw - 14, img_bounds.y + 6,
-                                       iw + 12, 20};
-                            ui_draw::fill_rounded_rect(r, badge, 5, theme.badge_bg);
-                            fonts.draw_text(r, imp_txt, badge.x + 6, badge.y + (20 - ih) / 2, 11,
-                                            theme.text_muted);
+                            if (item.already_imported) {
+                                const std::string imp_txt = tr("import.badge_imported", "Imported");
+                                int iw = 0, ih = 0;
+                                fonts.measure(imp_txt, 11, iw, ih);
+                                Rect badge{img_bounds.x + img_bounds.w - iw - 14, img_bounds.y + 6,
+                                           iw + 12, 20};
+                                ui_draw::fill_rounded_rect(r, badge, 5, theme.badge_bg);
+                                fonts.draw_text(r, imp_txt, badge.x + 6, badge.y + (20 - ih) / 2, 11,
+                                                theme.text_muted);
+                            }
                         }
-                    } else if ((item.favorite || is_hover) &&
+                    } else if (!compact_fm && (item.favorite || is_hover) &&
                                !(!item.previews.empty() && item.previews[0].is_archive_member())) {
                         // Subtle Favorites heart button top-left of image
                         Rect hbox = heart_rect_for_card(card);
@@ -1493,26 +1867,43 @@ void GalleryView::render(SDL_Renderer* r,
                         }
                         is_zip = (ext == ".zip");
                     }
-                    std::string badge_txt =
-                        (item.kind == ItemKind::Archive ? (is_zip ? "ZIP " : "CBZ ") : "") +
-                        std::to_string(item.item_count);
-                    int btw = 0, bth = 0;
-                    fonts.measure(badge_txt, 12, btw, bth);
-                    int badge_w = 18 + btw + 10;
-                    int badge_h = 22;
-                    Rect badge{media_box.x + media_box.w - badge_w - 6, media_box.y + 6, badge_w, badge_h};
-                    ui_draw::fill_rounded_rect(r, badge, 6, theme.badge_bg);
                     IconKind badge_icon = (item.kind == ItemKind::Archive && !is_zip)
                                               ? IconKind::BookCbz
                                               : IconKind::Folder;
-                    vector_icons::draw(r, badge_icon,
-                                       Rect{badge.x + 5, badge.y + 4, 13, 13}, theme.accent);
-                    fonts.draw_text(r, badge_txt, badge.x + 21, badge.y + (badge_h - bth) / 2, 12,
-                                    theme.badge_text);
+                    if (compact_fm) {
+                        Rect fdot{media_box.x + media_box.w - 18,
+                                  media_box.y + media_box.h - 18, 17, 17};
+                        ui_draw::fill_rounded_rect(r, fdot, 5, theme.badge_bg.with_alpha(230));
+                        vector_icons::draw(r, badge_icon,
+                                           Rect{fdot.x + 3, fdot.y + 3, 11, 11}, theme.accent);
+                    } else {
+                        std::string badge_txt =
+                            (item.kind == ItemKind::Archive ? (is_zip ? "ZIP " : "CBZ ") : "") +
+                            std::to_string(item.item_count);
+                        int btw = 0, bth = 0;
+                        fonts.measure(badge_txt, 12, btw, bth);
+                        int badge_w = 18 + btw + 10;
+                        int badge_h = 22;
+                        Rect badge{media_box.x + media_box.w - badge_w - 6, media_box.y + 6,
+                                   badge_w, badge_h};
+                        ui_draw::fill_rounded_rect(r, badge, 6, theme.badge_bg);
+                        vector_icons::draw(r, badge_icon,
+                                           Rect{badge.x + 5, badge.y + 4, 13, 13}, theme.accent);
+                        fonts.draw_text(r, badge_txt, badge.x + 21, badge.y + (badge_h - bth) / 2, 12,
+                                        theme.badge_text);
+                    }
                 }
 
                 // Card border highlight (omitted for frameless photo tiles)
-                if (!frameless_img) {
+                if (compact_fm) {
+                    if (is_selected || is_hover) {
+                        ui_draw::draw_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
+                                                     static_cast<float>(gl.cell_w),
+                                                     static_cast<float>(gl.cell_h), 7,
+                                                     is_selected ? theme.accent
+                                                                 : theme.accent.with_alpha(150));
+                    }
+                } else if (!frameless_img) {
                     const int radius = frameless_tiles_ ? 6 : 10;
                     Color border_c = (is_selected || is_hover) ? theme.accent : theme.card_border;
                     ui_draw::draw_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
@@ -1528,13 +1919,64 @@ void GalleryView::render(SDL_Renderer* r,
                 }
 
                 // Caption beneath media
-                float text_yf = static_cast<float>(y + gl.media_h + (frameless_tiles_ ? 4 : 6)) + sub_dy;
-                int text_pad = frameless_img ? 4 : 10;
-                fonts.draw_text_ellipsized_f(r, item.name, static_cast<float>(x + text_pad), text_yf,
-                                             gl.cell_w - text_pad * 2, 13,
-                                             (is_hover || is_selected) ? theme.text : theme.text_muted);
+                if (compact_fm) {
+                    float text_yf = static_cast<float>(y + gl.media_h + 1) + sub_dy;
+                    const int pad = 4;
+                    int tw = 0, th = 0;
+                    fonts.measure(item.name, 11, tw, th);
+                    const int avail = gl.cell_w - pad * 2;
+                    float tx = static_cast<float>(x + pad + std::max(0, (avail - tw) / 2));
+                    fonts.draw_text_ellipsized_f(r, item.name, tx, text_yf, avail, 11,
+                                                 (is_hover || is_selected) ? theme.text
+                                                                           : theme.text_muted);
+                } else {
+                    float text_yf = static_cast<float>(y + gl.media_h + (frameless_tiles_ ? 4 : 6)) + sub_dy;
+                    int text_pad = frameless_img ? 4 : 10;
+                    fonts.draw_text_ellipsized_f(r, item.name, static_cast<float>(x + text_pad), text_yf,
+                                                 gl.cell_w - text_pad * 2, 13,
+                                                 (is_hover || is_selected) ? theme.text : theme.text_muted);
+                }
             }
         }
+    }
+
+    // File-manager rectangle (marquee) selection overlay
+    if (marquee_active_) {
+        const int start_sy =
+            viewport.y + static_cast<int>(std::lround(marquee_start_doc_y_ - scroll_y_));
+        const int x0 = std::clamp(std::min(marquee_start_x_, marquee_cur_x_),
+                                  viewport.x, viewport.x + viewport.w - gl.scrollbar_w);
+        const int x1 = std::clamp(std::max(marquee_start_x_, marquee_cur_x_),
+                                  viewport.x, viewport.x + viewport.w - gl.scrollbar_w);
+        const int y0 = std::clamp(std::min(start_sy, marquee_cur_y_),
+                                  viewport.y, viewport.y + viewport.h);
+        const int y1 = std::clamp(std::max(start_sy, marquee_cur_y_),
+                                  viewport.y, viewport.y + viewport.h);
+        if (x1 > x0 && y1 > y0) {
+            Rect mbox{x0, y0, x1 - x0, y1 - y0};
+            ui_draw::fill_rect(r, mbox, theme.accent.with_alpha(52));
+            ui_draw::draw_rect(r, mbox, theme.accent.with_alpha(230));
+        }
+    }
+
+    // Compact hover filename + date tooltip bar at bottom-left in file-manager mode
+    if (file_manager_mode_ && !marquee_active_ && !ctx_open_ &&
+        hovered_index_ >= 0 && static_cast<size_t>(hovered_index_) < items_.size()) {
+        const auto& hi = items_[static_cast<size_t>(hovered_index_)];
+        std::string tip = hi.name;
+        const int64_t ts = hi.date_taken > 0 ? hi.date_taken : hi.mtime;
+        const std::string ymd = format_short_ymd(ts);
+        if (!ymd.empty()) tip += "  ·  " + ymd;
+        if (hi.already_imported) tip += "  ·  " + tr("import.badge_imported", "Imported");
+        int tw = 0, th = 0;
+        fonts.measure(tip, 12, tw, th);
+        const int max_w = std::max(120, viewport.w - gl.scrollbar_w - 36);
+        const int bw = std::min(max_w, tw + 20);
+        const int bh = th + 10;
+        Rect pill{viewport.x + 12, viewport.y + viewport.h - bh - 10, bw, bh};
+        ui_draw::fill_rounded_rect(r, pill, 6, theme.badge_bg.with_alpha(230));
+        ui_draw::draw_rounded_rect(r, pill, 6, theme.card_border);
+        fonts.draw_text_ellipsized(r, tip, pill.x + 10, pill.y + 5, bw - 20, 12, theme.badge_text);
     }
 
     scrollbar_.set_bounds(Rect{viewport.x + viewport.w - gl.scrollbar_w, viewport.y,

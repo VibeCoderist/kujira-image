@@ -221,6 +221,13 @@ toast.up_to_date = You're up to date (v{0})
 toast.update_available = Update available: {0} — opening download page
 toast.update_failed = Could not check for updates (offline?)
 toast.scan_depth_set = Folder scan depth: {0}
+btn.file_manager = Icons
+menu.file_manager = File-manager mode (64px)
+gallery.select_group = Select
+gallery.deselect_group = Deselect
+toast.file_manager_on = File-manager mode (64px): drag to select
+toast.file_manager_off = Standard gallery view
+toast.import_file_manager_auto = Over 200 items selected — switched to 64px file-manager mode (drag to select)
 
 month.0 = January
 month.1 = February

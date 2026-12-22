@@ -10,13 +10,14 @@ Button::Button(std::string label, IconKind icon, ClickCallback on_click)
     : label_(std::move(label)), icon_(icon), on_click_(std::move(on_click)) {}
 
 int Button::preferred_width(FontManager& fonts, int height) const {
-    int pad_x = label_.empty() ? 8 : 12;
+    const bool show_text = !label_.empty() && !icon_only();
+    int pad_x = show_text ? 12 : 8;
     int w = pad_x * 2;
     if (icon_ != IconKind::None) {
         w += 16;
-        if (!label_.empty()) w += 6;
+        if (show_text) w += 6;
     }
-    if (!label_.empty()) {
+    if (show_text) {
         int tw = 0, th = 0;
         fonts.measure(label_, 14, tw, th);
         w += tw;
@@ -84,15 +85,16 @@ void Button::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
                                    hovered_ ? theme.accent.with_alpha(120) : theme.card_border);
     }
 
+    const bool show_text = !label_.empty() && !icon_only();
     int icon_size = 16;
     int tw = 0, th = 0;
-    if (!label_.empty()) {
+    if (show_text) {
         fonts.measure(label_, 14, tw, th);
     }
 
     int content_w = tw + (icon_ != IconKind::None ? icon_size : 0) +
-                    ((icon_ != IconKind::None && !label_.empty()) ? 6 : 0);
-    const int pad_x = label_.empty() ? 6 : 10;
+                    ((icon_ != IconKind::None && show_text) ? 6 : 0);
+    const int pad_x = show_text ? 10 : 6;
     int cur_x = std::max(bounds_.x + pad_x, bounds_.x + (bounds_.w - content_w) / 2);
 
     if (icon_ != IconKind::None) {
@@ -101,7 +103,7 @@ void Button::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
         cur_x += icon_size + 6;
     }
 
-    if (!label_.empty()) {
+    if (show_text) {
         int ty = bounds_.y + (bounds_.h - th) / 2;
         int avail = (bounds_.x + bounds_.w - pad_x) - cur_x;
         if (avail > 8) {

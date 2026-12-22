@@ -641,6 +641,7 @@ bool is_ctrl_pressed() {
 }
 
 void set_device_debug_logging(bool /*enabled*/) {}
+void set_video_debug_logging(bool /*enabled*/) {}
 
 } // namespace kujira::platform
 

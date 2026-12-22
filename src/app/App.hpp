@@ -74,6 +74,8 @@ private:
     void apply_gallery_filter(bool reset_scroll, double restore_scroll_y = -1.0);
     void enter_gallery_select_mode();
     void exit_gallery_select_mode();
+    void toggle_file_manager_mode();
+    void maybe_auto_enable_import_file_manager();
     void batch_copy_selected();
     void batch_move_selected();
     void batch_favorite_selected();
@@ -185,9 +187,11 @@ private:
     StripReaderView strip_reader_;
 
     ViewState view_state_ = ViewState::Gallery;
+    ViewState lightbox_return_state_ = ViewState::Gallery;
     std::vector<NavFrame> nav_stack_;
     std::filesystem::path current_subdir_;
     double saved_gallery_scroll_ = 0.0;
+    double saved_import_scroll_ = 0.0;
 
     // Gallery live filter & batch-select state
     std::vector<GalleryItem> gallery_all_items_;
@@ -195,6 +199,8 @@ private:
     std::string filter_query_;
     GalleryFilterKind filter_kind_ = GalleryFilterKind::All;
     bool gallery_select_mode_ = false;
+    bool gallery_file_manager_mode_ = false;
+    bool import_auto_fm_triggered_ = false;
 
     // Inline Rename modal dialog state
     bool rename_open_ = false;

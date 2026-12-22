@@ -180,6 +180,21 @@ void draw(SDL_Renderer* r, IconKind kind, const Rect& box, Color color) {
             break;
         }
 
+        case IconKind::CompactGrid: {
+            // 3x3 compact icon grid representing 64x64 file-manager / marquee view
+            const int cell = std::max(2, (rad * 2 - 4) / 3);
+            const int step = cell + 2;
+            const int start_x = cx - (step * 3 - 2) / 2;
+            const int start_y = cy - (step * 3 - 2) / 2;
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    ui_draw::fill_rect(r, Rect{start_x + col * step, start_y + row * step, cell, cell},
+                                       color);
+                }
+            }
+            break;
+        }
+
         case IconKind::Edit: {
             // Three horizontal slider lines with knobs
             int y1 = cy - rad / 2 - 1;
@@ -310,6 +325,28 @@ void draw(SDL_Renderer* r, IconKind kind, const Rect& box, Color color) {
             ui_draw::set_color(r, color);
             SDL_RenderDrawLine(r, cx - 2, bin.y + 3, cx - 2, bin.y + bin.h - 3);
             SDL_RenderDrawLine(r, cx + 2, bin.y + 3, cx + 2, bin.y + bin.h - 3);
+            break;
+        }
+
+        case IconKind::Copy: {
+            const int w = std::max(7, rad + 2);
+            const int h = std::max(8, rad + 4);
+            ui_draw::draw_rect(r, Rect{cx - rad + 1, cy - rad + 1, w, h}, color);
+            ui_draw::draw_rect(r, Rect{cx - rad + 5, cy - rad + 4, w, h}, color);
+            break;
+        }
+
+        case IconKind::Move: {
+            int top = cy - rad + 2;
+            int bot = cy + rad - 1;
+            ui_draw::draw_rect(r, Rect{cx - rad, top + 3, rad * 2 - 2, bot - top - 3}, color);
+            ui_draw::set_color(r, color);
+            SDL_RenderDrawLine(r, cx - rad, top + 3, cx - rad + 4, top);
+            SDL_RenderDrawLine(r, cx - rad + 4, top, cx - 1, top);
+            SDL_RenderDrawLine(r, cx - 1, top, cx + 1, top + 3);
+            SDL_RenderDrawLine(r, cx - 2, cy + 1, cx + rad, cy + 1);
+            SDL_RenderDrawLine(r, cx + rad - 3, cy - 2, cx + rad, cy + 1);
+            SDL_RenderDrawLine(r, cx + rad - 3, cy + 4, cx + rad, cy + 1);
             break;
         }
 

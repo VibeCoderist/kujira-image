@@ -217,6 +217,13 @@ toast.up_to_date = Du har den senaste versionen (v{0})
 toast.update_available = Uppdatering tillgänglig: {0} — öppnar nedladdningssida
 toast.update_failed = Kunde inte söka efter uppdateringar (offline?)
 toast.scan_depth_set = Mappens skanningsdjup: {0}
+btn.file_manager = Ikoner
+menu.file_manager = Filhanterarläge (64px)
+gallery.select_group = Välj
+gallery.deselect_group = Avmarkera
+toast.file_manager_on = Filhanterarläge (64px): dra för att markera
+toast.file_manager_off = Standardgallerivy
+toast.import_file_manager_auto = Över 200 valda — bytte till 64px filhanterarläge (dra för att markera)
 
 month.0 = Januari
 month.1 = Februari

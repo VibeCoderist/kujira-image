@@ -4,10 +4,11 @@
 Completely offline, lightweight, open source (MIT), and written in C++20 with SDL2 — with a subtle
 ocean / whale theme.
 
-**[Website](https://vibecoderist.github.io/kujira-image/)** · **[Snap Store](https://snapcraft.io/kujira-image)** · **[Download latest release](https://github.com/VibeCoderist/kujira-image/releases/latest)**
+**[Website](https://vibecoderist.github.io/kujira-image/)** · **[Microsoft Store](https://apps.microsoft.com/detail/9nr7rrzt04gc)** · **[Snap Store](https://snapcraft.io/kujira-image)** · **[Download latest release](https://github.com/VibeCoderist/kujira-image/releases/latest)**
 
 | Platform | Download |
 |---|---|
+| Windows (Microsoft Store) | [Get from Microsoft Store](https://apps.microsoft.com/detail/9nr7rrzt04gc) |
 | Windows 64-bit installer | [`KujiraImage-setup.exe`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-setup.exe) |
 | Windows 64-bit portable | [`KujiraImage-win64.zip`](https://github.com/VibeCoderist/kujira-image/releases/latest/download/KujiraImage-win64.zip) |
 | Linux (Snap Store) | [`snapcraft.io/kujira-image`](https://snapcraft.io/kujira-image) (`sudo snap install kujira-image`) |
@@ -50,7 +51,10 @@ an account or sends telemetry.
 - Date timelines from EXIF `DateTimeOriginal` (fast header parsing + persistent cache), a floating
   timeline date pill while scrubbing the scrollbar, and a persistent LRU-pruned disk thumbnail cache.
 - Favorites (`♥`), live inline search (`Ctrl+F`), and multi-select batch mode
-  (copy to / favorite / trash).
+  (copy to / move to / favorite / trash).
+- **Compact 64×64 File-Manager mode** with mouse rectangle (marquee) selection, edge auto-scroll,
+  one-click per-month group selection, and double-click Lightbox preview — toggleable anytime in
+  Gallery or Import, and **automatically activated** when opening a device with over 200 items selected.
 - Native folder pickers: Windows `IFileOpenDialog`; Linux GTK3 `GtkFileChooserDialog`,
   `portable-file-dialogs` (`zenity` / `kdialog` / `matedialog` / `qarma` / `yad`), and `tkinter`
   fallback.

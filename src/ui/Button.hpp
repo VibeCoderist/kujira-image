@@ -19,6 +19,21 @@ public:
     const std::string& label() const noexcept { return label_; }
 
     void set_icon(IconKind icon) noexcept { icon_ = icon; }
+    IconKind icon() const noexcept { return icon_; }
+    void set_icon_only(bool icon_only) noexcept { icon_only_ = icon_only; }
+    bool icon_only() const noexcept { return icon_only_ && icon_ != IconKind::None; }
+    void set_tooltip(std::string tip) { tooltip_ = std::move(tip); }
+    const std::string& tooltip() const noexcept { return tooltip_; }
+    std::string effective_tooltip() const {
+        if (!tooltip_.empty()) return tooltip_;
+        if (icon_only()) return label_;
+        return {};
+    }
+    void clear_hover() noexcept {
+        hovered_ = false;
+        pressed_ = false;
+    }
+
     void set_active(bool active) noexcept { active_ = active; }
     bool active() const noexcept { return active_; }
 
@@ -33,7 +48,9 @@ public:
 
 private:
     std::string label_;
+    std::string tooltip_;
     IconKind icon_ = IconKind::None;
+    bool icon_only_ = false;
     bool active_ = false;
     bool primary_ = false;
     bool danger_hover_ = false;

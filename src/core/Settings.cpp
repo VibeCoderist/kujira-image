@@ -185,6 +185,8 @@ bool Settings::load(const fs::path& file_path) {
             try { window_width = std::clamp(std::stoi(val), 640, 3840); } catch (...) {}
         } else if (key == "window_height") {
             try { window_height = std::clamp(std::stoi(val), 480, 2160); } catch (...) {}
+        } else if (key == "window_maximized") {
+            window_maximized = (val == "true" || val == "1" || val == "yes");
         } else if (key == "active_root_index") {
             try { active_root_index = std::stoi(val); } catch (...) {}
         }
@@ -241,6 +243,7 @@ bool Settings::save(const fs::path& file_path) const {
     out << "slideshow_interval = " << slideshow_interval_sec << "\n";
     out << "window_width = " << window_width << "\n";
     out << "window_height = " << window_height << "\n";
+    out << "window_maximized = " << (window_maximized ? "true" : "false") << "\n";
     out << "active_root_index = " << active_root_index << "\n";
     out << "\n[directories]\n";
     for (const auto& d : indexed_dirs) {

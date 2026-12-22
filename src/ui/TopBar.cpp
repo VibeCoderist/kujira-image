@@ -32,6 +32,7 @@ enum MenuIds {
     kMenuReverseZoom = 119,
     kMenuTouchMomentum = 120,
     kMenuFramelessTiles = 121,
+    kMenuFileManager = 123,
     kMenuCheckUpdates = 122,
     kMenuCopyImage = 105,
     kMenuPrintImage = 106,
@@ -50,6 +51,7 @@ TopBar::TopBar()
       btn_sort_("Name", IconKind::Sort),
       btn_sort_dir_("A-Z", IconKind::None),
       btn_expand_folders_("Split", IconKind::GridMode),
+      btn_file_manager_("Icons", IconKind::CompactGrid),
       btn_strip_mode_("Strip", IconKind::StripMode),
       slider_thumb_size_(110.0f, 400.0f, 220.0f, "Size"),
       btn_fullscreen_("", IconKind::Fullscreen),
@@ -89,8 +91,8 @@ TopBar::TopBar()
       btn_undo_("Undo", IconKind::None),
       btn_redo_("Redo", IconKind::None),
       btn_reset_edit_("Reset", IconKind::Reset),
-      btn_sel_copy_("Copy to...", IconKind::Folder),
-      btn_sel_move_("Move to...", IconKind::Folder),
+      btn_sel_copy_("Copy to...", IconKind::Copy),
+      btn_sel_move_("Move to...", IconKind::Move),
       btn_sel_fav_("Favorite", IconKind::Heart),
       btn_sel_trash_("Trash", IconKind::Trash),
       btn_filter_clear_("", IconKind::Reset),
@@ -180,6 +182,16 @@ void TopBar::apply_language() {
     set_sort_mode(sort_mode_, sort_reversed_);
     set_folder_mode(folder_mode_);
     btn_root_switcher_.set_label(active_root_label());
+    btn_add_folder_.set_tooltip(tr("menu.add_folder", "Add folder..."));
+    btn_file_manager_.set_tooltip(tr("menu.file_manager", "File-manager mode (64px)"));
+    btn_fullscreen_.set_tooltip("Fullscreen (F11)");
+    btn_theme_.set_tooltip(tr("menu.dark_theme", "Dark theme"));
+    btn_menu_.set_tooltip("Menu");
+    btn_fav_.set_tooltip(tr("btn.favorite", "Favorite"));
+    btn_info_.set_tooltip(tr("btn.info", "Info"));
+    btn_win_min_.set_tooltip("Minimize");
+    btn_win_max_.set_tooltip("Maximize");
+    btn_win_close_.set_tooltip("Close");
     if (!devices_.empty()) {
         btn_device_import_.set_label(
             tr_fmt("menu.import_device", platform::device_display_name(devices_.front())));
@@ -190,6 +202,24 @@ void TopBar::apply_language() {
     }
     if (dropdown_open_) rebuild_dropdown_rows();
     if (menu_open_) rebuild_menu_rows();
+}
+
+void TopBar::clear_hover() noexcept {
+    whale_hovered_ = false;
+    Button* btns[] = {
+        &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_,
+        &btn_fullscreen_, &btn_theme_, &btn_menu_,
+        &btn_win_min_, &btn_win_max_, &btn_win_close_,
+        &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
+        &btn_fav_, &btn_info_, &btn_edit_, &btn_fit_,
+        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_,
+        &btn_prev_chapter_, &btn_next_chapter_, &btn_reader_flow_, &btn_reader_margin_,
+        &btn_dim_minus_, &btn_dim_plus_,
+    };
+    for (Button* b : btns) {
+        b->clear_hover();
+    }
 }
 
 void TopBar::close_dropdown() noexcept {
@@ -311,6 +341,9 @@ void TopBar::set_callbacks(TopBarCallbacks cb) {
     });
     btn_expand_folders_.set_on_click([this]() {
         if (cb_.on_toggle_expand_folders) cb_.on_toggle_expand_folders();
+    });
+    btn_file_manager_.set_on_click([this]() {
+        if (cb_.on_toggle_file_manager) cb_.on_toggle_file_manager();
     });
     btn_strip_mode_.set_on_click([this]() { if (cb_.on_open_strip_reader) cb_.on_open_strip_reader(); });
     slider_thumb_size_.set_on_change([this](float v) {
@@ -663,6 +696,7 @@ void TopBar::set_select_count(int selected_count) {
 
 void TopBar::set_maximized(bool maximized) noexcept {
     btn_win_max_.set_icon(maximized ? IconKind::WinRestore : IconKind::WinMaximize);
+    btn_win_max_.set_tooltip(maximized ? "Restore" : "Maximize");
 }
 
 bool TopBar::is_draggable_point(int x, int y) const noexcept {
@@ -671,7 +705,7 @@ bool TopBar::is_draggable_point(int x, int y) const noexcept {
 
     const Widget* main_widgets[] = {
         &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_, &slider_thumb_size_,
         &btn_fullscreen_, &btn_theme_, &btn_menu_,
         &btn_win_min_, &btn_win_max_, &btn_win_close_,
         &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
@@ -828,6 +862,7 @@ void TopBar::rebuild_menu_rows() {
     int reader_sub_y = cy;
     add(kMenuComicScrollSub, "<  " + tr("menu.comic_scroll_sub"));
     add(kMenuRememberLight, tr("menu.remember_light"), true, remember_light_level_);
+    add(kMenuFileManager, tr("menu.file_manager", "File-manager mode (64px)"), true, file_manager_mode_);
     add(kMenuFramelessTiles, tr("menu.frameless_tiles"), true, frameless_tiles_);
     add(kMenuDarkTheme, tr("menu.dark_theme"), true, theme_mode_ == ThemeMode::DarkOcean);
     add(kMenuRegisterApp, tr("menu.register_app"));
@@ -993,6 +1028,7 @@ void TopBar::layout(int window_w, FontManager& fonts) {
     btn_sort_.set_visible(false);
     btn_sort_dir_.set_visible(false);
     btn_expand_folders_.set_visible(false);
+    btn_file_manager_.set_visible(false);
     btn_strip_mode_.set_visible(false);
     slider_thumb_size_.set_visible(false);
 
@@ -1029,238 +1065,309 @@ void TopBar::layout(int window_w, FontManager& fonts) {
     btn_win_max_.set_visible(true);
     btn_win_close_.set_visible(true);
 
-    // Left section
     int lx = 14;
-    whale_rect_ = Rect{lx, (kMainHeight - 26) / 2, 26, 26};
-    lx += 34;
-
-    if (mode_ == TopBarMode::GalleryRoot) {
-        btn_root_switcher_.set_visible(true);
-        int rw = std::min(220, btn_root_switcher_.preferred_width(fonts, bh));
-        btn_root_switcher_.set_bounds(Rect{lx, by, rw, bh});
-        lx += rw + gap;
-
-        btn_add_folder_.set_visible(true);
-        btn_add_folder_.set_bounds(Rect{lx, by, bh, bh});
-        lx += bh + gap;
-
-        if (!devices_.empty()) {
-            btn_device_import_.set_visible(true);
-            int dw = std::min(190, btn_device_import_.preferred_width(fonts, bh));
-            btn_device_import_.set_bounds(Rect{lx, by, dw, bh});
-            lx += dw + gap;
-        }
-    } else {
-        btn_back_.set_visible(true);
-        int bw = btn_back_.preferred_width(fonts, bh);
-        btn_back_.set_bounds(Rect{lx, by, bw, bh});
-        lx += bw + 12;
-
-        if (mode_ == TopBarMode::GallerySubdir && !devices_.empty()) {
-            btn_device_import_.set_visible(true);
-            int dw = std::min(190, btn_device_import_.preferred_width(fonts, bh));
-            btn_device_import_.set_bounds(Rect{lx, by, dw, bh});
-            lx += dw + gap;
-        }
-    }
-
-    // Persistent Right cluster: Window controls (Min / Max / Close) | App controls (Menu, Theme, Fullscreen)
     int rx = window_w_ - 10;
 
-    rx -= bh;
-    btn_win_close_.set_bounds(Rect{rx, by, bh, bh});
-    rx -= 4;
+    auto place_main_bar = [&](int level) {
+        const bool c1 = (level >= 1);
+        const bool c2 = (level >= 2);
 
-    rx -= bh;
-    btn_win_max_.set_bounds(Rect{rx, by, bh, bh});
-    rx -= 4;
+        btn_back_.set_icon_only(c2);
+        btn_device_import_.set_icon_only(c1);
+        btn_sort_.set_icon_only(c1);
+        btn_expand_folders_.set_icon_only(c1);
+        btn_file_manager_.set_icon_only(c1 || mode_ == TopBarMode::GalleryRoot ||
+                                        mode_ == TopBarMode::GallerySubdir);
+        btn_strip_mode_.set_icon_only(c1);
+        btn_sel_copy_.set_icon_only(c1);
+        btn_sel_move_.set_icon_only(c1);
+        btn_sel_fav_.set_icon_only(c1);
+        btn_sel_trash_.set_icon_only(c1);
+        btn_imp_opts_.set_icon_only(c1);
+        btn_imp_go_.set_icon_only(c2);
+        btn_edit_.set_icon_only(c1);
+        btn_reader_flow_.set_icon_only(c1);
+        btn_reader_margin_.set_icon_only(c1);
 
-    rx -= bh;
-    btn_win_min_.set_bounds(Rect{rx, by, bh, bh});
-    rx -= 8;
+        slider_thumb_size_.set_visible(false);
+        slider_reader_zoom_.set_visible(false);
+        btn_device_import_.set_visible(false);
+        btn_root_switcher_.set_visible(false);
+        btn_add_folder_.set_visible(false);
+        btn_back_.set_visible(false);
 
-    win_sep_x_ = rx;
-    rx -= 9;
+        // Left section
+        lx = 14;
+        whale_rect_ = Rect{lx, (kMainHeight - 26) / 2, 26, 26};
+        lx += 34;
 
-    rx -= bh;
-    btn_menu_.set_bounds(Rect{rx, by, bh, bh});
-    rx -= gap;
+        if (mode_ == TopBarMode::GalleryRoot) {
+            btn_root_switcher_.set_visible(true);
+            int max_rw = c2 ? 145 : (c1 ? 185 : 220);
+            int rw = std::min(max_rw, btn_root_switcher_.preferred_width(fonts, bh));
+            btn_root_switcher_.set_bounds(Rect{lx, by, rw, bh});
+            lx += rw + gap;
 
-    rx -= bh;
-    btn_theme_.set_bounds(Rect{rx, by, bh, bh});
-    rx -= gap;
+            btn_add_folder_.set_visible(true);
+            btn_add_folder_.set_bounds(Rect{lx, by, bh, bh});
+            lx += bh + gap;
 
-    rx -= bh;
-    btn_fullscreen_.set_bounds(Rect{rx, by, bh, bh});
-    rx -= gap;
+            if (!devices_.empty()) {
+                btn_device_import_.set_visible(true);
+                int dw = c1 ? bh : std::min(190, btn_device_import_.preferred_width(fonts, bh));
+                btn_device_import_.set_bounds(Rect{lx, by, dw, bh});
+                lx += dw + gap;
+            }
+        } else {
+            btn_back_.set_visible(true);
+            int bw = btn_back_.preferred_width(fonts, bh);
+            btn_back_.set_bounds(Rect{lx, by, bw, bh});
+            lx += bw + (c1 ? 8 : 12);
 
-    // Mode-specific right controls
-    if (mode_ == TopBarMode::GalleryRoot || mode_ == TopBarMode::GallerySubdir) {
-        int sw = std::clamp(window_w_ / 5, 125, 205);
-        rx -= sw;
-        slider_thumb_size_.set_visible(true);
-        slider_thumb_size_.set_bounds(Rect{rx, by, sw, bh});
-        rx -= gap;
-
-        int dir_w = btn_sort_dir_.preferred_width(fonts, bh);
-        rx -= dir_w;
-        btn_sort_dir_.set_visible(true);
-        btn_sort_dir_.set_bounds(Rect{rx, by, dir_w, bh});
-        rx -= 4;
-
-        int sort_w = btn_sort_.preferred_width(fonts, bh);
-        rx -= sort_w;
-        btn_sort_.set_visible(true);
-        btn_sort_.set_bounds(Rect{rx, by, sort_w, bh});
-        rx -= gap;
-
-        int exp_w = btn_expand_folders_.preferred_width(fonts, bh);
-        rx -= exp_w;
-        btn_expand_folders_.set_visible(true);
-        btn_expand_folders_.set_bounds(Rect{rx, by, exp_w, bh});
-        rx -= gap;
-
-        if (gallery_has_images_ || mode_ == TopBarMode::GallerySubdir) {
-            int strip_w = btn_strip_mode_.preferred_width(fonts, bh);
-            rx -= strip_w;
-            btn_strip_mode_.set_visible(true);
-            btn_strip_mode_.set_bounds(Rect{rx, by, strip_w, bh});
-            rx -= gap;
+            if (mode_ == TopBarMode::GallerySubdir && !devices_.empty()) {
+                btn_device_import_.set_visible(true);
+                int dw = c1 ? bh : std::min(190, btn_device_import_.preferred_width(fonts, bh));
+                btn_device_import_.set_bounds(Rect{lx, by, dw, bh});
+                lx += dw + gap;
+            }
         }
-    } else if (mode_ == TopBarMode::GallerySelect) {
-        int trw = btn_sel_trash_.preferred_width(fonts, bh);
-        rx -= trw;
-        btn_sel_trash_.set_visible(true);
-        btn_sel_trash_.set_bounds(Rect{rx, by, trw, bh});
-        rx -= 6;
 
-        int fw = btn_sel_fav_.preferred_width(fonts, bh);
-        rx -= fw;
-        btn_sel_fav_.set_visible(true);
-        btn_sel_fav_.set_bounds(Rect{rx, by, fw, bh});
-        rx -= 6;
-
-        int mw = btn_sel_move_.preferred_width(fonts, bh);
-        rx -= mw;
-        btn_sel_move_.set_visible(true);
-        btn_sel_move_.set_bounds(Rect{rx, by, mw, bh});
-        rx -= 6;
-
-        int cw = btn_sel_copy_.preferred_width(fonts, bh);
-        rx -= cw;
-        btn_sel_copy_.set_visible(true);
-        btn_sel_copy_.set_bounds(Rect{rx, by, cw, bh});
-        rx -= gap;
-
-        int nw = btn_imp_none_.preferred_width(fonts, bh);
-        rx -= nw;
-        btn_imp_none_.set_visible(true);
-        btn_imp_none_.set_bounds(Rect{rx, by, nw, bh});
-        rx -= 4;
-
-        int aw = btn_imp_all_.preferred_width(fonts, bh);
-        rx -= aw;
-        btn_imp_all_.set_visible(true);
-        btn_imp_all_.set_bounds(Rect{rx, by, aw, bh});
-        rx -= gap;
-    } else if (mode_ == TopBarMode::Import) {
-        int go_w = std::max(108, btn_imp_go_.preferred_width(fonts, bh));
-        rx -= go_w;
-        btn_imp_go_.set_visible(true);
-        btn_imp_go_.set_bounds(Rect{rx, by, go_w, bh});
-        rx -= gap;
-
-        int ow = btn_imp_opts_.preferred_width(fonts, bh);
-        rx -= ow;
-        btn_imp_opts_.set_visible(true);
-        btn_imp_opts_.set_bounds(Rect{rx, by, ow, bh});
-        rx -= gap;
-
-        int nw = btn_imp_none_.preferred_width(fonts, bh);
-        rx -= nw;
-        btn_imp_none_.set_visible(true);
-        btn_imp_none_.set_bounds(Rect{rx, by, nw, bh});
-        rx -= 4;
-
-        int aw = btn_imp_all_.preferred_width(fonts, bh);
-        rx -= aw;
-        btn_imp_all_.set_visible(true);
-        btn_imp_all_.set_bounds(Rect{rx, by, aw, bh});
-        rx -= 4;
-
-        int new_w = btn_imp_new_.preferred_width(fonts, bh);
-        rx -= new_w;
-        btn_imp_new_.set_visible(true);
-        btn_imp_new_.set_bounds(Rect{rx, by, new_w, bh});
-        rx -= gap;
-    } else if (mode_ == TopBarMode::Lightbox) {
-        int fit_w = btn_fit_.preferred_width(fonts, bh);
-        rx -= fit_w;
-        btn_fit_.set_visible(true);
-        btn_fit_.set_bounds(Rect{rx, by, fit_w, bh});
-        rx -= gap;
-
-        int edit_w = btn_edit_.preferred_width(fonts, bh);
-        rx -= edit_w;
-        btn_edit_.set_visible(true);
-        btn_edit_.set_bounds(Rect{rx, by, edit_w, bh});
-        rx -= gap;
+        // Persistent Right cluster: Window controls (Min / Max / Close) | App controls (Menu, Theme, Fullscreen)
+        rx = window_w_ - 10;
 
         rx -= bh;
-        btn_info_.set_visible(true);
-        btn_info_.set_bounds(Rect{rx, by, bh, bh});
+        btn_win_close_.set_bounds(Rect{rx, by, bh, bh});
         rx -= 4;
 
         rx -= bh;
-        btn_fav_.set_visible(true);
-        btn_fav_.set_bounds(Rect{rx, by, bh, bh});
-        rx -= gap;
-    } else if (mode_ == TopBarMode::StripReader) {
-        int dp_w = btn_dim_plus_.preferred_width(fonts, bh);
-        rx -= dp_w;
-        btn_dim_plus_.set_visible(true);
-        btn_dim_plus_.set_bounds(Rect{rx, by, dp_w, bh});
+        btn_win_max_.set_bounds(Rect{rx, by, bh, bh});
         rx -= 4;
 
-        int dm_w = btn_dim_minus_.preferred_width(fonts, bh);
-        rx -= dm_w;
-        btn_dim_minus_.set_visible(true);
-        btn_dim_minus_.set_bounds(Rect{rx, by, dm_w, bh});
+        rx -= bh;
+        btn_win_min_.set_bounds(Rect{rx, by, bh, bh});
+        rx -= 8;
+
+        win_sep_x_ = rx;
+        rx -= 9;
+
+        rx -= bh;
+        btn_menu_.set_bounds(Rect{rx, by, bh, bh});
         rx -= gap;
 
-        int zw = std::clamp(window_w_ / 7, 115, 170);
-        rx -= zw;
-        slider_reader_zoom_.set_visible(true);
-        slider_reader_zoom_.set_bounds(Rect{rx, by, zw, bh});
+        rx -= bh;
+        btn_theme_.set_bounds(Rect{rx, by, bh, bh});
         rx -= gap;
 
-        int mw = btn_reader_margin_.preferred_width(fonts, bh);
-        rx -= mw;
-        btn_reader_margin_.set_visible(true);
-        btn_reader_margin_.set_bounds(Rect{rx, by, mw, bh});
-        rx -= 6;
-
-        int fw = btn_reader_flow_.preferred_width(fonts, bh);
-        rx -= fw;
-        btn_reader_flow_.set_visible(true);
-        btn_reader_flow_.set_bounds(Rect{rx, by, fw, bh});
+        rx -= bh;
+        btn_fullscreen_.set_bounds(Rect{rx, by, bh, bh});
         rx -= gap;
 
-        if (has_prev_chapter_ || has_next_chapter_) {
-            int ncw = btn_next_chapter_.preferred_width(fonts, bh);
-            rx -= ncw;
-            btn_next_chapter_.set_visible(true);
-            btn_next_chapter_.set_enabled(has_next_chapter_);
-            btn_next_chapter_.set_bounds(Rect{rx, by, ncw, bh});
+        // Mode-specific right controls
+        if (mode_ == TopBarMode::GalleryRoot || mode_ == TopBarMode::GallerySubdir) {
+            if (!file_manager_mode_ && !c2) {
+                int sw = c1 ? 104 : std::clamp(window_w_ / 5, 125, 205);
+                rx -= sw;
+                slider_thumb_size_.set_visible(true);
+                slider_thumb_size_.set_bounds(Rect{rx, by, sw, bh});
+                rx -= gap;
+            }
+
+            // Compact 64x64 File-Manager mode toggle (icon-only in main gallery)
+            btn_file_manager_.set_label(tr("btn.file_manager", "Icons"));
+            rx -= bh;
+            btn_file_manager_.set_visible(true);
+            btn_file_manager_.set_bounds(Rect{rx, by, bh, bh});
+            rx -= gap;
+
+            int dir_w = btn_sort_dir_.preferred_width(fonts, bh);
+            rx -= dir_w;
+            btn_sort_dir_.set_visible(true);
+            btn_sort_dir_.set_bounds(Rect{rx, by, dir_w, bh});
             rx -= 4;
 
-            int pcw = btn_prev_chapter_.preferred_width(fonts, bh);
-            rx -= pcw;
-            btn_prev_chapter_.set_visible(true);
-            btn_prev_chapter_.set_enabled(has_prev_chapter_);
-            btn_prev_chapter_.set_bounds(Rect{rx, by, pcw, bh});
+            int sort_w = btn_sort_.preferred_width(fonts, bh);
+            rx -= sort_w;
+            btn_sort_.set_visible(true);
+            btn_sort_.set_bounds(Rect{rx, by, sort_w, bh});
             rx -= gap;
+
+            int exp_w = btn_expand_folders_.preferred_width(fonts, bh);
+            rx -= exp_w;
+            btn_expand_folders_.set_visible(true);
+            btn_expand_folders_.set_bounds(Rect{rx, by, exp_w, bh});
+            rx -= gap;
+
+            if (gallery_has_images_ || mode_ == TopBarMode::GallerySubdir) {
+                int strip_w = btn_strip_mode_.preferred_width(fonts, bh);
+                rx -= strip_w;
+                btn_strip_mode_.set_visible(true);
+                btn_strip_mode_.set_bounds(Rect{rx, by, strip_w, bh});
+                rx -= gap;
+            }
+        } else if (mode_ == TopBarMode::GallerySelect) {
+            int trw = btn_sel_trash_.preferred_width(fonts, bh);
+            rx -= trw;
+            btn_sel_trash_.set_visible(true);
+            btn_sel_trash_.set_bounds(Rect{rx, by, trw, bh});
+            rx -= 6;
+
+            int fw = btn_sel_fav_.preferred_width(fonts, bh);
+            rx -= fw;
+            btn_sel_fav_.set_visible(true);
+            btn_sel_fav_.set_bounds(Rect{rx, by, fw, bh});
+            rx -= 6;
+
+            int mw = btn_sel_move_.preferred_width(fonts, bh);
+            rx -= mw;
+            btn_sel_move_.set_visible(true);
+            btn_sel_move_.set_bounds(Rect{rx, by, mw, bh});
+            rx -= 6;
+
+            int cw = btn_sel_copy_.preferred_width(fonts, bh);
+            rx -= cw;
+            btn_sel_copy_.set_visible(true);
+            btn_sel_copy_.set_bounds(Rect{rx, by, cw, bh});
+            rx -= gap;
+
+            int nw = btn_imp_none_.preferred_width(fonts, bh);
+            rx -= nw;
+            btn_imp_none_.set_visible(true);
+            btn_imp_none_.set_bounds(Rect{rx, by, nw, bh});
+            rx -= 4;
+
+            int aw = btn_imp_all_.preferred_width(fonts, bh);
+            rx -= aw;
+            btn_imp_all_.set_visible(true);
+            btn_imp_all_.set_bounds(Rect{rx, by, aw, bh});
+            rx -= 4;
+
+            btn_file_manager_.set_label(tr("btn.file_manager", "Icons"));
+            int fmw = btn_file_manager_.preferred_width(fonts, bh);
+            rx -= fmw;
+            btn_file_manager_.set_visible(true);
+            btn_file_manager_.set_bounds(Rect{rx, by, fmw, bh});
+            rx -= gap;
+        } else if (mode_ == TopBarMode::Import) {
+            int go_w = c2 ? bh : std::max(108, btn_imp_go_.preferred_width(fonts, bh));
+            rx -= go_w;
+            btn_imp_go_.set_visible(true);
+            btn_imp_go_.set_bounds(Rect{rx, by, go_w, bh});
+            rx -= gap;
+
+            int ow = btn_imp_opts_.preferred_width(fonts, bh);
+            rx -= ow;
+            btn_imp_opts_.set_visible(true);
+            btn_imp_opts_.set_bounds(Rect{rx, by, ow, bh});
+            rx -= gap;
+
+            btn_file_manager_.set_label(tr("btn.file_manager", "Icons"));
+            int fmw = btn_file_manager_.preferred_width(fonts, bh);
+            rx -= fmw;
+            btn_file_manager_.set_visible(true);
+            btn_file_manager_.set_bounds(Rect{rx, by, fmw, bh});
+            rx -= gap;
+
+            int nw = btn_imp_none_.preferred_width(fonts, bh);
+            rx -= nw;
+            btn_imp_none_.set_visible(true);
+            btn_imp_none_.set_bounds(Rect{rx, by, nw, bh});
+            rx -= 4;
+
+            int aw = btn_imp_all_.preferred_width(fonts, bh);
+            rx -= aw;
+            btn_imp_all_.set_visible(true);
+            btn_imp_all_.set_bounds(Rect{rx, by, aw, bh});
+            rx -= 4;
+
+            int new_w = btn_imp_new_.preferred_width(fonts, bh);
+            rx -= new_w;
+            btn_imp_new_.set_visible(true);
+            btn_imp_new_.set_bounds(Rect{rx, by, new_w, bh});
+            rx -= gap;
+        } else if (mode_ == TopBarMode::Lightbox) {
+            int fit_w = btn_fit_.preferred_width(fonts, bh);
+            rx -= fit_w;
+            btn_fit_.set_visible(true);
+            btn_fit_.set_bounds(Rect{rx, by, fit_w, bh});
+            rx -= gap;
+
+            int edit_w = btn_edit_.preferred_width(fonts, bh);
+            rx -= edit_w;
+            btn_edit_.set_visible(true);
+            btn_edit_.set_bounds(Rect{rx, by, edit_w, bh});
+            rx -= gap;
+
+            rx -= bh;
+            btn_info_.set_visible(true);
+            btn_info_.set_bounds(Rect{rx, by, bh, bh});
+            rx -= 4;
+
+            rx -= bh;
+            btn_fav_.set_visible(true);
+            btn_fav_.set_bounds(Rect{rx, by, bh, bh});
+            rx -= gap;
+        } else if (mode_ == TopBarMode::StripReader) {
+            int dp_w = btn_dim_plus_.preferred_width(fonts, bh);
+            rx -= dp_w;
+            btn_dim_plus_.set_visible(true);
+            btn_dim_plus_.set_bounds(Rect{rx, by, dp_w, bh});
+            rx -= 4;
+
+            int dm_w = btn_dim_minus_.preferred_width(fonts, bh);
+            rx -= dm_w;
+            btn_dim_minus_.set_visible(true);
+            btn_dim_minus_.set_bounds(Rect{rx, by, dm_w, bh});
+            rx -= gap;
+
+            if (!c2) {
+                int zw = c1 ? 96 : std::clamp(window_w_ / 7, 115, 170);
+                rx -= zw;
+                slider_reader_zoom_.set_visible(true);
+                slider_reader_zoom_.set_bounds(Rect{rx, by, zw, bh});
+                rx -= gap;
+            }
+
+            int mw = btn_reader_margin_.preferred_width(fonts, bh);
+            rx -= mw;
+            btn_reader_margin_.set_visible(true);
+            btn_reader_margin_.set_bounds(Rect{rx, by, mw, bh});
+            rx -= 6;
+
+            int fw = btn_reader_flow_.preferred_width(fonts, bh);
+            rx -= fw;
+            btn_reader_flow_.set_visible(true);
+            btn_reader_flow_.set_bounds(Rect{rx, by, fw, bh});
+            rx -= gap;
+
+            if (has_prev_chapter_ || has_next_chapter_) {
+                int ncw = btn_next_chapter_.preferred_width(fonts, bh);
+                rx -= ncw;
+                btn_next_chapter_.set_visible(true);
+                btn_next_chapter_.set_enabled(has_next_chapter_);
+                btn_next_chapter_.set_bounds(Rect{rx, by, ncw, bh});
+                rx -= 4;
+
+                int pcw = btn_prev_chapter_.preferred_width(fonts, bh);
+                rx -= pcw;
+                btn_prev_chapter_.set_visible(true);
+                btn_prev_chapter_.set_enabled(has_prev_chapter_);
+                btn_prev_chapter_.set_bounds(Rect{rx, by, pcw, bh});
+                rx -= gap;
+            }
         }
+    };
+
+    // Preserve comfortable empty drag space in the middle of the bar (and room for titles).
+    const int needed_gap = (mode_ == TopBarMode::GalleryRoot) ? 112 : 196;
+    compact_level_ = 0;
+    place_main_bar(0);
+    if (rx - lx < needed_gap) {
+        compact_level_ = 1;
+        place_main_bar(1);
+    }
+    if (rx - lx < needed_gap) {
+        compact_level_ = 2;
+        place_main_bar(2);
     }
 
     if ((mode_ == TopBarMode::GalleryRoot || mode_ == TopBarMode::GallerySubdir ||
@@ -1724,6 +1831,9 @@ bool TopBar::handle_event(const SDL_Event& e) {
                         } else if (id == kMenuRememberLight) {
                             if (cb_.on_toggle_remember_light_level) cb_.on_toggle_remember_light_level();
                             rebuild_menu_rows();
+                        } else if (id == kMenuFileManager) {
+                            if (cb_.on_toggle_file_manager) cb_.on_toggle_file_manager();
+                            rebuild_menu_rows();
                         } else if (id == kMenuFramelessTiles) {
                             if (cb_.on_toggle_frameless_tiles) cb_.on_toggle_frameless_tiles();
                             rebuild_menu_rows();
@@ -1841,7 +1951,7 @@ bool TopBar::handle_event(const SDL_Event& e) {
 
     Widget* widgets[] = {
         &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_, &slider_thumb_size_,
         &btn_fullscreen_, &btn_theme_, &btn_menu_,
         &btn_win_min_, &btn_win_max_, &btn_win_close_,
         &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
@@ -1885,7 +1995,7 @@ bool TopBar::wants_hand_cursor() const noexcept {
 
     const Widget* widgets[] = {
         &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_strip_mode_, &slider_thumb_size_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_, &slider_thumb_size_,
         &btn_fullscreen_, &btn_theme_, &btn_menu_,
         &btn_win_min_, &btn_win_max_, &btn_win_close_,
         &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
@@ -1951,6 +2061,7 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     btn_sort_.render(r, theme, fonts);
     btn_sort_dir_.render(r, theme, fonts);
     btn_expand_folders_.render(r, theme, fonts);
+    btn_file_manager_.render(r, theme, fonts);
     btn_strip_mode_.render(r, theme, fonts);
     slider_thumb_size_.render(r, theme, fonts);
     btn_imp_new_.render(r, theme, fonts);
@@ -2393,35 +2504,62 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
         }
     }
 
-    // Whale icon hover version info bubble
-    if (whale_hovered_ && !dropdown_open() && whale_rect_.w > 0) {
-        const std::string ver_label = std::string("Kujira Image v") + kVersionString;
-        int vw = 0, vh = 0;
-        fonts.measure(ver_label, 13, vw, vh);
-        const int pad_x = 12;
-        const int pad_y = 7;
-        const int bw = vw + pad_x * 2;
-        const int bh = vh + pad_y * 2;
-        const int bx = std::clamp(whale_rect_.x - 2, 8, std::max(8, window_w_ - bw - 8));
-        const int by = kMainHeight + 6;
-        Rect bubble{bx, by, bw, bh};
+    // Hover hint bubbles (whale icon version info OR any icon-only / compressed top-bar button)
+    if (!dropdown_open()) {
+        auto draw_hint_bubble = [&](const Rect& anchor, const std::string& tip_text) {
+            if (tip_text.empty() || anchor.w <= 0) return;
+            int vw = 0, vh = 0;
+            fonts.measure(tip_text, 13, vw, vh);
+            const int pad_x = 12;
+            const int pad_y = 7;
+            const int bw = vw + pad_x * 2;
+            const int bh = vh + pad_y * 2;
+            const int target_cx = anchor.x + anchor.w / 2;
+            const int bx = std::clamp(target_cx - bw / 2, 8, std::max(8, window_w_ - bw - 8));
+            const int by = kMainHeight + 6;
+            Rect bubble{bx, by, bw, bh};
 
-        // Soft drop shadow + rounded tooltip bubble
-        ui_draw::fill_rounded_rect(r, Rect{bx + 2, by + 3, bw, bh}, 8, Color{0, 0, 0, 105});
-        ui_draw::fill_rounded_rect(r, bubble, 8, theme.topbar_bg);
-        ui_draw::draw_rounded_rect(r, bubble, 8, theme.card_border);
+            ui_draw::fill_rounded_rect(r, Rect{bx + 2, by + 3, bw, bh}, 8, Color{0, 0, 0, 105});
+            ui_draw::fill_rounded_rect(r, bubble, 8, theme.topbar_bg);
+            ui_draw::draw_rounded_rect(r, bubble, 8, theme.card_border);
 
-        // Small upward caret aligned with whale icon center
-        const int cx = std::clamp(whale_rect_.x + whale_rect_.w / 2, bx + 10, bx + bw - 10);
-        ui_draw::set_color(r, theme.topbar_bg);
-        for (int dy = 0; dy < 5; ++dy) {
-            SDL_RenderDrawLine(r, cx - dy, by - 5 + dy, cx + dy, by - 5 + dy);
+            const int cx = std::clamp(target_cx, bx + 10, bx + bw - 10);
+            ui_draw::set_color(r, theme.topbar_bg);
+            for (int dy = 0; dy < 5; ++dy) {
+                SDL_RenderDrawLine(r, cx - dy, by - 5 + dy, cx + dy, by - 5 + dy);
+            }
+            ui_draw::set_color(r, theme.card_border);
+            SDL_RenderDrawLine(r, cx, by - 5, cx - 5, by);
+            SDL_RenderDrawLine(r, cx, by - 5, cx + 5, by);
+
+            fonts.draw_text(r, tip_text, bx + pad_x, by + pad_y, 13, theme.text);
+        };
+
+        if (whale_hovered_ && whale_rect_.w > 0) {
+            draw_hint_bubble(whale_rect_, std::string("Kujira Image v") + kVersionString);
+        } else {
+            const Button* tip_btns[] = {
+                &btn_back_, &btn_add_folder_, &btn_device_import_,
+                &btn_sort_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_,
+                &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_,
+                &btn_imp_opts_, &btn_imp_go_,
+                &btn_fav_, &btn_info_, &btn_edit_,
+                &btn_reader_flow_, &btn_reader_margin_,
+                &btn_fullscreen_, &btn_theme_, &btn_menu_,
+                &btn_win_min_, &btn_win_max_, &btn_win_close_,
+            };
+            for (const Button* b : tip_btns) {
+                if (!b->visible() || !b->hovered()) continue;
+                // Show hint bubble for icon-only buttons (either permanently icon-only or dynamically compressed)
+                if (b->icon_only() || b->label().empty()) {
+                    std::string tip = b->effective_tooltip();
+                    if (!tip.empty()) {
+                        draw_hint_bubble(b->bounds(), tip);
+                        break;
+                    }
+                }
+            }
         }
-        ui_draw::set_color(r, theme.card_border);
-        SDL_RenderDrawLine(r, cx, by - 5, cx - 5, by);
-        SDL_RenderDrawLine(r, cx, by - 5, cx + 5, by);
-
-        fonts.draw_text(r, ver_label, bx + pad_x, by + pad_y, 13, theme.text);
     }
 }
 

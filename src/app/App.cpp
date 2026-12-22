@@ -249,6 +249,10 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     }
     SDL_SetWindowHitTest(window_, &App::window_hit_test, this);
 
+    if (settings_.window_maximized) {
+        toggle_maximize();
+    }
+
     if (SurfacePtr icon = vector_icons::create_whale_window_icon(64)) {
         SDL_SetWindowIcon(window_, icon.get());
     }
@@ -657,6 +661,7 @@ void App::wire_callbacks() {
         }
     };
     cb.on_enter_select_mode = [this]() { enter_gallery_select_mode(); };
+    cb.on_toggle_file_manager = [this]() { toggle_file_manager_mode(); };
     cb.on_batch_copy = [this]() { batch_copy_selected(); };
     cb.on_batch_move = [this]() { batch_move_selected(); };
     cb.on_batch_favorite = [this]() { batch_favorite_selected(); };
@@ -1005,6 +1010,12 @@ void App::wire_callbacks() {
         }
         sync_topbar();
     });
+    gallery_.set_on_ensure_select_mode([this]() {
+        if (view_state_ != ViewState::Gallery || gallery_select_mode_) return;
+        gallery_select_mode_ = true;
+        gallery_.set_selection_mode(true, false);
+        sync_topbar();
+    });
     gallery_.set_on_context_action([this](size_t index, const GalleryItem& item, GalleryContextAction act) {
         const bool is_archive_member = (!item.previews.empty() && item.previews[0].is_archive_member());
         switch (act) {
@@ -1345,6 +1356,7 @@ void App::sync_topbar() {
         }
     }
     topbar_.set_gallery_has_images(has_imgs);
+    topbar_.set_file_manager_mode(gallery_.file_manager_mode());
     topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
     topbar_.set_roots(all_combined_roots(),
                       all_combined_root_depths(),
@@ -1432,6 +1444,8 @@ void App::open_import_session(const std::string& source_name,
     import_dest_dir_ = default_import_dest();
 
     view_state_ = ViewState::Import;
+    import_auto_fm_triggered_ = false;
+    gallery_.set_file_manager_mode(false);
     gallery_.set_use_item_sections(false);
     gallery_.set_group_by_date(true);
     gallery_.set_selection_mode(true);
@@ -1439,6 +1453,38 @@ void App::open_import_session(const std::string& source_name,
     gallery_.set_items({}, true);
     start_async_import_scan();
     sync_topbar();
+}
+
+void App::toggle_file_manager_mode() {
+    if (view_state_ != ViewState::Gallery && view_state_ != ViewState::Import) return;
+    const bool next = !gallery_.file_manager_mode();
+    gallery_.set_file_manager_mode(next);
+    if (view_state_ == ViewState::Import) {
+        // Respect user's explicit choice for the rest of this import session
+        import_auto_fm_triggered_ = true;
+    } else {
+        gallery_file_manager_mode_ = next;
+    }
+    sync_topbar();
+    show_toast(next ? tr("toast.file_manager_on", "File-manager mode (64px): drag to select")
+                    : tr("toast.file_manager_off", "Standard gallery view"),
+               2.4);
+}
+
+void App::maybe_auto_enable_import_file_manager() {
+    constexpr int kAutoFileManagerThreshold = 200;
+    if (view_state_ != ViewState::Import || !import_source_is_device_ ||
+        import_auto_fm_triggered_ || gallery_.file_manager_mode()) {
+        return;
+    }
+    if (gallery_.selected_count() > kAutoFileManagerThreshold) {
+        import_auto_fm_triggered_ = true;
+        gallery_.set_file_manager_mode(true);
+        sync_topbar();
+        show_toast(tr("toast.import_file_manager_auto",
+                      "Over 200 items selected — switched to 64px file-manager mode (drag to select)"),
+                   4.5);
+    }
 }
 
 void App::start_async_import_scan() {
@@ -1646,7 +1692,12 @@ void App::open_gallery_item(size_t /*index*/, const GalleryItem& item) {
         }
         if (imgs.empty()) return;
 
-        saved_gallery_scroll_ = gallery_.scroll_y();
+        lightbox_return_state_ = view_state_;
+        if (view_state_ == ViewState::Import) {
+            saved_import_scroll_ = gallery_.scroll_y();
+        } else {
+            saved_gallery_scroll_ = gallery_.scroll_y();
+        }
         view_state_ = ViewState::Lightbox;
         lightbox_.open(std::move(imgs), start_idx);
         sync_topbar();
@@ -2132,6 +2183,7 @@ void App::open_dropped_path(const fs::path& raw_path) {
                 active_scan_->cancel.store(true, std::memory_order_release);
                 active_scan_.reset();
             }
+            gallery_.set_file_manager_mode(gallery_file_manager_mode_);
         }
         nav_stack_.push_back(NavFrame{current_subdir_, gallery_.scroll_y()});
         current_subdir_ = p;
@@ -2182,6 +2234,7 @@ void App::navigate_back() {
             return;
         }
         view_state_ = ViewState::Gallery;
+        gallery_.set_file_manager_mode(gallery_file_manager_mode_);
         reload_gallery(false, saved_gallery_scroll_);
         return;
     }
@@ -2203,6 +2256,13 @@ void App::navigate_back() {
             return;
         }
         lightbox_.close();
+        if (lightbox_return_state_ == ViewState::Import) {
+            lightbox_return_state_ = ViewState::Gallery;
+            view_state_ = ViewState::Import;
+            gallery_.set_scroll_y(saved_import_scroll_);
+            sync_topbar();
+            return;
+        }
         view_state_ = ViewState::Gallery;
         if (monitor_dirty_.exchange(false, std::memory_order_acq_rel)) {
             invalidate_scan_cache();
@@ -2304,6 +2364,8 @@ void App::toggle_maximize() {
     }
 #endif
     topbar_.set_maximized(is_maximized_);
+    settings_.window_maximized = is_maximized_;
+    mark_settings_dirty();
 }
 
 SDL_HitTestResult SDLCALL App::window_hit_test(SDL_Window* win,
@@ -2618,11 +2680,15 @@ int App::run() {
             if (e.type == SDL_WINDOWEVENT) {
                 if (e.window.event == SDL_WINDOWEVENT_MAXIMIZED) {
                     is_maximized_ = true;
+                    settings_.window_maximized = true;
+                    mark_settings_dirty();
                     topbar_.set_maximized(true);
                     return;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_RESTORED) {
                     is_maximized_ = false;
+                    settings_.window_maximized = false;
+                    mark_settings_dirty();
                     topbar_.set_maximized(false);
                     return;
                 }
@@ -3088,6 +3154,9 @@ int App::run() {
                 gallery_.append_items(std::move(arrived.front()));
                 arrived.pop_front();
             }
+            if (got_any) {
+                maybe_auto_enable_import_file_manager();
+            }
             if (got_any || active_scan_->running.load(std::memory_order_acquire)) {
                 sync_topbar();
                 needs_redraw = true;
@@ -3101,6 +3170,7 @@ int App::run() {
                 }
                 active_scan_.reset();
                 gallery_.replace_items_preserving_selection(std::move(scanned));
+                maybe_auto_enable_import_file_manager();
                 sync_topbar();
                 needs_redraw = true;
                 if (gallery_.items().empty() && import_source_is_device_) {
@@ -3149,6 +3219,7 @@ int App::run() {
             invalidate_scan_cache();
             LibraryIndex::clear_inspect_cache();
             view_state_ = ViewState::Gallery;
+            gallery_.set_file_manager_mode(gallery_file_manager_mode_);
             // Always return to the exact gallery the user was viewing before entering Import mode
             // (so imports spread across multiple date folders are all visible instead of drilling
             // into only the single last_dest_dir!).
@@ -3755,6 +3826,7 @@ int App::run() {
         }
     }
 
+    settings_.window_maximized = is_maximized_;
     save_current_reading_progress();
     set_cursor_visible(true);
     flush_settings_if_due(0.0, true);

@@ -1910,6 +1910,146 @@ void test_strip_resize_and_root_dropdown_ctx() {
     std::printf("[PASS] test_strip_resize_and_root_dropdown_ctx\n");
 }
 
+void test_file_manager_mode_and_marquee_select() {
+    GalleryView gv;
+    gv.set_group_by_date(true);
+    gv.set_selection_mode(true, true);
+
+    // 25 items across two months: first 15 in Dec 2026, next 10 in Nov 2026
+    std::vector<GalleryItem> items;
+    items.reserve(25);
+    const int64_t dec_ts = 1797292800; // 2026-12-15
+    const int64_t nov_ts = 1794700800; // 2026-11-15
+    for (int i = 0; i < 25; ++i) {
+        GalleryItem it;
+        it.kind = ItemKind::Image;
+        it.name = "IMG_" + std::to_string(i + 1) + ".jpg";
+        it.path = fs::path("/virtual/phone") / it.name;
+        it.date_taken = (i < 15) ? dec_ts : nov_ts;
+        it.mtime = it.date_taken;
+        it.already_imported = false;
+        it.previews.push_back(MediaKey{it.path, {}});
+        items.push_back(std::move(it));
+    }
+    gv.set_items(std::move(items), true);
+    CHECK(gv.selected_count() == 25);
+
+    // Enable compact 64x64 file-manager mode
+    gv.set_file_manager_mode(true);
+    CHECK(gv.file_manager_mode());
+
+    const Rect vp{0, 54, 960, 600};
+    // Layout has pad_x=12, pad_y=10, header_h=30 -> first row starts at y = 54 + 10 + 30 = 94, cell_h=88
+    // Drag a marquee over the first ~3 columns of row 0 (x=15..270, y=100..160) -> replaces all 25 with just those 3!
+    auto send_mouse = [&](Uint32 type, int x, int y, Uint8 clicks = 1) {
+        SDL_Event e{};
+        e.type = type;
+        if (type == SDL_MOUSEMOTION) {
+            e.motion.x = x;
+            e.motion.y = y;
+        } else {
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.x = x;
+            e.button.y = y;
+            e.button.clicks = clicks;
+        }
+        gv.handle_event(e, vp);
+    };
+
+    send_mouse(SDL_MOUSEBUTTONDOWN, 14, 102);
+    send_mouse(SDL_MOUSEMOTION, 260, 155);
+    CHECK(gv.is_marquee_selecting());
+    send_mouse(SDL_MOUSEBUTTONUP, 260, 155);
+    CHECK(!gv.is_marquee_selecting());
+    const int after_marquee = gv.selected_count();
+    CHECK(after_marquee >= 2 && after_marquee <= 4);
+    CHECK(gv.selected_flags()[0]);
+    CHECK(gv.selected_flags()[1]);
+    CHECK(!gv.selected_flags()[24]);
+
+    // Section group-select: toggling section 0 selects all 15 Dec items; toggling again deselects them
+    gv.toggle_section_selection(0);
+    CHECK(gv.selected_count() == 15);
+    gv.toggle_section_selection(0);
+    CHECK(gv.selected_count() == 0);
+
+    // Double-click in file-manager selection mode triggers on_activate without flipping item's selection
+    int activated_idx = -1;
+    gv.set_on_activate([&](size_t idx, const GalleryItem&) { activated_idx = static_cast<int>(idx); });
+    gv.toggle_selection(0);
+    CHECK(gv.selected_flags()[0]);
+    send_mouse(SDL_MOUSEBUTTONDOWN, 40, 120, 1);
+    send_mouse(SDL_MOUSEBUTTONUP, 40, 120, 1);
+    send_mouse(SDL_MOUSEBUTTONDOWN, 40, 120, 2);
+    send_mouse(SDL_MOUSEBUTTONUP, 40, 120, 2);
+    CHECK(activated_idx == 0);
+    CHECK(gv.selected_flags()[0]); // Restored to pre-click-1 state!
+
+    // Marquee drag in normal gallery mode auto-triggers on_ensure_select_mode
+    gv.set_selection_mode(false);
+    bool ensured = false;
+    gv.set_on_ensure_select_mode([&]() {
+        ensured = true;
+        gv.set_selection_mode(true, false);
+    });
+    send_mouse(SDL_MOUSEBUTTONDOWN, 14, 102);
+    send_mouse(SDL_MOUSEMOTION, 180, 150);
+    send_mouse(SDL_MOUSEBUTTONUP, 180, 150);
+    CHECK(ensured);
+    CHECK(gv.selection_mode());
+    CHECK(gv.selected_count() >= 2);
+
+    // Settings window_maximized roundtrip
+    {
+        fs::path max_ini = fs::temp_directory_path() / "kujira_test_maximized.ini";
+        std::error_code ec;
+        fs::remove(max_ini, ec);
+        Settings s1;
+        s1.window_width = 1100;
+        s1.window_height = 720;
+        s1.window_maximized = true;
+        CHECK(s1.save(max_ini));
+
+        Settings s2;
+        CHECK(s2.load(max_ini));
+        CHECK(s2.window_width == 1100);
+        CHECK(s2.window_height == 720);
+        CHECK(s2.window_maximized == true);
+        fs::remove(max_ini, ec);
+    }
+
+    // Responsive TopBar: compresses text buttons into icons on narrow windows while preserving drag space
+    {
+        SDL_Window* win = SDL_CreateWindow("tb", 0, 0, 900, 600, SDL_WINDOW_HIDDEN);
+        SDL_Renderer* ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE) : nullptr;
+        if (win && ren) {
+            FontManager fm;
+            fm.init(platform::find_ui_font_path());
+            TopBar tb;
+            tb.set_mode(TopBarMode::GalleryRoot);
+            tb.set_gallery_has_images(true);
+            tb.layout(1400, fm);
+            CHECK(!tb.is_compact());
+            CHECK(tb.middle_drag_gap() >= 112);
+
+            tb.layout(860, fm);
+            CHECK(tb.is_compact());
+            CHECK(tb.middle_drag_gap() >= 96);
+
+            tb.set_mode(TopBarMode::GallerySelect);
+            tb.layout(860, fm);
+            CHECK(tb.is_compact());
+            CHECK(tb.middle_drag_gap() >= 96);
+
+            fm.shutdown();
+        }
+        if (ren) SDL_DestroyRenderer(ren);
+        if (win) SDL_DestroyWindow(win);
+    }
+
+    std::printf("[PASS] test_file_manager_mode_and_marquee_select\n");
+}
+
 } // namespace
 
 int main(int /*argc*/, char* /*argv*/[]) {
@@ -1940,6 +2080,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     test_sort_reverse_and_semver();
     test_adaptive_frame_pacer();
     test_strip_resize_and_root_dropdown_ctx();
+    test_file_manager_mode_and_marquee_select();
 
     fixtures::cleanup();
 

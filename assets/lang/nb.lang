@@ -217,6 +217,13 @@ toast.up_to_date = Du har nyeste versjon (v{0})
 toast.update_available = Oppdatering tilgjengelig: {0} — åpner nedlastingsside
 toast.update_failed = Kunne ikke se etter oppdateringer (frakoblet?)
 toast.scan_depth_set = Skannedybde for mappe: {0}
+btn.file_manager = Ikoner
+menu.file_manager = Filbehandler-modus (64px)
+gallery.select_group = Velg
+gallery.deselect_group = Fjern
+toast.file_manager_on = Filbehandler-modus (64px): dra for å merke
+toast.file_manager_off = Vanlig gallerivisning
+toast.import_file_manager_auto = Over 200 valgt — byttet til 64px filbehandler-modus (dra for å merke)
 
 month.0 = Januar
 month.1 = Februar
