@@ -226,6 +226,30 @@ if(MINGW)
     target_link_libraries(kujira PRIVATE -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic)
 endif()
 
+# --- Render-checksum harness (round-5, shortlist #5) ---
+# Run from the repo root under SDL_VIDEODRIVER=dummy; diff the printed hashes
+# before/after a render carve. Not part of the app or the test suite.
+add_executable(render_checksum
+    tools/render_checksum.cpp
+    tests/test_fixtures.cpp
+)
+target_include_directories(render_checksum PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(render_checksum PRIVATE kujira_core)
+if(MINGW)
+    target_link_options(render_checksum PRIVATE -static-libgcc -static-libstdc++)
+    target_link_libraries(render_checksum PRIVATE -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic)
+endif()
+if(WIN32 AND CMAKE_CROSSCOMPILING)
+    target_compile_definitions(render_checksum PRIVATE KUJIRA_SOURCE_DIR="Z:${CMAKE_SOURCE_DIR}")
+else()
+    target_compile_definitions(render_checksum PRIVATE KUJIRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endif()
+if(MSVC)
+    target_compile_options(render_checksum PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(render_checksum PRIVATE -Wall -Wextra -Wpedantic -Wno-unused-parameter)
+endif()
+
 # Copy pluggable language files next to the built executable
 add_custom_command(TARGET kujira POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
