@@ -26,7 +26,7 @@ main.cpp
        │    ├─ ZipArchive       — miniz wrapper with cached entry lists for .cbz/.zip archives
        │    ├─ DirectoryMonitor — lightweight background polling for filesystem changes
        │    └─ Importer         — camera/SD/MTP streaming scan, deduplication, date-subfolder copy
-       ├─ Core utilities (src/core/) — Types, Utf8, Settings, Favorites, ReadingProgress, I18n, NaturalSort, ThreadPool, ScanCache, AsyncJob, PeriodicGate
+       ├─ Core utilities (src/core/) — Types, Utf8, Settings, Favorites, ReadingProgress, I18n, NaturalSort, ThreadPool, ScanCache, AsyncJob, PeriodicGate, DateTime
        └─ Platform layer (src/platform/) — OS pickers, Trash, clipboard, wallpaper, WPD (Windows), GTK3 (Linux)
 ```
 
@@ -54,6 +54,7 @@ main.cpp
 - **`ThreadPool.hpp/.cpp`**: Priority worker pool supporting high-priority visible requests and cancellable background work.
 - **`AsyncJob.hpp`**: Common lifecycle (cancel flag, completion flag, payload mutex) behind every pool-job struct in `App` and `LightboxView`; job-specific state stays in the derived struct.
 - **`PeriodicGate.hpp`**: Frame-time timing gate covering the app's timer idioms — countdown (`arm`/`tick_down`, toasts, debounced settings save) and count-up (`advance`/`reached`, `tick_up`, device polling, chrome auto-hide).
+- **`DateTime.hpp`**: One home for epoch→local-time conversion (`epoch_to_local_tm`): the non-positive-epoch guard plus the Windows `localtime_s` / POSIX `localtime_r` dispatch that used to be hand-rolled at every date site.
 
 ### `src/index/` — Library Scanning, Archives & Camera Import
 - **`LibraryIndex.hpp/.cpp`**:
@@ -81,11 +82,13 @@ main.cpp
 - **`VectorIcons.hpp/.cpp`**: Procedural vector icon renderer (brand whale fluke, swimming whale loader, navigation/editing icons, and frameless window Min/Max/Restore/Close glyphs).
 - **`Widget`, `Button`, `Slider`, `ScrollBar`**: Lightweight retained-bounds widgets; `ScrollBar` supports both vertical and horizontal orientations.
 - **`AutoScrollState.hpp`**: Shared drag-to-scroll state (press origin + live pointer position) used by `GalleryView` and `StripReaderView`.
-- **`TopBar.hpp/.cpp`**: Single persistent chrome bar adapting to 6 modes (`GalleryRoot`, `GallerySubdir`, `GallerySelect`, `Import`, `Lightbox`, `StripReader`), plus floating popovers (root switcher, `≡` hamburger menu, `< Language` and `< Comic & Scroll` flyout sub-menus, `More v` PhotoEngine popover, Import options popover) and `is_draggable_point()` for frameless window dragging. Implementation is split by responsibility: `TopBar.cpp` (state, setters, menu rows), `TopBarLayout.cpp` (layout & popover geometry), `TopBarEvents.cpp` (input routing), `TopBarRender.cpp` (drawing), with `TopBarInternal.hpp` holding the shared menu identifiers.
+- **`MouseState.hpp`**: `mouse_state()` unpacks `SDL_GetMouseState` once (x, y, button mask) — shared by the app loop and every view that zooms or reveal-tests under the cursor.
+- **`TopBarState.hpp`**: One value object describing everything TopBar renders; `TopBar::apply(const TopBarState&)` pushes it in a single call instead of chaining ~30 setters per sync.
+- **`TopBar.hpp/.cpp`**: Single persistent chrome bar adapting to 6 modes (`GalleryRoot`, `GallerySubdir`, `GallerySelect`, `Import`, `Lightbox`, `StripReader`), plus floating popovers (root switcher, `≡` hamburger menu, `< Language` and `< Comic & Scroll` flyout sub-menus, `More v` PhotoEngine popover, Import options popover) and `is_draggable_point()` for frameless window dragging. Implementation is split by responsibility: `TopBar.cpp` (state, setters, menu rows), `TopBarLayout.cpp` (layout & popover geometry), `TopBarEvents.cpp` (input routing), `TopBarRender.cpp` (drawing), with `TopBarInternal.hpp` holding the shared menu identifiers. State pushes go through the one `TopBar::apply(const TopBarState&)` call; the former `sync_lightbox_topbar` partial push was folded into `sync_topbar`.
 
 ### `src/views/` — Main Workspace Views
 - **`GalleryView.hpp/.cpp`**: Virtualized grid layout with collapsible section headers, 2×2 folder/archive collage cards, fast-scroll settle detection (immediate settle on `PageUp`/`PageDown`/`Home`/`End`), floating scrollbar timeline date pill, batch selection mode, and anchored `Ctrl+Wheel` tile resizing. Like `TopBar`, the implementation is split by responsibility across four files sharing the one public header: `GalleryView.cpp` (state, selection model, scroll physics), `GalleryViewLayout.cpp` (grid geometry + hit tests), `GalleryViewEvents.cpp` (event-domain dispatch) and `GalleryViewRender.cpp` (drawing).
-- **`LightboxView.hpp/.cpp`**: Async high-res photo loader with smooth cursor-anchored zoom/pan, EXIF overlay, wall-clock slideshow with crossfade, live PhotoEngine preview + before/after compare, interactive crop handles with aspect ratios, and non-destructive save copy / email copy.
+- **`LightboxView.hpp/.cpp`**: Async high-res photo loader with smooth cursor-anchored zoom/pan, EXIF overlay, wall-clock slideshow with crossfade, live PhotoEngine preview + before/after compare, interactive crop handles with aspect ratios, and non-destructive save copy / email copy. `render` is a dispatcher over four draw helpers in draw order (image pass incl. crop overlay, edge prev/next buttons, info popover, context menu).
 - **`StripReaderView.hpp/.cpp`**: Continuous strip/comic reader supporting `Vertical`, `Horizontal` (LTR), and `HorizontalRTL` (Manga) flow, configurable page margin, windowed async page decoding with incremental window bookkeeping (queue/live-texture counters and an O(log n) eviction set — no per-frame full-library sweeps on long `.cbz` files), viewport-anchored zoom & direction switching, `Light-`/`Light+` dimmer overlay, and reverse scroll/zoom options.
 
 ### `src/platform/` — OS Integration

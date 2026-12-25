@@ -163,4 +163,13 @@ ships whenever a networked machine is available.
 | 6 | M2 + M3 | `e935e69` | `kIdleWaitHot/Io/IdleMs` pacing ladder, `kSlideshowChromeHideSec`, and the toast pill chrome constants (`kToastPadX/Y`, `kToastBottomMargin`, text insets). |
 | — | J1 guardrail | `5d61523` | `test_keyboard_dispatch` pins F11/F (global), F2 (gallery), `[` (strip — state-gated, must not fire in gallery) and Ctrl+F (filter bar); `handle_keyboard_event` moved to public for the test. Suite now **22 groups**. |
 
-Remaining round-4 items are the optional/parked ones: N1 (`ui::mouse_state()`), N2 (`core/DateTime.hpp`), H1 (`LightboxView::render`, only if it grows), H2 (one TopBar state push).
+## Optional tier (done) — one commit each, suite green per commit
+
+| Item | Commit | Notes |
+|---|---|---|
+| N1 | `6d7015e` | `src/ui/MouseState.hpp` — `mouse_state()` unpacks `SDL_GetMouseState` once (x, y, button mask); all four hand-decoded sites (App, GalleryView, StripReader, Lightbox) share it. The two `SDL_GetGlobalMouseState` sites in `AppEvents.cpp` are screen coordinates for window dragging — deliberately left alone. |
+| N2 | `d8a8aeb` | `src/core/DateTime.hpp` — `epoch_to_local_tm()` owns the non-positive-epoch guard + `localtime_s`/`localtime_r` dispatch. The Exif gate resolved as predicted: Exif parses/formats EXIF *strings*, but its file-local `to_local_tm` was byte-identical to the dispatch, so Exif, `epoch_to_month_key` and `format_short_ymd` all route through the shared primitive (guard semantics unit-tested in `test_exif_dates_and_favorites`; `tm_year` is years-since-1900). `PlatformLinux`'s trashinfo stamp stays a plain `localtime_r` (Linux-only, no dispatch to dedupe). |
+| H2 | `2701002` | `src/ui/TopBarState.hpp` + `TopBar::apply(const TopBarState&)` — one value object, one push. `sync_topbar` fills the struct per view state; `sync_lightbox_topbar` is deleted and `lightbox_.set_on_changed` routes to `sync_topbar()` (its body was a strict subset). `set_mode` still runs first inside `apply()` so the edit-strip reset semantics are unchanged (`close_dropdown()` already clears the popovers). |
+| H1 | `0b7c6ba` | `LightboxView::render` → dispatcher + `render_image_pass` / `render_edge_nav` / `render_info_popover` / `render_context_menu`; FNV-1a pixel checksum over 6 scenes (plain, info, crop, compare, right-click menu, loading) identical before/after. Harness lesson: the load loop must sleep between `update()` calls or the worker starves and the checksum drifts run-to-run — the suite's bounded top-up idiom applies here too. |
+
+That closes every scheduled round-4 item; only the parked ones remain (H4/INI rewrite in `FIX_PLAN.md`, `v0.4.0` release per `RELEASING.md`).
