@@ -83,7 +83,7 @@ instead of reaching into one member bag. Only worth doing if TopBar keeps growin
 
 ## C. Logic consolidation (behavior-preserving, math-adjacent → needs the test net)
 
-### C1 — One source of truth for the scan-mode dispatch (M, low risk)
+### C1 — One source of truth for the scan-mode dispatch (M, low risk) ✅ done `f6f056b` `65dac81`
 `App::reload_gallery` (`App.cpp:1214–1324`) encodes the *same* mode selection **twice**:
 1. the cache-key prefix builder (`"E|"/"F|"/"C|"`, `D|/N|`, `R|/A|`, roots vs subdir, :1242–1254), and
 2. the 7-branch `folder_mode`/`is_favorites` dispatch inside the worker lambda (:1287–1305).
@@ -94,7 +94,7 @@ same enum. Today a new mode must be edited in three places (App dispatch, key bu
 **Guardrails:** existing scan-cache + gallery tests; add a tiny unit test that `scan_for` agrees
 with the per-mode functions on the fixture library.
 
-### C2 — StripReader axis abstraction (M, medium risk — guarded by new tests)
+### C2 — StripReader axis abstraction (M, medium risk — guarded by new tests) ✅ done `b1affc8`
 `StripReaderView` mirrors the same math vertically/horizontally in three places:
 `render()` (:928+, two ~50-line branches), `sync_viewport()` (:322+, two ~35-line anchor loops),
 `clamp_scroll()` (:388+, two ~20-line blocks). RTL adds a third variant.
@@ -106,14 +106,14 @@ makes RTL a sign flip instead of a copy.
 `test_strip_resize_and_root_dropdown_ctx` already pin the observable behavior; add one
 horizontal-RTL anchor test before starting.
 
-### C3 — Fold the parallel item caches into one struct (S–M, low risk)
+### C3 — Fold the parallel item caches into one struct (S–M, low risk) ✅ done `2118420`
 `App` keeps `gallery_all_items_`, `all_item_search_keys_`, `all_item_month_labels_` as three
 parallel vectors kept in sync by `rebuild_item_search_caches()` (with a defensive size-mismatch
 rebuild in `apply_gallery_filter`). Wrap them in one `ItemSearchIndex { std::vector<GalleryItem> items;
 std::vector<std::string> keys, months; void rebuild(const std::vector<GalleryItem>&); bool consistent() const; }`
 so the invariant lives in one place and the defensive check becomes `consistent()`.
 
-### C4 — `ScanCache` value class (S–M, low risk)
+### C4 — `ScanCache` value class (S–M, low risk) ✅ done `29d76c4`
 The Phase-2.1 scan-cache invariant is spread across three `App` members (`gallery_scan_cache_`,
 `scan_cache_order_`, `scan_cache_bytes_`) plus inline eviction logic in `reload_gallery` and
 `collect_async_results`. A tiny `ScanCache { put(key, items); get(key); invalidate(); }` class
@@ -158,10 +158,13 @@ is genuinely hard to read afterwards.
 | 1 | A1 + A2 (+ D1) ✅ | S | trivial | pure dedup/hygiene, no math |
 | 2 | B1 ✅ | M | trivial | kills the last 800-line function in App |
 | 3 | B2 (GalleryView → Lightbox → StripReader → App) ✅ | 4×M | trivial | biggest navigability win; TopBar recipe reused |
-| 4 | C3 + C4 | S–M | low | make the phase-2/3.4 invariants self-contained |
-| 5 | C1 | M | low | one source of truth for scan modes |
-| 6 | C2 | M | medium | half the mirrored StripReader math; test-first |
+| 4 | C3 + C4 ✅ | S–M | low | make the phase-2/3.4 invariants self-contained |
+| 5 | C1 ✅ | M | low | one source of truth for scan modes |
+| 6 | C2 ✅ | M | medium | half the mirrored StripReader math; test-first |
 | 7 | B3 / D2 | optional | — | only if growth demands it |
+
+**All batches 1–6 complete.** Remaining optional items: B3 (per-popover state structs in TopBar)
+and D2 (table-driven key maps) — deferred until growth demands them.
 
 **Post-B2 state:** every public event handler ≤ ~50 lines of dispatch; the largest remaining
 functions are `GalleryView::render` (658), `App::run` (537) and `App::collect_async_results` (214) —
