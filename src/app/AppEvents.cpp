@@ -362,6 +362,44 @@ bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& need
             }
             if (e.type == SDL_KEYDOWN) {
                 const bool ctrl = (e.key.keysym.mod & KMOD_CTRL) != 0;
+                if (handle_filter_bar_keys(e, ctrl)) return true;
+                if (e.key.keysym.sym == SDLK_f || e.key.keysym.sym == SDLK_F11) {
+                    toggle_fullscreen();
+                    return true;
+                }
+                if (handle_strip_reader_keys(e, ctrl)) return true;
+                if (e.key.keysym.sym == SDLK_t && ctrl) {
+                    settings_.theme = (settings_.theme == ThemeMode::DarkOcean)
+                                          ? ThemeMode::LightSeaMist
+                                          : ThemeMode::DarkOcean;
+                    topbar_.set_theme_mode(settings_.theme);
+                    persist_settings();
+                    return true;
+                }
+                if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_BACKSPACE) {
+                    if (view_state_ == ViewState::Gallery && gallery_.has_context_menu() &&
+                        e.key.keysym.sym == SDLK_ESCAPE) {
+                        gallery_.close_context_menu();
+                    } else if (view_state_ == ViewState::Lightbox && lightbox_.has_context_menu() &&
+                               e.key.keysym.sym == SDLK_ESCAPE) {
+                        lightbox_.close_context_menu();
+                    } else if (topbar_.dropdown_open()) {
+                        topbar_.close_dropdown();
+                    } else if (view_state_ != ViewState::Gallery || gallery_select_mode_ ||
+                               !nav_stack_.empty()) {
+                        navigate_back();
+                    } else if (is_fullscreen_) {
+                        toggle_fullscreen();
+                    }
+                    return true;
+                }
+                if (handle_gallery_keys(e, ctrl)) return true;
+                if (handle_lightbox_keys(e, ctrl)) return true;
+            }
+    return false;
+}
+
+bool App::handle_filter_bar_keys(const SDL_Event& e, bool ctrl) {
                 if (view_state_ == ViewState::Gallery && ctrl && e.key.keysym.sym == SDLK_f) {
                     toggle_filter_bar(!filter_open_);
                     return true;
@@ -391,10 +429,10 @@ bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& need
                         return true;
                     }
                 }
-                if (e.key.keysym.sym == SDLK_f || e.key.keysym.sym == SDLK_F11) {
-                    toggle_fullscreen();
-                    return true;
-                }
+    return false;
+}
+
+bool App::handle_strip_reader_keys(const SDL_Event& e, bool ctrl) {
                 if (view_state_ == ViewState::StripReader && !ctrl) {
                     if (e.key.keysym.sym == SDLK_LEFTBRACKET) {
                         open_sibling_chapter(-1);
@@ -405,31 +443,10 @@ bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& need
                         return true;
                     }
                 }
-                if (e.key.keysym.sym == SDLK_t && ctrl) {
-                    settings_.theme = (settings_.theme == ThemeMode::DarkOcean)
-                                          ? ThemeMode::LightSeaMist
-                                          : ThemeMode::DarkOcean;
-                    topbar_.set_theme_mode(settings_.theme);
-                    persist_settings();
-                    return true;
-                }
-                if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_BACKSPACE) {
-                    if (view_state_ == ViewState::Gallery && gallery_.has_context_menu() &&
-                        e.key.keysym.sym == SDLK_ESCAPE) {
-                        gallery_.close_context_menu();
-                    } else if (view_state_ == ViewState::Lightbox && lightbox_.has_context_menu() &&
-                               e.key.keysym.sym == SDLK_ESCAPE) {
-                        lightbox_.close_context_menu();
-                    } else if (topbar_.dropdown_open()) {
-                        topbar_.close_dropdown();
-                    } else if (view_state_ != ViewState::Gallery || gallery_select_mode_ ||
-                               !nav_stack_.empty()) {
-                        navigate_back();
-                    } else if (is_fullscreen_) {
-                        toggle_fullscreen();
-                    }
-                    return true;
-                }
+    return false;
+}
+
+bool App::handle_gallery_keys(const SDL_Event& e, bool ctrl) {
                 if (view_state_ == ViewState::Gallery && ctrl && e.key.keysym.sym == SDLK_a &&
                     gallery_select_mode_) {
                     gallery_.select_all();
@@ -497,6 +514,10 @@ bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& need
                     start_slideshow_from_gallery();
                     return true;
                 }
+    return false;
+}
+
+bool App::handle_lightbox_keys(const SDL_Event& e, bool ctrl) {
                 if (view_state_ == ViewState::Lightbox) {
                     if (e.key.keysym.sym == SDLK_e && !ctrl) {
                         bool next = !lightbox_.edit_mode();
@@ -550,7 +571,6 @@ bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& need
                         return true;
                     }
                 }
-            }
     return false;
 }
 

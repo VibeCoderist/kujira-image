@@ -71,6 +71,12 @@ private:
     bool handle_rename_dialog_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
     bool handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
     bool handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+
+    // Keyboard-handler domains (dispatched by handle_keyboard_event in order)
+    bool handle_filter_bar_keys(const SDL_Event& e, bool ctrl);
+    bool handle_strip_reader_keys(const SDL_Event& e, bool ctrl);
+    bool handle_gallery_keys(const SDL_Event& e, bool ctrl);
+    bool handle_lightbox_keys(const SDL_Event& e, bool ctrl);
     bool handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
     void collect_async_results(double raw_dt, bool& needs_redraw);
 
