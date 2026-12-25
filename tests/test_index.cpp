@@ -599,10 +599,11 @@ void test_utf8_and_cache_prune() {
     // 4. Regression test: draw_text_ellipsized on multi-byte UTF-8 labels (e.g. "Gjør om",
     //    "Rückgängig", "Påske_Søndag_Åse") must always terminate cleanly at every width!
     {
-        SDL_Window* win = SDL_CreateWindow("utf8_test", 0, 0, 200, 64, SDL_WINDOW_HIDDEN);
-        SDL_Renderer* ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE) : nullptr;
-        FontManager fm;
-        if (ren && fm.init()) {
+        fixtures::RenderContext rc("utf8_test", 200, 64);
+        fixtures::TestFonts tf;
+        if (rc.valid() && tf.ready) {
+            SDL_Renderer* ren = rc.renderer;
+            FontManager& fm = tf.fonts;
             const char* samples[] = {
                 "Gjør om", "Tilbakestill", "Rückgängig", "Påske_Søndag_Åse", "Återställ", "Rétablir",
             };
@@ -612,8 +613,6 @@ void test_utf8_and_cache_prune() {
                 }
             }
         }
-        if (ren) SDL_DestroyRenderer(ren);
-        if (win) SDL_DestroyWindow(win);
     }
 
     // 5. Platform hooks smoke test (font discovery + WPD COM camera detection on Windows/Wine)

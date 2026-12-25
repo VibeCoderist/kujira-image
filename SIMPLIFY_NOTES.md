@@ -14,7 +14,7 @@ Sizes: **S** ≤ ~1 h · **M** half day · **L** day+. Risk is judged against th
 
 ## A. Quick wins
 
-### A1 — Finish the `Strings.hpp` consolidation (S, trivial risk)
+### A1 — Finish the `Strings.hpp` consolidation (S, trivial risk) ✅ done `15ca785`
 `src/core/Strings.hpp` (trim / ascii_lower / MTP predicate) landed in 4.1 but three files were
 outside its reach:
 - `src/platform/PlatformLinux.cpp:53` — local `trim()` (≈10 call sites) → `trim_whitespace`.
@@ -26,7 +26,7 @@ outside its reach:
   in all five places.
 **Done when:** no per-file trim/lower helpers remain outside `Strings.hpp`.
 
-### A2 — Persistence call sites (S, small behavior note)
+### A2 — Persistence call sites (S, small behavior note) ✅ done `e4550bd`
 `App.cpp` calls `settings_.save(Settings::default_file_path())` **24×** and
 `favorites_.save(Favorites::default_file_path())` **12×** inline, while a debounced mechanism
 (`mark_settings_dirty()` + `flush_settings_if_due()`) already exists for slider writes.
@@ -124,7 +124,7 @@ self-contained and directly unit-testable without an `App`.
 
 ## D. Test-side polish
 
-### D1 — Shared render context fixture (S, test-only)
+### D1 — Shared render context fixture (S, test-only) ✅ done — 0 raw `SDL_CreateRenderer` left in the suite
 `SDL_CreateRenderer` appears 8× and `FontManager fm;` 5× across `test_index/test_media/test_views`,
 each with its own window cleanup boilerplate. Add `fixtures::render_context()` (RAII: window +
 software renderer + fonts + theme, cleans up on destruction). Pure test hygiene.
@@ -155,7 +155,7 @@ is genuinely hard to read afterwards.
 
 | # | Item | Size | Risk | Why here |
 |---|------|------|------|-----------|
-| 1 | A1 + A2 (+ D1) | S | trivial | pure dedup/hygiene, no math |
+| 1 | A1 + A2 (+ D1) ✅ | S | trivial | pure dedup/hygiene, no math |
 | 2 | B1 | M | trivial | kills the last 800-line function in App |
 | 3 | B2 (GalleryView → Lightbox → StripReader → App) | 4×M | trivial | biggest navigability win; TopBar recipe reused |
 | 4 | C3 + C4 | S–M | low | make the phase-2/3.4 invariants self-contained |

@@ -238,10 +238,9 @@ void test_thumb_cache_and_lru() {
     std::error_code ec;
     fs::remove_all(cache_dir, ec);
 
-    SDL_Window* win = SDL_CreateWindow("test", 0, 0, 64, 64, SDL_WINDOW_HIDDEN);
-    CHECK(win != nullptr);
-    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    CHECK(ren != nullptr);
+    fixtures::RenderContext rc("test", 64, 64);
+    CHECK(rc.valid());
+    SDL_Renderer* ren = rc.renderer;
 
     {
         ThumbCache cache(cache_dir, 16, 2);
@@ -283,8 +282,6 @@ void test_thumb_cache_and_lru() {
         CHECK(cache.gpu_cached_count() == 1);
     }
 
-    SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
     fs::remove_all(cache_dir, ec);
     std::printf("[PASS] test_thumb_cache_and_lru\n");
 }
@@ -649,13 +646,11 @@ void test_scale_2500_images_and_whale_loader() {
     CHECK(ms < 250.0); // 2500 items + 7 resizes + 100 hit-tests in well under 250ms!
 
     // Smoke-test swimming whale loader rendering under software renderer
-    SDL_Window* win = SDL_CreateWindow("whale_test", 0, 0, 320, 240, SDL_WINDOW_HIDDEN);
-    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    CHECK(win && ren);
+    fixtures::RenderContext rc("whale_test", 320, 240);
+    CHECK(rc.valid());
+    SDL_Renderer* ren = rc.renderer;
     const auto& theme = theme_palette(ThemeMode::DarkOcean);
     vector_icons::draw_swimming_whale(ren, 160, 120, 1.25, theme.accent, theme.text_muted);
-    SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
 
     std::printf("[PASS] test_scale_2500_images_and_whale_loader (%.1f ms)\n", ms);
 }

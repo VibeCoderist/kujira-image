@@ -53,12 +53,13 @@ void test_strip_reader_anchored_zoom() {
     auto pages = LibraryIndex::list_archive_images(pics_dir / "184.cbz");
     CHECK(pages.size() == 18);
 
-    SDL_Window* win = SDL_CreateWindow("strip_test", 0, 0, 1000, 800, SDL_WINDOW_HIDDEN);
-    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    CHECK(win && ren);
+    fixtures::RenderContext rc("strip_test", 1000, 800);
+    CHECK(rc.valid());
+    SDL_Renderer* ren = rc.renderer;
 
     {
-        FontManager fm;
+        fixtures::TestFonts tfm;
+        FontManager& fm = tfm.fonts;
         StripReaderView view;
         Rect vp{0, 54, 1000, 746};
         view.open("184", pages, 1.0f, 0);
@@ -214,8 +215,6 @@ void test_strip_reader_anchored_zoom() {
         fs::remove(prog_file, ec);
     }
 
-    SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
     std::printf("[PASS] test_strip_reader_anchored_zoom\n");
 }
 
@@ -249,9 +248,9 @@ void test_i18n_and_foldable_sections() {
 
     // Verify LightboxView slideshow uses real wall-clock time (rapid update() calls never speed up slides)
     {
-        SDL_Window* win = SDL_CreateWindow("slide_test", 0, 0, 128, 128, SDL_WINDOW_HIDDEN);
-        SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-        CHECK(win && ren);
+        fixtures::RenderContext rc("slide_test", 128, 128);
+        CHECK(rc.valid());
+        SDL_Renderer* ren = rc.renderer;
         fs::path pics_dir = fixtures::library().root;
         auto imgs = LibraryIndex::list_directory_images(pics_dir);
         CHECK(imgs.size() >= 2);
@@ -288,8 +287,6 @@ void test_i18n_and_foldable_sections() {
             CHECK(lb.handle_event(pinch, lb_vp));
             CHECK(lb.zoom() < zoomed_in);
         }
-        SDL_DestroyRenderer(ren);
-        SDL_DestroyWindow(win);
     }
 
     // Test folding / unfolding folder separator headers in GalleryView
@@ -412,9 +409,9 @@ void test_delete_restore_thumb_and_lightbox_sync() {
         }
         MediaKey k_anim = make_key(tmp_root / "anim.gif");
         {
-            SDL_Window* win = SDL_CreateWindow("anim_test", 0, 0, 64, 64, SDL_WINDOW_HIDDEN);
-            SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-            CHECK(win && ren);
+            fixtures::RenderContext rc("anim_test", 64, 64);
+            CHECK(rc.valid());
+            SDL_Renderer* ren = rc.renderer;
             LightboxView lb;
             lb.open({k_anim}, 0);
             for (int w = 0; w < 100 && lb.is_loading(); ++w) {
@@ -437,8 +434,6 @@ void test_delete_restore_thumb_and_lightbox_sync() {
                 CHECK(lb2.current_exif().date_taken_epoch > 0);
                 lb2.shutdown();
             }
-            SDL_DestroyRenderer(ren);
-            SDL_DestroyWindow(win);
         }
         // 2000x2000 frames (~16 MB RGBA each) must stop well before the 240-frame cap.
         CHECK(LightboxView::anim_frames_within_budget(240, 2000ULL * 2000ULL) == 37);
@@ -457,13 +452,13 @@ void test_strip_resize_and_root_dropdown_ctx() {
     auto pages = LibraryIndex::list_archive_images(pics_dir / "184.cbz");
     CHECK(pages.size() == 18);
 
-    SDL_Window* win = SDL_CreateWindow("resize_ctx_test", 0, 0, 1000, 700, SDL_WINDOW_HIDDEN);
-    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    CHECK(win && ren);
+    fixtures::RenderContext rc("resize_ctx_test", 1000, 700);
+    CHECK(rc.valid());
+    SDL_Renderer* ren = rc.renderer;
 
     {
-        FontManager fm;
-        fm.init();
+        fixtures::TestFonts tf;
+        FontManager& fm = tf.fonts;
         const auto& theme = theme_palette(ThemeMode::DarkOcean);
 
         // 1. Horizontal strip reader stays anchored on the exact same page across
@@ -605,8 +600,6 @@ void test_strip_resize_and_root_dropdown_ctx() {
         fs::remove(depth_ini, ec);
     }
 
-    SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
     std::printf("[PASS] test_strip_resize_and_root_dropdown_ctx\n");
 }
 
@@ -721,11 +714,10 @@ void test_file_manager_mode_and_marquee_select() {
 
     // Responsive TopBar: compresses text buttons into icons on narrow windows while preserving drag space
     {
-        SDL_Window* win = SDL_CreateWindow("tb", 0, 0, 900, 600, SDL_WINDOW_HIDDEN);
-        SDL_Renderer* ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE) : nullptr;
-        if (win && ren) {
-            FontManager fm;
-            fm.init(platform::find_ui_font_path());
+        fixtures::RenderContext rc("tb", 900, 600);
+        fixtures::TestFonts tf(platform::find_ui_font_path());
+        if (rc.valid() && tf.ready) {
+            FontManager& fm = tf.fonts;
             TopBar tb;
             tb.set_mode(TopBarMode::GalleryRoot);
             tb.set_gallery_has_images(true);
@@ -741,11 +733,7 @@ void test_file_manager_mode_and_marquee_select() {
             tb.layout(860, fm);
             CHECK(tb.is_compact());
             CHECK(tb.middle_drag_gap() >= 96);
-
-            fm.shutdown();
         }
-        if (ren) SDL_DestroyRenderer(ren);
-        if (win) SDL_DestroyWindow(win);
     }
 
     std::printf("[PASS] test_file_manager_mode_and_marquee_select\n");

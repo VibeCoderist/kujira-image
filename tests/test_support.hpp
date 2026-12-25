@@ -4,6 +4,9 @@
 // used across the group files (test_index.cpp / test_media.cpp / test_views.cpp).
 
 #include "miniz.h"
+#include "ui/FontManager.hpp"
+
+#include <SDL2/SDL.h>
 
 #include <cstdio>
 #include <filesystem>
@@ -24,6 +27,41 @@ namespace fs = std::filesystem;
             ++kujira_test::g_failures;                                                       \
         }                                                                                   \
     } while (0)
+
+namespace fixtures {
+
+// RAII hidden window + software renderer for tests that exercise view rendering.
+struct RenderContext {
+    SDL_Window* window = nullptr;
+    SDL_Renderer* renderer = nullptr;
+
+    RenderContext(const char* name, int w, int h) {
+        window = SDL_CreateWindow(name, 0, 0, w, h, SDL_WINDOW_HIDDEN);
+        if (window) {
+            renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+        }
+    }
+    ~RenderContext() {
+        if (renderer) SDL_DestroyRenderer(renderer);
+        if (window) SDL_DestroyWindow(window);
+    }
+    RenderContext(const RenderContext&) = delete;
+    RenderContext& operator=(const RenderContext&) = delete;
+
+    bool valid() const noexcept { return window && renderer; }
+};
+
+// RAII FontManager: init() runs in the constructor, shutdown happens on destruction.
+struct TestFonts {
+    kujira::FontManager fonts;
+    bool ready = false;
+
+    explicit TestFonts(const std::filesystem::path& font_path = {}) {
+        ready = fonts.init(font_path);
+    }
+};
+
+} // namespace fixtures
 
 // Writes a zip/cbz with arbitrary (name, bytes) entries — used for edge-case archives.
 inline bool write_zip_with_entries(
