@@ -98,6 +98,12 @@ public:
                 FontManager& fonts);
 
 private:
+    // Event-handler domains (dispatched by StripReaderView::handle_event in order).
+    bool handle_chrome_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_wheel_pan_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_touch_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_key_input(const SDL_Event& e, const Rect& viewport);
+
     struct PageSlot {
         MediaKey key;
         SDL_Texture* texture = nullptr;

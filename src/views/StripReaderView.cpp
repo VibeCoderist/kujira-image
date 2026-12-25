@@ -537,6 +537,14 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         scrollbar_.set_metrics(scroll_y_, viewport.h, total_h);
     }
 
+    if (handle_chrome_input(e, viewport)) return true;
+    if (handle_wheel_pan_input(e, viewport)) return true;
+    if (handle_touch_input(e, viewport)) return true;
+    if (handle_key_input(e, viewport)) return true;
+    return false;
+}
+
+bool StripReaderView::handle_chrome_input(const SDL_Event& e, const Rect& viewport) {
     if (autoscroll_active_) {
         if (e.type == SDL_MOUSEMOTION) {
             autoscroll_cur_x_ = e.motion.x;
@@ -569,7 +577,12 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
     if (scrollbar_.handle_event(e)) {
         return true;
     }
+    return false;
+}
 
+bool StripReaderView::handle_wheel_pan_input(const SDL_Event& e, const Rect& viewport) {
+    const bool horiz = is_horizontal();
+    const bool rtl = (direction_ == StripDirection::HorizontalRTL);
     if (e.type == SDL_MOUSEWHEEL) {
         const double raw_wy = (e.wheel.preciseY != 0.0f)
                                   ? static_cast<double>(e.wheel.preciseY)
@@ -605,8 +618,6 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         return true;
     }
 
-    const int win_w = viewport.x + viewport.w;
-    const int win_h = viewport.y + viewport.h;
     const bool native_touch_owns_mouse =
         (touch_tracker_.active_count() > 0 || touch_tracker_.seen_any_finger());
 
@@ -666,6 +677,14 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         clamp_scroll(viewport);
         return true;
     }
+    return false;
+}
+
+bool StripReaderView::handle_touch_input(const SDL_Event& e, const Rect& viewport) {
+    const bool horiz = is_horizontal();
+    const bool rtl = (direction_ == StripDirection::HorizontalRTL);
+    const int win_w = viewport.x + viewport.w;
+    const int win_h = viewport.y + viewport.h;
 
     if (e.type == SDL_FINGERDOWN) {
         touch_tracker_.on_finger_down(e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, win_w, win_h);
@@ -743,6 +762,12 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
         }
         return true;
     }
+    return false;
+}
+
+bool StripReaderView::handle_key_input(const SDL_Event& e, const Rect& viewport) {
+    const bool horiz = is_horizontal();
+    const bool rtl = (direction_ == StripDirection::HorizontalRTL);
 
     if (e.type == SDL_KEYDOWN) {
         SDL_Keycode sym = e.key.keysym.sym;
@@ -834,9 +859,9 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
                 break;
         }
     }
-
     return false;
 }
+
 
 bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Renderer* r) {
     sync_viewport(viewport);
