@@ -749,10 +749,20 @@ void GalleryView::open_context_menu(size_t item_idx, int mx, int my, const Rect&
 bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
     const GridLayout& gl = ensure_layout(viewport);
     scrollbar_.set_bounds(Rect{viewport.x + viewport.w - gl.scrollbar_w, viewport.y,
-                               gl.scrollbar_w, viewport.h});
+                           gl.scrollbar_w, viewport.h});
     scrollbar_.set_metrics(scroll_y_, viewport.h, gl.content_h);
 
-    // Floating right-click context menu interaction
+    if (handle_context_menu_input(e, viewport)) return true;
+    if (handle_autoscroll_input(e, viewport)) return true;
+    if (handle_middle_button_input(e, viewport)) return true;
+    if (handle_scroll_wheel_touch_input(e, viewport)) return true;
+    if (handle_pointer_motion_input(e, viewport)) return true;
+    if (handle_left_button_input(e, viewport)) return true;
+    if (handle_key_input(e, viewport)) return true;
+    return false;
+}
+
+bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& viewport) {
     if (ctx_open_) {
         if (e.type == SDL_MOUSEMOTION) {
             ctx_hover_ = -1;
@@ -807,16 +817,10 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
             return true;
         }
     }
+    return false;
+}
 
-    if (marquee_active_ && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) {
-        if (marquee_base_selected_.size() == items_.size()) {
-            selected_ = marquee_base_selected_;
-            if (on_selection_changed_) on_selection_changed_(selected_count());
-        }
-        cancel_marquee();
-        return true;
-    }
-
+bool GalleryView::handle_autoscroll_input(const SDL_Event& e, const Rect& viewport) {
     if (autoscroll_active_) {
         if (e.type == SDL_MOUSEMOTION) {
             autoscroll_cur_x_ = e.motion.x;
@@ -831,7 +835,10 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
             autoscroll_active_ = false;
         }
     }
+    return false;
+}
 
+bool GalleryView::handle_middle_button_input(const SDL_Event& e, const Rect& viewport) {
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_MIDDLE &&
         viewport.contains(e.button.x, e.button.y)) {
         autoscroll_active_ = true;
@@ -851,7 +858,21 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         pressed_heart_ = false;
         return true;
     }
+    return false;
+}
 
+void GalleryView::clear_pointer_highlights() {
+    hovered_index_ = -1;
+    hovered_header_ = -1;
+    hover_header_select_ = false;
+    hover_heart_ = false;
+    pressed_index_ = -1;
+    pressed_header_ = -1;
+    pressed_header_select_ = false;
+    pressed_heart_ = false;
+}
+
+bool GalleryView::handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect& viewport) {
     if (scrollbar_.handle_event(e)) {
         return true;
     }
@@ -883,17 +904,6 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         scroll_vel_ = std::clamp(scroll_vel_, -6400.0, 6400.0);
         return true;
     }
-
-    auto clear_pointer_highlights = [this]() {
-        hovered_index_ = -1;
-        hovered_header_ = -1;
-        hover_header_select_ = false;
-        hover_heart_ = false;
-        pressed_index_ = -1;
-        pressed_header_ = -1;
-        pressed_header_select_ = false;
-        pressed_heart_ = false;
-    };
 
     const int win_w = viewport.x + viewport.w;
     const int win_h = viewport.y + viewport.h;
@@ -1026,14 +1036,16 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         }
         return true;
     }
+    return false;
+}
 
+bool GalleryView::handle_pointer_motion_input(const SDL_Event& e, const Rect& viewport) {
     const uint32_t now_ms = SDL_GetTicks();
     const bool pinch_blocked =
         (touch_tracker_.active_count() >= 2 || touch_pinching_ ||
          (touch_pinch_end_ms_ != 0 && (now_ms - touch_pinch_end_ms_) < 160));
     const bool native_touch_owns_mouse =
         (touch_tracker_.active_count() > 0 || touch_dragging_ || touch_tracker_.seen_any_finger());
-
     if (e.type == SDL_MOUSEMOTION) {
         if (pinch_blocked ||
             (e.motion.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse)) {
@@ -1109,7 +1121,17 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
         hover_heart_ = hh;
         return false;
     }
+    return false;
+}
 
+bool GalleryView::handle_left_button_input(const SDL_Event& e, const Rect& viewport) {
+    const GridLayout& gl = ensure_layout(viewport);
+    const uint32_t now_ms = SDL_GetTicks();
+    const bool pinch_blocked =
+        (touch_tracker_.active_count() >= 2 || touch_pinching_ ||
+         (touch_pinch_end_ms_ != 0 && (now_ms - touch_pinch_end_ms_) < 160));
+    const bool native_touch_owns_mouse =
+        (touch_tracker_.active_count() > 0 || touch_dragging_ || touch_tracker_.seen_any_finger());
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         if (pinch_blocked ||
             (e.button.which == SDL_TOUCH_MOUSEID &&
@@ -1262,6 +1284,19 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
             return true;
         }
     }
+    return false;
+}
+
+bool GalleryView::handle_key_input(const SDL_Event& e, const Rect& viewport) {
+    const GridLayout& gl = ensure_layout(viewport);
+    if (marquee_active_ && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) {
+        if (marquee_base_selected_.size() == items_.size()) {
+            selected_ = marquee_base_selected_;
+            if (on_selection_changed_) on_selection_changed_(selected_count());
+        }
+        cancel_marquee();
+        return true;
+    }
 
     if (e.type == SDL_KEYDOWN) {
         SDL_Keycode sym = e.key.keysym.sym;
@@ -1316,7 +1351,6 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
                 break;
         }
     }
-
     return false;
 }
 

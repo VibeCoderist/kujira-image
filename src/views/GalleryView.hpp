@@ -149,6 +149,16 @@ public:
                 ThumbCache& thumbs);
 
 private:
+    // Event-handler domains (dispatched by GalleryView::handle_event in order).
+    bool handle_context_menu_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_autoscroll_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_middle_button_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_pointer_motion_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_left_button_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_key_input(const SDL_Event& e, const Rect& viewport);
+    void clear_pointer_highlights();
+
     struct Section {
         std::string header; // Empty when not grouped
         size_t start_index = 0;
