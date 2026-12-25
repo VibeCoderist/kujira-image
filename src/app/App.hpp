@@ -217,6 +217,11 @@ private:
     }
     void mark_settings_dirty();
     void flush_settings_if_due(double dt, bool force = false);
+
+    // Frame-loop motion terms shared by the idle-wait and post-update predicates,
+    // so the two cannot drift apart (toast fade band + per-view is_animating()).
+    bool toast_fading_now() const;
+    bool current_view_animating() const;
     void persist_settings() const;   // named "write-now" persistence for explicit commits
     void persist_favorites() const;
     void show_toast(std::string message, double duration_sec = 3.0);

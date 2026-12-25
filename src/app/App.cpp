@@ -408,6 +408,17 @@ void App::flush_settings_if_due(double dt, bool force) {
     }
 }
 
+bool App::toast_fading_now() const {
+    return toast_.remaining > 0.0 && toast_.remaining <= 0.75;
+}
+
+bool App::current_view_animating() const {
+    if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) return gallery_.is_animating();
+    if (view_state_ == ViewState::Lightbox) return lightbox_.is_animating();
+    if (view_state_ == ViewState::StripReader) return strip_reader_.is_animating();
+    return false;
+}
+
 void App::show_toast(std::string message, double duration_sec) {
     toast_text_ = std::move(message);
     toast_.arm(duration_sec);
@@ -465,15 +476,8 @@ int App::run() {
             gallery_scan_active && (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14);
         const bool copy_active = import_active();
 
-        const bool toast_fading = (toast_.remaining > 0.0 && toast_.remaining <= 0.75);
-        bool animating = scan_active || gallery_whale_visible || copy_active || toast_fading;
-        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-            animating = animating || gallery_.is_animating();
-        } else if (view_state_ == ViewState::Lightbox) {
-            animating = animating || lightbox_.is_animating();
-        } else if (view_state_ == ViewState::StripReader) {
-            animating = animating || strip_reader_.is_animating();
-        }
+        bool animating = scan_active || gallery_whale_visible || copy_active ||
+                         toast_fading_now() || current_view_animating();
 
         const bool thumbs_ready = (thumbs_ && thumbs_->pending_upload_count() > 0);
         const bool thumbs_busy = (thumbs_ && thumbs_->has_active_work());
@@ -869,15 +873,10 @@ int App::run() {
         needs_redraw = false;
 
         // Track whether we're actively animating going into the NEXT frame (using post-update state
-        // ONLY — never stale top-of-frame `animating`, so idle waits after a flick never look like drops!)
-        const bool view_still_anim =
-            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
-             gallery_.is_animating()) ||
-            (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
-            (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
-        const bool toast_still_fading = (toast_.remaining > 0.0 && toast_.remaining <= 0.75);
-        bool still_animating = scan_active || gallery_whale_visible || copy_active ||
-                               toast_still_fading || view_still_anim;
+        // ONLY — never stale top-of-frame `animating`, so idle waits after a flick never look like
+        // drops!). Both predicates share toast_fading_now()/current_view_animating().
+        const bool still_animating = scan_active || gallery_whale_visible || copy_active ||
+                                     toast_fading_now() || current_view_animating();
 
         const double cpu_sec = std::chrono::duration<double>(present_start - frame_start).count();
         const double upd_sec = std::chrono::duration<double>(upd_end - upd_start).count();
