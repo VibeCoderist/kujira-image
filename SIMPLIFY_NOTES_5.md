@@ -207,4 +207,16 @@ sub-structs, `LightboxView::render` growth carves, `Platform.hpp` ISP split, mac
 
 ## Execution
 
-_(appended as batches land — see the table below once committed)_
+| # | Item | Commit | Notes |
+|---|---|---|---|
+| 3 | Settings `version = N` + migrate hook | `43cd968` | `kCurrentVersion = 1`; `save()` stamps the file, `load()` parses it and calls `Settings::apply_migrations()`; pre-version files load leniently. Test: version line present + legacy-file load. First run caught an unflushed `ofstream` being reopened by `load()` — closed before reading. |
+| 6 | One pool-sizing policy | `434088c` | `ThreadPool::recommended_workers()` (hardware-derived, clamp [2, 6]) is now the ctor default and `App`'s `bg_pool_{3}` hardcode is gone; CHECKs in `test_thumb_cache_and_lru`; `ARCHITECTURE.md` §3 invariant 5 documents the two-domain backpressure story. |
+| 1 | Kill the `ui→index/media` leak | `5c66db7` | All eight TopBar includes dropped (vestigial — `ImportNaming`/`EditParams` were already core vocabulary); `SurfaceDeleter`/`SurfacePtr` moved to `core/Types.hpp`; `preset_name()` moved there as an inline; `VectorIcons.hpp` drops `media/ImageOps.hpp`. `ui→index/media\|views\|app` = 0. TopBar pixel checksums identical across 8 scenes (stash/rebuild guard). |
+| 2 | `ScanCacheKey` owns the key grammar | `0636b9b` | `src/index/ScanCacheKey.hpp` — `from(ScanRequest)` + `cacheable()`; AppGalleryFlow's string concatenation replaced by one call; new group `test_scan_cache_key` → **23 groups**. |
+| 4 | `NavigationState` extraction | `a0d1671` | `src/app/NavigationState.hpp/.cpp` owns `nav_stack_`/`current_subdir_`/`active_root_index_` + the six root derivations (Settings and temp roots passed in; temp roots stay App-owned); `NavFrame`/`TempRoot`/`kRoot*` relocated to the header; App keeps one-line delegates; ~60 member sites renamed. AppGalleryFlow 1,283 → 1,218. |
+| 5 | `render_checksum` tool | `c0755d4` | `tools/render_checksum.cpp` merges the J3/J4/H1 harnesses (18 scenes, `--view` selector) as a CMake target built by CI; the rebuild reproduces all three historical baselines exactly (gallery == J4 hashes, topbar scene7 == J3 hamburger value, lightbox == pre-H1). |
+| 7 | CI `-Werror` gate | `a8bc661` | `-DCMAKE_CXX_FLAGS=-Werror` on `linux` + `linux-sanitizers`; proven locally with a throwaway Release configure (0 warnings, 23/23). Windows `/W4` left ungated for now. |
+
+Every shortlist item except the parked ones (#8 `ui::cursor_for`, Platform ISP split, macOS/clang CI
+jobs, `EventEffect` out-param struct, B3 TopBar sub-structs) is now landed. The `v0.4.0` release commit
+(version bump + changelog per `RELEASING.md`) remains the only pending work.
