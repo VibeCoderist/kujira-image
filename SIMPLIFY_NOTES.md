@@ -166,6 +166,41 @@ is genuinely hard to read afterwards.
 **All batches 1–6 complete.** Remaining optional items: B3 (per-popover state structs in TopBar)
 and D2 (table-driven key maps) — deferred until growth demands them.
 
+---
+
+## Batch 7 — split the remaining oversized files (done)
+
+After batches 1–6 the only files still above the ~1,600-line bar were `App.cpp` (3,843) and
+`GalleryView.cpp` (2,131). Neither had file-local state that complicated a split: `App.cpp` has
+zero static/anon-namespace helpers (everything is a class member), and GalleryView's two
+anonymous-namespace date helpers are each used by exactly one destination file, so they stay
+file-local there (`epoch_to_month_key` → state file, `format_short_ymd` → render file). No
+internal headers were needed; the linker proved no definition duplicated or dropped.
+
+**`App.cpp` → five translation units, one public header** (`6422c1e`), carved by a script that
+bucketed all 125 method definitions by name and moved them verbatim, in original order:
+
+| File | Lines | Contents |
+|---|---|---|
+| `App.cpp` | 1,206 | lifecycle: ctor/dtor, `init`, `run`, `shutdown`, window (maximize/fullscreen/cursor/hit-test), `collect_async_results`, toast + settings-persistence plumbing |
+| `AppEvents.cpp` | 619 | `process_event` dispatcher, the five event-domain helpers, rename-modal open/commit/close |
+| `AppGalleryFlow.cpp` | 1,285 | root/scan accessors, `ItemSearchIndex::rebuild`, scan cache, filtering, selection + batch ops, `copy_or_move_paths`, navigation (`navigate_back`, `open_*`), lightbox actions, edit ops |
+| `AppImportFlow.cpp` | 265 | import session, async scan/run, file-manager mode, device polling |
+| `AppCallbacks.cpp` | 579 | TopBar `wire_*` assemblers, root-management delegates, view-settings toggles |
+
+**`GalleryView.cpp` → four translation units, one public header** (`261de5c`), same recipe:
+
+| File | Lines | Contents |
+|---|---|---|
+| `GalleryView.cpp` | 558 | state: items model, selection ops, section state, scroll physics (`update`) |
+| `GalleryViewLayout.cpp` | 218 | `ensure_layout`, hit tests, card/pill rects |
+| `GalleryViewEvents.cpp` | 712 | `handle_event` + the seven event-domain helpers, context menu |
+| `GalleryViewRender.cpp` | 692 | `render` |
+
+Both splits verified the same way as the TopBar split: exact-anchor dry runs (no unbucketed
+methods, no top-level residue), clean rebuild with `-Wall -Wextra -Wpedantic` → 0 warnings,
+21/21 tests, dummy-video smoke run. **Every source file in the project is now ≤ ~1,300 lines.**
+
 **Post-B2 state:** every public event handler ≤ ~50 lines of dispatch; the largest remaining
 functions are `GalleryView::render` (658), `App::run` (537) and `App::collect_async_results` (214) —
 rendering decomposition, if ever wanted, would follow the same domain-split recipe.
