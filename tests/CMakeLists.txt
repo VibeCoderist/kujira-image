@@ -1,5 +1,8 @@
 add_executable(kujira_tests
     test_main.cpp
+    test_index.cpp
+    test_media.cpp
+    test_views.cpp
     test_fixtures.cpp
 )
 target_link_libraries(kujira_tests PRIVATE kujira_core)

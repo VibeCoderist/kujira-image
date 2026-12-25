@@ -8,9 +8,9 @@ finding in the review; sizes are **S** (≤ ~1 h), **M** (half day), **L** (day+
 phase; add/extend tests wherever a behavior changes.
 
 **Status (execution):** Phases 0–4 complete, build and tests green after every step.
-Done: 0.1–0.2, 1.1–1.9, 2.1–2.5, 3.1–3.5, 4.1–4.4 (4.3/4.5 optional,
-deferred). Phase 5 verified on Linux gcc; the Windows MinGW `/W4` build and the
-optional ASan/UBSan CI job remain as documented follow-ups.
+Done: 0.1–0.2, 1.1–1.9, 2.1–2.5, 3.1–3.5, 4.1–4.5 (4.3 optional TopBar split deferred).
+Phase 5 verified on Linux gcc; the Windows MinGW `/W4` build remains as a documented
+follow-up.
 
 **Guiding principles**
 

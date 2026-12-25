@@ -105,7 +105,7 @@ main.cpp
 
 ## 4. Tests & Packaging
 
-- **`tests/test_fixtures.cpp` & `tests/test_main.cpp`**: Self-contained unit test suite (21 test groups) generating synthetic JPEGs (with EXIF), WebP folders, and `.cbz` archives in the OS temp directory so `ctest` passes on any clean checkout (Linux native and Windows PE64 under `wine64`).
+- **`tests/`**: Self-contained unit test suite (21 test groups) — driver `test_main.cpp`, group files `test_index.cpp` / `test_media.cpp` / `test_views.cpp`, shared plumbing `test_support.hpp` (CHECK macro, helpers), and `test_fixtures.cpp` generating synthetic JPEGs (with EXIF), WebP folders, and `.cbz` archives in the OS temp directory so `ctest` passes on any clean checkout (Linux native and Windows PE64 under `wine64`).
 - **`packaging/`**:
   - `fetch-win64-deps.sh`: Downloads, SHA-256 verifies, strips, and prepares the official `libsdl-org` MinGW-w64 libraries and DLLs into `third_party/win64-deps/prefix/`.
   - `package-linux.sh`: Stages portable Linux `.tar.gz` and `.zip` archives.
