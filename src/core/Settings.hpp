@@ -12,6 +12,7 @@ namespace kujira {
 struct Settings {
     static constexpr int kMinScanDepth = 0;
     static constexpr int kMaxScanDepth = 10;
+    static constexpr int kCurrentVersion = 1; // Schema version written by save(); see apply_migrations().
 
     std::vector<std::filesystem::path> indexed_dirs;
     int default_scan_depth = 1; // Default subdirectory scan depth (0 = root files only, 1..10 = subdir levels)
@@ -62,6 +63,12 @@ struct Settings {
     bool save(const std::filesystem::path& file_path) const;
 
     static std::filesystem::path default_file_path();
+
+    // Migration seam for versioned INI files. `from_version == 0` means a
+    // pre-versioning file; future schemas transform fields here. Files newer
+    // than the app load leniently (known keys only, values clamped at parse
+    // time), so no rollback path is required.
+    static void apply_migrations(int from_version);
 };
 
 } // namespace kujira

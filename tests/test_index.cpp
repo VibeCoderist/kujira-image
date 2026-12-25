@@ -139,6 +139,24 @@ void test_settings_roundtrip() {
     CHECK(loaded.indexed_dirs.size() == 1);
     CHECK(loaded.active_root_index == -1);
 
+    // Schema version: save() stamps kCurrentVersion; the file is loadable back.
+    {
+        std::ifstream in(tmp);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(text.find("version = " + std::to_string(Settings::kCurrentVersion)) != std::string::npos);
+    }
+
+    // Pre-version files (no `version` key) still load: defaults apply, known keys parse.
+    {
+        std::ofstream legacy(tmp);
+        legacy << "# Kujira Image Settings\n[general]\ntheme = light\nthumb_size = 300\n";
+        legacy.close(); // flush before load() reopens the path
+        Settings legacy_s;
+        CHECK(legacy_s.load(tmp));
+        CHECK(legacy_s.theme == ThemeMode::LightSeaMist);
+        CHECK(legacy_s.thumb_size == 300);
+    }
+
     fs::remove(tmp, ec);
 }
 

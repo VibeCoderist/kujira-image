@@ -85,6 +85,13 @@ void Settings::set_scan_depth_for(const fs::path& dir, int depth) {
     dir_scan_depths[key] = std::clamp(depth, kMinScanDepth, kMaxScanDepth);
 }
 
+void Settings::apply_migrations(int from_version) {
+    // v1 is the first versioned schema. Pre-version files (from_version == 0)
+    // and v1 files need no transformation; newer versions load leniently,
+    // known-keys-only with every value clamped at parse time.
+    (void)from_version;
+}
+
 bool Settings::load(const fs::path& file_path) {
     std::ifstream in(file_path);
     if (!in) return false;
@@ -92,6 +99,7 @@ bool Settings::load(const fs::path& file_path) {
     std::vector<fs::path> loaded_dirs;
     std::unordered_map<std::string, int> loaded_depths;
     bool saw_folder_mode = false;
+    int loaded_version = 0; // 0 = pre-versioning file
     std::string line;
     while (std::getline(in, line)) {
         line = trim_whitespace(line);
@@ -182,8 +190,12 @@ bool Settings::load(const fs::path& file_path) {
             window_maximized = (val == "true" || val == "1" || val == "yes");
         } else if (key == "active_root_index") {
             try { active_root_index = std::stoi(val); } catch (...) {}
+        } else if (key == "version") {
+            try { loaded_version = std::stoi(val); } catch (...) {}
         }
     }
+
+    apply_migrations(loaded_version);
 
     if (!loaded_dirs.empty()) {
         indexed_dirs.clear();
@@ -202,6 +214,7 @@ bool Settings::load(const fs::path& file_path) {
 bool Settings::save(const fs::path& file_path) const {
     std::ostringstream out;
     out << "# Kujira Image Settings\n";
+    out << "version = " << kCurrentVersion << "\n";
     out << "[general]\n";
     out << "theme = " << (theme == ThemeMode::LightSeaMist ? "light" : "dark") << "\n";
     out << "sort = " << (sort_mode == SortMode::Date ? "date" : "name") << "\n";
