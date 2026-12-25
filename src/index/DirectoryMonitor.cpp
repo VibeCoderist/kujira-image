@@ -129,15 +129,26 @@ uint64_t DirectoryMonitor::compute_roots_signature(const std::vector<fs::path>& 
 }
 
 void DirectoryMonitor::run_loop() {
+    // Back off exponentially after consecutive unchanged polls so a large library does
+    // not pay a full re-stat every interval forever. A detected change or a forced check
+    // (trigger_now / set_roots) resets the backoff to the base interval.
+    unsigned quiet_streak = 0;
+    constexpr auto kMaxPollDelay = std::chrono::milliseconds(30000);
+
     while (true) {
         std::vector<fs::path> roots_copy;
         ChangeCallback cb;
         uint64_t prev_sig = 0;
+        bool forced = false;
 
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            cv_.wait_for(lock, interval_, [this]() { return !running_ || force_check_; });
+            const unsigned shift = std::min<unsigned>(quiet_streak, 3);
+            std::chrono::milliseconds delay = interval_ * (1u << shift);
+            if (delay > kMaxPollDelay) delay = kMaxPollDelay;
+            cv_.wait_for(lock, delay, [this]() { return !running_ || force_check_; });
             if (!running_) return;
+            forced = force_check_;
             force_check_ = false;
             roots_copy = roots_;
             if (!extra_dir_.empty()) {
@@ -149,11 +160,16 @@ void DirectoryMonitor::run_loop() {
 
         uint64_t sig = compute_roots_signature(roots_copy);
         if (sig != prev_sig) {
+            quiet_streak = 0;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 last_signature_ = sig;
             }
             if (cb) cb();
+        } else if (forced) {
+            quiet_streak = 0;
+        } else {
+            ++quiet_streak;
         }
     }
 }

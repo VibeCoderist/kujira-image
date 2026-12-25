@@ -1,4 +1,5 @@
 #include "core/I18n.hpp"
+#include "core/Strings.hpp"
 #include "core/Utf8.hpp"
 
 #include <algorithm>
@@ -10,14 +11,6 @@ namespace kujira {
 namespace fs = std::filesystem;
 
 namespace {
-
-std::string trim(const std::string& s) {
-    size_t a = 0;
-    while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
-    size_t b = s.size();
-    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
-    return s.substr(a, b - a);
-}
 
 } // namespace
 
@@ -298,13 +291,13 @@ bool I18n::parse_lang_file(const fs::path& path,
         }
         first_line = false;
 
-        line = trim(line);
+        line = trim_whitespace(line);
         if (line.empty() || line[0] == '#' || line[0] == ';') continue;
         auto eq = line.find('=');
         if (eq == std::string::npos) continue;
 
-        std::string k = trim(line.substr(0, eq));
-        std::string v = trim(line.substr(eq + 1));
+        std::string k = trim_whitespace(line.substr(0, eq));
+        std::string v = trim_whitespace(line.substr(eq + 1));
         if (k.empty()) continue;
 
         if (k == "_meta.code" && !v.empty()) code = v;

@@ -48,6 +48,7 @@ public:
     void replace_items_preserving_selection(std::vector<GalleryItem> sorted_items);
     const std::vector<GalleryItem>& items() const noexcept { return items_; }
     std::vector<GalleryItem>& mutable_items() noexcept { return items_; }
+    bool has_displayable_images() const noexcept { return has_displayable_images_; }
     bool is_scrollbar_dragging() const noexcept { return scrollbar_.dragging(); }
     bool is_scroll_settling() const noexcept { return scroll_settle_sec_ < kScrollSettleDelaySec; }
 
@@ -196,6 +197,8 @@ private:
 
     std::vector<GalleryItem> items_;
     std::vector<int32_t> item_month_keys_; // Precomputed (year*12 + month) for O(N) fast grouping
+    bool has_displayable_images_ = false;   // Any non-archive media item present (TopBar state)
+    void refresh_has_displayable_images();  // Recomputes has_displayable_images_ from items_
     std::vector<bool> selected_;
     std::unordered_set<std::string> collapsed_sections_;
     bool group_by_date_ = false;

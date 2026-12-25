@@ -90,6 +90,9 @@ void FontManager::draw_text_f(SDL_Renderer* renderer,
     TTF_Font* f = get_font(pt_size);
     if (!f) return;
 
+    // Cache key excludes alpha: textures are rendered at full alpha and the requested
+    // alpha is applied per draw (SDL_SetTextureAlphaMod). Fading toasts therefore reuse
+    // one texture per (size, rgb, text) instead of re-rendering per alpha step.
     std::string key;
     key.reserve(text.size() + 24);
     key.append(std::to_string(pt_size));
@@ -99,8 +102,6 @@ void FontManager::draw_text_f(SDL_Renderer* renderer,
     key.append(std::to_string(color.g));
     key.push_back(',');
     key.append(std::to_string(color.b));
-    key.push_back(',');
-    key.append(std::to_string(color.a));
     key.push_back('|');
     key.append(text);
 
@@ -109,7 +110,11 @@ void FontManager::draw_text_f(SDL_Renderer* renderer,
         if (cache_.size() >= kMaxCachedEntries) {
             clear_texture_cache();
         }
-        SDL_Surface* raw = TTF_RenderUTF8_Blended(f, text.c_str(), color.to_sdl());
+        SDL_Surface* raw = TTF_RenderUTF8_Blended(f, text.c_str(), [&color]() {
+            Color full = color;
+            full.a = 255;
+            return full.to_sdl();
+        }());
         if (!raw) {
             static bool logged_ttf_err = false;
             if (!logged_ttf_err) {
@@ -137,12 +142,13 @@ void FontManager::draw_text_f(SDL_Renderer* renderer,
             return;
         }
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-        if (color.a < 255) {
-            SDL_SetTextureAlphaMod(tex, color.a);
-        }
         auto [inserted, _] = cache_.emplace(std::move(key), CachedText{tex, w, h});
         it = inserted;
     }
+
+    // Per-draw alpha modulation (draws are sequential on the main thread, so the
+    // per-texture alpha state is safe across cached entries with different alphas).
+    SDL_SetTextureAlphaMod(it->second.texture, color.a);
 
     SDL_FRect dst{x, y, static_cast<float>(it->second.w), static_cast<float>(it->second.h)};
     SDL_RenderCopyF(renderer, it->second.texture, nullptr, &dst);

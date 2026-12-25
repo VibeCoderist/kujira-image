@@ -105,6 +105,9 @@ std::vector<ZipEntryInfo> ZipArchive::list_image_entries() const {
         if (name.empty() || name.back() == '/') continue;
         if (is_macos_junk_entry(name)) continue;
         if (!is_supported_image_name(name)) continue;
+        // Zero-byte entries are valid zip members but useless as comic pages; skip
+        // them at listing time so the reader never shows a page that fails to decode.
+        if (st.m_uncomp_size == 0) continue;
 
         entries.push_back(ZipEntryInfo{
             std::move(name),
@@ -128,6 +131,9 @@ bool ZipArchive::extract_entry(const std::string& entry_name, std::vector<uint8_
     if (idx < 0) return false;
 
     // Guard against corrupted / zip-bomb entries allocating gigabytes in RAM.
+    // Note: miniz grows the heap while decompressing, so a lying central directory can
+    // still over-allocate transiently before the post-extract size check below fires;
+    // the declared-size pre-check keeps the common case bounded.
     constexpr mz_uint64 kMaxExtractBytes = 128ULL * 1024ULL * 1024ULL;
     mz_zip_archive_file_stat st{};
     if (!mz_zip_reader_file_stat(&impl_->archive, static_cast<mz_uint>(idx), &st) ||

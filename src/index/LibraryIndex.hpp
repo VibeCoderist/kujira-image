@@ -94,6 +94,17 @@ public:
 
     // Clears the in-memory subdirectory inspection cache (e.g. when filesystem changes).
     static void clear_inspect_cache();
+
+    // Rough memory estimate of a scan result (item structs + preview payloads), used to
+    // bound caches that keep recent scans around. Deliberately approximate.
+    static std::size_t estimate_scan_bytes(const std::vector<GalleryItem>& items);
+
+    // Persists pending EXIF-date cache entries. force bypasses the write debounce
+    // (used at app shutdown); scans only flush with the default debounced call.
+    static void flush_exif_dates(bool force = false);
+
+    // Number of actual EXIF-date cache file rewrites so far (test hook).
+    static unsigned exif_date_cache_flush_count();
 };
 
 } // namespace kujira

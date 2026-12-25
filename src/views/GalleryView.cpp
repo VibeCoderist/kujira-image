@@ -1,5 +1,6 @@
 #include "views/GalleryView.hpp"
 #include "core/I18n.hpp"
+#include "core/Strings.hpp"
 #include "core/Utf8.hpp"
 #include "media/Exif.hpp"
 #include "media/ThumbCache.hpp"
@@ -53,6 +54,17 @@ GalleryView::GalleryView() {
     });
 }
 
+void GalleryView::refresh_has_displayable_images() {
+    has_displayable_images_ = false;
+    for (const auto& gi : items_) {
+        if (is_media_kind(gi.kind) &&
+            !(!gi.previews.empty() && gi.previews[0].is_archive_member())) {
+            has_displayable_images_ = true;
+            break;
+        }
+    }
+}
+
 void GalleryView::set_items(std::vector<GalleryItem> items, bool reset_scroll) {
     items_ = std::move(items);
     item_month_keys_.resize(items_.size());
@@ -60,6 +72,7 @@ void GalleryView::set_items(std::vector<GalleryItem> items, bool reset_scroll) {
         int64_t ts = items_[i].date_taken > 0 ? items_[i].date_taken : items_[i].mtime;
         item_month_keys_[i] = epoch_to_month_key(ts);
     }
+    refresh_has_displayable_images();
     layout_dirty_ = true;
     selected_.assign(items_.size(), false);
     if (selection_mode_) {
@@ -94,6 +107,10 @@ void GalleryView::append_items(std::vector<GalleryItem> batch) {
     for (auto& item : batch) {
         int64_t ts = item.date_taken > 0 ? item.date_taken : item.mtime;
         item_month_keys_.push_back(epoch_to_month_key(ts));
+        if (!has_displayable_images_ && is_media_kind(item.kind) &&
+            !(!item.previews.empty() && item.previews[0].is_archive_member())) {
+            has_displayable_images_ = true;
+        }
         if (selection_mode_) {
             bool sel = false;
             if (is_media_kind(item.kind)) {
@@ -126,6 +143,7 @@ void GalleryView::replace_items_preserving_selection(std::vector<GalleryItem> so
         int64_t ts = items_[i].date_taken > 0 ? items_[i].date_taken : items_[i].mtime;
         item_month_keys_[i] = epoch_to_month_key(ts);
     }
+    refresh_has_displayable_images();
 
     if (selection_mode_) {
         selected_.resize(items_.size(), false);
@@ -1861,10 +1879,7 @@ void GalleryView::render(SDL_Renderer* r,
 
                     bool is_zip = false;
                     if (item.kind == ItemKind::Archive) {
-                        std::string ext = path_to_utf8(item.path.extension());
-                        for (char& ch : ext) {
-                            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                        }
+                        const std::string ext = ascii_lower(path_to_utf8(item.path.extension()));
                         is_zip = (ext == ".zip");
                     }
                     IconKind badge_icon = (item.kind == ItemKind::Archive && !is_zip)

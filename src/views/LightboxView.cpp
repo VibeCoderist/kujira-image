@@ -1,5 +1,6 @@
 #include "views/LightboxView.hpp"
 #include "core/I18n.hpp"
+#include "core/Strings.hpp"
 #include "core/Utf8.hpp"
 #include "index/ZipArchive.hpp"
 #include "media/ThumbCache.hpp"
@@ -30,6 +31,15 @@ std::string format_file_size(uint64_t bytes) {
 }
 
 } // namespace
+
+int LightboxView::anim_frames_within_budget(int total_frames, uint64_t frame_pixels) {
+    const int limit = std::min(total_frames, kAnimMaxFrames);
+    if (limit <= 0) return 0;
+    if (frame_pixels == 0) return limit;
+    const uint64_t max_by_budget = kAnimPixelBudget / frame_pixels;
+    const uint64_t capped = std::max<uint64_t>(max_by_budget, 1); // always decode >= 1 frame
+    return static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(limit), capped));
+}
 
 LightboxView::LightboxView() = default;
 
@@ -103,11 +113,10 @@ void LightboxView::destroy_textures(bool keep_fade) {
     tex_h_ = 0;
 }
 
-void LightboxView::load_current_exif() {
+void LightboxView::reset_current_exif() {
+    // EXIF now arrives with the async LoadJob (published in update()), so navigation
+    // only clears stale info here instead of doing a synchronous disk read.
     current_exif_ = ExifInfo{};
-    const MediaKey* mk = current_media();
-    if (!mk || mk->is_archive_member()) return;
-    current_exif_ = read_jpeg_exif(mk->file_path);
 }
 
 void LightboxView::open(std::vector<MediaKey> images, size_t start_index) {
@@ -123,7 +132,7 @@ void LightboxView::open(std::vector<MediaKey> images, size_t start_index) {
     edit_mode_ = false;
     crop_mode_ = false;
     compare_original_ = false;
-    load_current_exif();
+    reset_current_exif();
     start_async_load(false);
     if (on_changed_) on_changed_();
 }
@@ -143,7 +152,7 @@ bool LightboxView::next_image(bool wrap) {
     crop_mode_ = false;
     compare_original_ = false;
     slideshow_timer_armed_ = false;
-    load_current_exif();
+    reset_current_exif();
     start_async_load(slideshow_active_);
     if (on_changed_) on_changed_();
     return true;
@@ -159,7 +168,7 @@ bool LightboxView::prev_image() {
     crop_mode_ = false;
     compare_original_ = false;
     slideshow_timer_armed_ = false;
-    load_current_exif();
+    reset_current_exif();
     start_async_load(false);
     if (on_changed_) on_changed_();
     return true;
@@ -179,7 +188,7 @@ bool LightboxView::remove_current_image() {
     history_.reset(edit_params_);
     crop_mode_ = false;
     compare_original_ = false;
-    load_current_exif();
+    reset_current_exif();
     start_async_load(false);
     if (on_changed_) on_changed_();
     return true;
@@ -212,7 +221,7 @@ bool LightboxView::sync_image_list(std::vector<MediaKey> updated) {
     history_.reset(edit_params_);
     crop_mode_ = false;
     compare_original_ = false;
-    load_current_exif();
+    reset_current_exif();
     start_async_load(false);
     if (on_changed_) on_changed_();
     return true;
@@ -270,12 +279,9 @@ void LightboxView::start_async_load(bool keep_crossfade) {
 
 #if SDL_IMAGE_VERSION_ATLEAST(2, 6, 0)
         auto ext_is_animatable = [](const std::string& name) {
-            auto dot = name.rfind('.');
+            const auto dot = name.rfind('.');
             if (dot == std::string::npos) return false;
-            std::string ext = name.substr(dot);
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
+            const std::string ext = ascii_lower(name.substr(dot));
             return ext == ".gif" || ext == ".webp";
         };
         const std::string probe_name = key_copy.is_archive_member()
@@ -296,17 +302,30 @@ void LightboxView::start_async_load(bool keep_crossfade) {
             }
             if (anim) {
                 if (anim->count > 1) {
-                    const int max_frames = std::min(anim->count, 240);
+                    // Bound by frame count AND total pixels: full-resolution frames are
+                    // ~4 B/pixel, so 240 frames of a large GIF would otherwise exceed a GB.
+                    const uint64_t first_pixels =
+                        (anim->frames[0] && anim->frames[0]->w > 0 && anim->frames[0]->h > 0)
+                            ? static_cast<uint64_t>(anim->frames[0]->w) *
+                                  static_cast<uint64_t>(anim->frames[0]->h)
+                            : 0ULL;
+                    const int max_frames = anim_frames_within_budget(anim->count, first_pixels);
+                    uint64_t used_pixels = 0;
                     anim_frames.reserve(static_cast<size_t>(max_frames));
                     anim_delays.reserve(static_cast<size_t>(max_frames));
                     for (int i = 0; i < max_frames; ++i) {
                         if (job->cancelled.load(std::memory_order_acquire)) break;
                         SurfacePtr rgba = image_ops::to_rgba32(anim->frames[i]);
-                        if (rgba) {
-                            int d = (anim->delays && anim->delays[i] > 0) ? anim->delays[i] : 100;
-                            anim_frames.push_back(std::move(rgba));
-                            anim_delays.push_back(std::clamp(d, 20, 5000));
+                        if (!rgba) continue;
+                        const uint64_t frame_pixels = static_cast<uint64_t>(rgba->w) *
+                                                      static_cast<uint64_t>(rgba->h);
+                        if (!anim_frames.empty() && used_pixels + frame_pixels > kAnimPixelBudget) {
+                            break; // defensive: mixed-size frames still respect the budget
                         }
+                        used_pixels += frame_pixels;
+                        int d = (anim->delays && anim->delays[i] > 0) ? anim->delays[i] : 100;
+                        anim_frames.push_back(std::move(rgba));
+                        anim_delays.push_back(std::clamp(d, 20, 5000));
                     }
                     if (!anim_frames.empty()) {
                         loaded = image_ops::to_rgba32(anim_frames[0].get());
@@ -321,11 +340,16 @@ void LightboxView::start_async_load(bool keep_crossfade) {
             loaded = image_ops::load_media_surface(key_copy);
         }
         if (job->cancelled.load(std::memory_order_acquire)) return;
+        ExifInfo exif;
+        if (!key_copy.is_archive_member()) {
+            exif = read_jpeg_exif(key_copy.file_path);
+        }
         {
             std::lock_guard<std::mutex> lock(job->mutex);
             job->surface = std::move(loaded);
             job->anim_frames = std::move(anim_frames);
             job->anim_delays_ms = std::move(anim_delays);
+            job->exif = std::move(exif);
         }
         job->ready.store(true, std::memory_order_release);
     });
@@ -638,12 +662,20 @@ bool LightboxView::update(double dt_seconds, SDL_Renderer* r) {
     SurfacePtr arrived;
     std::vector<SurfacePtr> arrived_anim;
     std::vector<int> arrived_delays;
+    ExifInfo arrived_exif;
+    bool exif_arrived = false;
     if (active_load_ && active_load_->ready.exchange(false, std::memory_order_acq_rel)) {
         std::lock_guard<std::mutex> lock(active_load_->mutex);
         arrived = std::move(active_load_->surface);
         arrived_anim = std::move(active_load_->anim_frames);
         arrived_delays = std::move(active_load_->anim_delays_ms);
+        arrived_exif = std::move(active_load_->exif);
+        exif_arrived = true;
         active_load_.reset();
+    }
+
+    if (exif_arrived) {
+        current_exif_ = std::move(arrived_exif);
     }
 
     if (arrived) {
@@ -1189,7 +1221,7 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
                     history_.reset(edit_params_);
                     compare_original_ = false;
                     slideshow_timer_armed_ = false;
-                    load_current_exif();
+                    reset_current_exif();
                     start_async_load(false);
                     if (on_changed_) on_changed_();
                     return true;
@@ -1203,7 +1235,7 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
                     history_.reset(edit_params_);
                     compare_original_ = false;
                     slideshow_timer_armed_ = false;
-                    load_current_exif();
+                    reset_current_exif();
                     start_async_load(false);
                     if (on_changed_) on_changed_();
                     return true;

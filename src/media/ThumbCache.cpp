@@ -1,4 +1,5 @@
 #include "media/ThumbCache.hpp"
+#include "core/Strings.hpp"
 #include "core/Utf8.hpp"
 
 #include <SDL2/SDL_image.h>
@@ -211,15 +212,13 @@ ThumbTexture ThumbCache::request_texture(const MediaKey& key, int priority) {
         return it->second->tex;
     }
 
-    const bool is_mtp = key.is_wpd_object() ||
-                        (id.find("/gvfs/mtp:") != std::string::npos ||
-                         id.find("/gvfs/gphoto2:") != std::string::npos ||
-                         id.find("/gvfs/afc:") != std::string::npos ||
-                         id.find("/kujira-mtp/") != std::string::npos);
+    const bool is_mtp = key.is_wpd_object() || is_mtp_mount_path(id);
 
     // For single-channel USB MTP devices, allow only 1 active MTP read at a time so
-    // worker threads never pile up blocked on USB I/O
-    if (is_mtp && (priority < 150 || mtp_in_flight_.load(std::memory_order_acquire) >= 1)) {
+    // worker threads never pile up blocked on USB I/O. Low-priority MTP requests drop
+    // immediately; viewport requests reserve the slot atomically below so two concurrent
+    // requests can never both slip through.
+    if (is_mtp && priority < 150) {
         return {};
     }
 
@@ -238,7 +237,13 @@ ThumbTexture ThumbCache::request_texture(const MediaKey& key, int priority) {
 
     std::shared_ptr<void> mtp_guard;
     if (is_mtp) {
-        mtp_in_flight_.fetch_add(1, std::memory_order_acq_rel);
+        int prev = mtp_in_flight_.load(std::memory_order_acquire);
+        if (prev >= 1 ||
+            !mtp_in_flight_.compare_exchange_strong(prev, prev + 1,
+                                                    std::memory_order_acq_rel,
+                                                    std::memory_order_acquire)) {
+            return {}; // the single MTP channel is already busy
+        }
         mtp_guard = std::shared_ptr<void>(nullptr, [this](void*) {
             mtp_in_flight_.fetch_sub(1, std::memory_order_acq_rel);
         });

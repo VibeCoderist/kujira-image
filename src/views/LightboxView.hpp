@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -51,6 +52,15 @@ public:
     using RevealCallback = std::function<void(const std::filesystem::path&)>;
     using ContextActionCallback = std::function<void(LightboxContextAction)>;
 
+    // Animated-image decode policy: a hard frame-count cap plus a total-pixel budget,
+    // so a 240-frame high-resolution GIF/WebP cannot grow unbounded (~4 bytes/pixel).
+    static constexpr int kAnimMaxFrames = 240;
+    static constexpr uint64_t kAnimPixelBudget = 150ULL * 1000ULL * 1000ULL;
+
+    // How many frames of a uniform-size animation to decode: the smaller of the frame
+    // cap and the pixel budget (always at least one frame when any fit).
+    static int anim_frames_within_budget(int total_frames, uint64_t frame_pixels);
+
     LightboxView();
     ~LightboxView();
 
@@ -68,6 +78,7 @@ public:
     size_t current_index() const noexcept { return index_; }
     size_t image_count() const noexcept { return images_.size(); }
     const MediaKey* current_media() const noexcept;
+    const ExifInfo& current_exif() const noexcept { return current_exif_; }
     std::string current_title() const;
     std::string current_subtitle() const;
 
@@ -165,7 +176,7 @@ private:
     CropHandle hit_test_crop(int mx, int my, const Rect& img_rect) const noexcept;
     void enforce_crop_aspect(CropHandle anchor);
     void destroy_textures(bool keep_fade = false);
-    void load_current_exif();
+    void reset_current_exif();
     void open_context_menu(int mx, int my, const Rect& viewport);
 
     struct ContextMenuRow {
@@ -225,6 +236,7 @@ private:
         SurfacePtr surface;
         std::vector<SurfacePtr> anim_frames;
         std::vector<int> anim_delays_ms;
+        ExifInfo exif; // parsed on the worker so navigation never blocks on disk reads
     };
     std::shared_ptr<LoadJob> active_load_;
 

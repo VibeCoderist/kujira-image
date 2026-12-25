@@ -106,6 +106,9 @@ ExifInfo parse_jpeg_exif(const uint8_t* data, size_t size) noexcept {
     if (!data || size < 12) return info;
     if (data[0] != 0xFF || data[1] != 0xD8) return info;
 
+    // Walk markers until APP1/EXIF is found. Lengthless markers (TEM 0x01, RST
+    // 0xD0-0xD7) are not handled; APP1 is effectively always the first marker in
+    // camera exports, so exotic files placing one before APP1 may fail to parse.
     size_t pos = 2;
     while (pos + 4 <= size) {
         if (data[pos] != 0xFF) break;

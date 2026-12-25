@@ -137,9 +137,19 @@ public:
         return date_taken;
     }
 
-    void flush() {
+    // Rewrites the whole cache file. Scans call this once per navigation, so debounce
+    // it: at most one rewrite per kFlushMinIntervalSec unless forced (app shutdown).
+    static constexpr int kFlushMinIntervalSec = 5;
+    static inline unsigned flush_count_ = 0; // test hook: real cache-file rewrites
+
+    void flush(bool force = false) {
         std::lock_guard<std::mutex> lock(mu_);
         if (!dirty_) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!force && flushed_once_ &&
+            now - last_flush_ < std::chrono::seconds(kFlushMinIntervalSec)) {
+            return;
+        }
         const fs::path cache_file = platform::cache_dir() / "exif_dates.cache";
         std::error_code ec;
         fs::create_directories(cache_file.parent_path(), ec);
@@ -162,6 +172,9 @@ public:
                 fs::remove(tmp, ec);
             } else {
                 dirty_ = false;
+                last_flush_ = now;
+                flushed_once_ = true;
+                ++flush_count_;
             }
         } else {
             fs::remove(tmp, ec);
@@ -205,6 +218,8 @@ private:
     std::mutex mu_;
     bool loaded_ = false;
     bool dirty_ = false;
+    bool flushed_once_ = false;
+    std::chrono::steady_clock::time_point last_flush_{};
     std::unordered_map<std::string, Entry> entries_;
 };
 
@@ -394,8 +409,10 @@ void inspect_subdirectory(const fs::path& dir,
                         opened_archives.emplace_back(ar.path(), std::move(zimgs));
                     }
                 }
-            } else if (previews.size() >= max_previews) {
-                // Already confirmed this folder contains comic archives; count remaining cheaply
+            } else if (previews.size() >= max_previews || probed_zips >= 8) {
+                // Previews full or the per-folder probe budget spent: still count the
+                // remaining archives (cheap, mirrors the previews-full branch) so folder
+                // cards do not silently under-report.
                 ++total_count;
             }
         }
@@ -1037,6 +1054,23 @@ std::vector<MediaKey> LibraryIndex::collect_background_thumb_keys(const std::vec
 
 void LibraryIndex::clear_inspect_cache() {
     SubdirInspectCache::instance().clear();
+}
+
+std::size_t LibraryIndex::estimate_scan_bytes(const std::vector<GalleryItem>& items) {
+    // Approximate: item struct plus slack for inline strings, plus per-preview payload.
+    std::size_t bytes = items.size() * (sizeof(GalleryItem) + 256);
+    for (const auto& item : items) {
+        bytes += item.previews.size() * 256;
+    }
+    return bytes;
+}
+
+void LibraryIndex::flush_exif_dates(bool force) {
+    ExifDateCache::instance().flush(force);
+}
+
+unsigned LibraryIndex::exif_date_cache_flush_count() {
+    return ExifDateCache::flush_count_;
 }
 
 } // namespace kujira

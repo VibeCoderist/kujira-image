@@ -125,6 +125,7 @@ set(KUJIRA_CORE_SOURCES
     src/media/ThumbCache.cpp
     src/ui/Theme.cpp
     src/ui/FontManager.cpp
+    src/ui/FrameStatsHud.cpp
     src/ui/VectorIcons.cpp
     src/ui/Widget.cpp
     src/ui/Button.cpp

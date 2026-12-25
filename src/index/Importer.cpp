@@ -1,5 +1,6 @@
 #include "index/Importer.hpp"
 #include "core/NaturalSort.hpp"
+#include "core/Strings.hpp"
 #include "media/Exif.hpp"
 #include "platform/Platform.hpp"
 
@@ -13,23 +14,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::string lower_str(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return s;
-}
-
 std::string make_sig(const std::string& filename, uint64_t size) {
-    return lower_str(filename) + "#" + std::to_string(size);
-}
-
-bool is_slow_mtp_path(const fs::path& p) {
-    const std::string s = path_generic_utf8(p);
-    return s.find("/gvfs/mtp:") != std::string::npos ||
-           s.find("/gvfs/gphoto2:") != std::string::npos ||
-           s.find("/gvfs/afc:") != std::string::npos ||
-           s.find("/kujira-mtp/") != std::string::npos;
+    return ascii_lower(filename) + "#" + std::to_string(size);
 }
 
 // Case-insensitive lookup for a direct child directory (e.g. "DCIM", "Camera").
@@ -40,7 +26,7 @@ std::optional<fs::path> find_child_dir_ci(const fs::path& parent, const std::str
     for (; it != fs::directory_iterator(); ) {
         std::error_code eec;
         if (it->is_directory(eec) && !eec) {
-            if (lower_str(path_filename_utf8(it->path())) == target_lower) {
+            if (ascii_lower(path_filename_utf8(it->path())) == target_lower) {
                 return it->path();
             }
         }
@@ -191,7 +177,7 @@ std::vector<GalleryItem> Importer::scan_source(const fs::path& source_dir,
         return out;
     }
 
-    const bool fast_mtp = is_slow_mtp_path(source_dir);
+    const bool fast_mtp = is_mtp_mount_path(path_generic_utf8(source_dir));
     const auto existing = build_dest_signatures(dest_root, cancel_flag);
     const auto camera_roots = resolve_camera_roots(source_dir);
 
@@ -263,7 +249,7 @@ std::vector<GalleryItem> Importer::scan_source(const fs::path& source_dir,
                 } else {
                     eec.clear();
                     bool is_dir = it->is_directory(eec);
-                    if (!eec && is_dir && cur.depth < 2 && lower_str(fname) != "thumbnails") {
+                    if (!eec && is_dir && cur.depth < 2 && ascii_lower(fname) != "thumbnails") {
                         subdirs.push_back(p);
                     }
                 }
@@ -310,7 +296,7 @@ std::vector<GalleryItem> Importer::scan_source(const fs::path& source_dir,
             item.date_taken = item.mtime;
 
             if (!fast_mtp) {
-                std::string ext = lower_str(path_to_utf8(rf.path.extension()));
+                std::string ext = ascii_lower(path_to_utf8(rf.path.extension()));
                 if (ext == ".jpg" || ext == ".jpeg") {
                     ExifInfo ex = read_jpeg_exif(rf.path);
                     if (ex.date_taken_epoch > 0) item.date_taken = ex.date_taken_epoch;

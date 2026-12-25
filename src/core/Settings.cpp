@@ -1,5 +1,6 @@
 #include "core/Settings.hpp"
 #include "core/AtomicFile.hpp"
+#include "core/Strings.hpp"
 #include "platform/Platform.hpp"
 
 #include <algorithm>
@@ -12,14 +13,6 @@ namespace kujira {
 namespace fs = std::filesystem;
 
 namespace {
-
-std::string trim(const std::string& s) {
-    size_t a = 0;
-    while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
-    size_t b = s.size();
-    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
-    return s.substr(a, b - a);
-}
 
 fs::path normalize_path(const fs::path& p) {
     std::error_code ec;
@@ -101,13 +94,13 @@ bool Settings::load(const fs::path& file_path) {
     bool saw_folder_mode = false;
     std::string line;
     while (std::getline(in, line)) {
-        line = trim(line);
+        line = trim_whitespace(line);
         if (line.empty() || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
         auto eq = line.find('=');
         if (eq == std::string::npos) continue;
 
-        std::string key = trim(line.substr(0, eq));
-        std::string val = trim(line.substr(eq + 1));
+        std::string key = trim_whitespace(line.substr(0, eq));
+        std::string val = trim_whitespace(line.substr(eq + 1));
 
         if (key == "dir" && !val.empty()) {
             loaded_dirs.push_back(utf8_to_path(val));
