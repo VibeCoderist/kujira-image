@@ -9,9 +9,10 @@
 // font-dependent — use them as before/after comparisons around a render
 // carve (restore the old source, rebuild, diff), never as golden values.
 // Scene sets mirror the one-off harnesses from rounds J3/J4/H1:
-//   gallery:   4 scenes (plain grid, 40 items, section headers, select+file-manager)
+//   gallery:   5 scenes (plain grid, 40 items, section headers, select+file-manager, context menu)
 //   topbar:    8 scenes (all chrome modes, edit strip, filter strip, open hamburger)
 //   lightbox:  6 scenes (plain, info, crop, compare, context menu, loading)
+// (19 scenes total)
 
 #include "views/GalleryView.hpp"
 #include "views/LightboxView.hpp"
@@ -119,6 +120,20 @@ static void run_gallery() {
         gv.update(0.05, vp);
         gv.render(r, vp, theme, fm, cache);
         std::printf("gallery scene3 %llu\n", checksum(r, 1000, 800));
+    }
+    // scene4: context menu open (right-click over an item) — danger-row colors
+    {
+        GalleryView gv;
+        gv.set_items(make_items(40, false), true);
+        gv.update(0.05, vp);
+        SDL_Event e{};
+        e.type = SDL_MOUSEBUTTONDOWN;
+        e.button.button = SDL_BUTTON_RIGHT;
+        e.button.x = 200;
+        e.button.y = 200;
+        gv.handle_event(e, vp);
+        gv.render(r, vp, theme, fm, cache);
+        std::printf("gallery scene4 %llu\n", checksum(r, 1000, 800));
     }
 
     fm.shutdown();
