@@ -361,7 +361,7 @@ void App::wire_callbacks() {
         active_root_index_ = root_idx;
         if (root_idx < static_cast<int>(settings_.indexed_dirs.size())) {
             settings_.active_root_index = root_idx;
-            settings_.save(Settings::default_file_path());
+            persist_settings();
         }
         current_subdir_.clear();
         nav_stack_.clear();
@@ -377,7 +377,7 @@ void App::wire_callbacks() {
             } else if (old_active > root_idx) {
                 --active_root_index_;
             }
-            settings_.save(Settings::default_file_path());
+            persist_settings();
             monitor_.set_roots(all_combined_roots());
             invalidate_scan_cache();
             reload_gallery(true);
@@ -427,7 +427,7 @@ void App::wire_callbacks() {
                 active_root_index_ = static_cast<int>(settings_.indexed_dirs.size() + cur_t - 1);
             }
         }
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         monitor_.set_roots(all_combined_roots());
         invalidate_scan_cache();
         if (was_active && view_state_ == ViewState::Gallery) {
@@ -444,7 +444,7 @@ void App::wire_callbacks() {
         const size_t saved_cnt = settings_.indexed_dirs.size();
         if (root_idx >= 0 && root_idx < static_cast<int>(saved_cnt)) {
             settings_.set_scan_depth_for(settings_.indexed_dirs[static_cast<size_t>(root_idx)], clamped);
-            settings_.save(Settings::default_file_path());
+            persist_settings();
         } else if (root_idx >= static_cast<int>(saved_cnt) &&
                    static_cast<size_t>(root_idx) < saved_cnt + temp_roots_.size()) {
             auto& t = temp_roots_[static_cast<size_t>(root_idx) - saved_cnt];
@@ -505,7 +505,7 @@ void App::wire_callbacks() {
             active_root_index_ = idx;
         }
         monitor_.set_roots(all_combined_roots());
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         nav_stack_.clear();
         current_subdir_.clear();
         view_state_ = ViewState::Gallery;
@@ -517,13 +517,13 @@ void App::wire_callbacks() {
 
     cb.on_toggle_sort = [this]() {
         settings_.sort_mode = (settings_.sort_mode == SortMode::Name) ? SortMode::Date : SortMode::Name;
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         reload_gallery(false);
     };
 
     cb.on_toggle_sort_direction = [this]() {
         settings_.sort_reversed = !settings_.sort_reversed;
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         reload_gallery(false);
         if (settings_.sort_mode == SortMode::Date) {
             show_toast(settings_.sort_reversed ? tr("toast.sort_oldest") : tr("toast.sort_newest"), 2.0);
@@ -540,7 +540,7 @@ void App::wire_callbacks() {
         } else {
             settings_.folder_mode = FolderDisplayMode::Card;
         }
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         reload_gallery(true);
         if (settings_.folder_mode == FolderDisplayMode::Line) {
             show_toast(tr("toast.folders_line"), 2.2);
@@ -554,7 +554,7 @@ void App::wire_callbacks() {
     cb.on_select_language = [this](const std::string& code) {
         if (I18n::instance().set_language(code)) {
             settings_.language = I18n::instance().current_code();
-            settings_.save(Settings::default_file_path());
+            persist_settings();
             topbar_.apply_language();
             invalidate_scan_cache();
             if (view_state_ == ViewState::Gallery) {
@@ -582,14 +582,14 @@ void App::wire_callbacks() {
                               ? ThemeMode::LightSeaMist
                               : ThemeMode::DarkOcean;
         topbar_.set_theme_mode(settings_.theme);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
     };
 
     cb.on_toggle_frameless_tiles = [this]() {
         settings_.frameless_gallery_tiles = !settings_.frameless_gallery_tiles;
         gallery_.set_frameless_tiles(settings_.frameless_gallery_tiles);
         topbar_.set_frameless_tiles(settings_.frameless_gallery_tiles);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         show_toast(settings_.frameless_gallery_tiles ? tr("toast.frameless_tiles_on")
                                                      : tr("toast.frameless_tiles_off"),
                    2.2);
@@ -607,7 +607,7 @@ void App::wire_callbacks() {
             show_toast(tr("toast.light_reset"));
         }
         topbar_.set_remember_light_level(settings_.remember_light_level);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
     };
 
     cb.on_open_strip_reader = [this]() {
@@ -716,13 +716,13 @@ void App::wire_callbacks() {
     };
     cb.on_import_toggle_subfolders = [this]() {
         settings_.import_use_subfolders = !settings_.import_use_subfolders;
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         sync_topbar();
     };
     cb.on_import_set_naming = [this](ImportNaming naming) {
         settings_.import_naming = naming;
         settings_.import_use_subfolders = (naming != ImportNaming::Flat);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         sync_topbar();
     };
     cb.on_import_start = [this]() { start_async_import(); };
@@ -731,7 +731,7 @@ void App::wire_callbacks() {
     cb.on_toggle_favorite = [this]() {
         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
             bool now_fav = favorites_.toggle(mk->file_path);
-            favorites_.save(Favorites::default_file_path());
+            persist_favorites();
             topbar_.set_favorite_active(now_fav);
             lightbox_.set_favorite_active(now_fav);
             show_toast(now_fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
@@ -757,7 +757,7 @@ void App::wire_callbacks() {
         else if (settings_.slideshow_interval_sec <= 5) settings_.slideshow_interval_sec = 8;
         else settings_.slideshow_interval_sec = 3;
         lightbox_.set_slideshow_interval(static_cast<double>(settings_.slideshow_interval_sec));
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
     };
     cb.on_copy_image = [this]() {
@@ -874,7 +874,7 @@ void App::wire_callbacks() {
                                         : StripDirection::Vertical;
         const StripDirection eff = effective_strip_direction();
         strip_reader_.set_direction(eff);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
         const std::string msg =
             (eff == StripDirection::HorizontalRTL)
@@ -890,7 +890,7 @@ void App::wire_callbacks() {
             settings_.strip_direction != StripDirection::Vertical) {
             strip_reader_.set_direction(effective_strip_direction());
         }
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
                                    settings_.reverse_zoom, settings_.touch_momentum);
         show_toast(settings_.strip_manga_rtl ? tr("toast.manga_rtl_on")
@@ -904,7 +904,7 @@ void App::wire_callbacks() {
         lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
         strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
                                          settings_.touch_momentum);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
                                    settings_.reverse_zoom, settings_.touch_momentum);
         show_toast(settings_.reverse_scroll ? tr("toast.reverse_scroll_on")
@@ -918,7 +918,7 @@ void App::wire_callbacks() {
         lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
         strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
                                          settings_.touch_momentum);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
                                    settings_.reverse_zoom, settings_.touch_momentum);
         show_toast(settings_.reverse_zoom ? tr("toast.reverse_zoom_on")
@@ -939,7 +939,7 @@ void App::wire_callbacks() {
                                     settings_.touch_momentum);
         strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
                                          settings_.touch_momentum);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
                                    settings_.reverse_zoom, settings_.touch_momentum);
         std::string label;
@@ -965,7 +965,7 @@ void App::wire_callbacks() {
         }
         settings_.strip_page_margin = next;
         strip_reader_.set_page_margin(next);
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
         show_toast(tr_fmt("toast.comic_margin", std::to_string(next)), 2.0);
     };
@@ -988,7 +988,7 @@ void App::wire_callbacks() {
     });
     gallery_.set_on_toggle_favorite([this](size_t index, const GalleryItem& item) {
         bool now_fav = favorites_.toggle(item.path);
-        favorites_.save(Favorites::default_file_path());
+        persist_favorites();
         if (index < gallery_.mutable_items().size()) {
             gallery_.mutable_items()[index].favorite = now_fav;
         }
@@ -1038,7 +1038,7 @@ void App::wire_callbacks() {
             case GalleryContextAction::ToggleFavorite:
                 if (is_media_kind(item.kind) && !is_archive_member) {
                     bool now_fav = favorites_.toggle(item.path);
-                    favorites_.save(Favorites::default_file_path());
+                    persist_favorites();
                     if (index < gallery_.mutable_items().size()) {
                         gallery_.mutable_items()[index].favorite = now_fav;
                     }
@@ -1091,7 +1091,7 @@ void App::wire_callbacks() {
                     std::string fname = path_filename_utf8(item.path);
                     if (platform::move_to_trash(item.path)) {
                         favorites_.remove(item.path);
-                        favorites_.save(Favorites::default_file_path());
+                        persist_favorites();
                         if (thumbs_ && !item.previews.empty()) thumbs_->invalidate(item.previews[0]);
                         monitor_.trigger_now();
                         invalidate_scan_cache();
@@ -1140,7 +1140,7 @@ void App::wire_callbacks() {
             case LightboxContextAction::ToggleFavorite:
                 if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
                     bool now_fav = favorites_.toggle(mk->file_path);
-                    favorites_.save(Favorites::default_file_path());
+                    persist_favorites();
                     topbar_.set_favorite_active(now_fav);
                     lightbox_.set_favorite_active(now_fav);
                     show_toast(now_fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
@@ -1659,7 +1659,7 @@ void App::trash_current_lightbox_image() {
     }
 
     favorites_.remove(target);
-    favorites_.save(Favorites::default_file_path());
+    persist_favorites();
     if (thumbs_) thumbs_->invalidate(*mk);
 
     // Immediately remove the trashed item from the in-memory gallery list so exiting
@@ -1970,7 +1970,7 @@ void App::copy_or_move_paths(const std::vector<fs::path>& chosen, bool move_file
         }
     }
     if (fav_changed) {
-        favorites_.save(Favorites::default_file_path());
+        persist_favorites();
     }
     const double old_y = gallery_.scroll_y();
     if (gallery_select_mode_) {
@@ -2102,7 +2102,7 @@ void App::commit_rename_dialog() {
     if (favorites_.is_favorite(rename_target_)) {
         favorites_.remove(rename_target_);
         if (!favorites_.is_favorite(new_path)) favorites_.toggle(new_path);
-        favorites_.save(Favorites::default_file_path());
+        persist_favorites();
     }
     if (thumbs_) thumbs_->invalidate(MediaKey{rename_target_, {}});
     invalidate_scan_cache();
@@ -2147,7 +2147,7 @@ void App::batch_favorite_selected() {
         }
     }
     if (toggled > 0) {
-        favorites_.save(Favorites::default_file_path());
+        persist_favorites();
         for (auto& it : gallery_all_items_) {
             if (is_media_kind(it.kind)) it.favorite = favorites_.is_favorite(it.path);
         }
@@ -2179,7 +2179,7 @@ void App::batch_trash_selected() {
         }
     }
     if (moved > 0) {
-        favorites_.save(Favorites::default_file_path());
+        persist_favorites();
         monitor_.trigger_now();
         invalidate_scan_cache();
         double old_y = gallery_.scroll_y();
@@ -2443,11 +2443,19 @@ void App::mark_settings_dirty() {
     settings_save_delay_ = 0.4;
 }
 
+void App::persist_settings() const {
+    settings_.save(Settings::default_file_path());
+}
+
+void App::persist_favorites() const {
+    favorites_.save(Favorites::default_file_path());
+}
+
 void App::flush_settings_if_due(double dt, bool force) {
     if (!settings_dirty_) return;
     settings_save_delay_ -= dt;
     if (force || settings_save_delay_ <= 0.0) {
-        settings_.save(Settings::default_file_path());
+        persist_settings();
         settings_dirty_ = false;
         settings_save_delay_ = 0.0;
     }
@@ -3004,7 +3012,7 @@ int App::run() {
     save_current_reading_progress();
     set_cursor_visible(true);
     flush_settings_if_due(0.0, true);
-    settings_.save(Settings::default_file_path());
+    persist_settings();
     return 0;
 }
 
@@ -3248,7 +3256,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                                           ? ThemeMode::LightSeaMist
                                           : ThemeMode::DarkOcean;
                     topbar_.set_theme_mode(settings_.theme);
-                    settings_.save(Settings::default_file_path());
+                    persist_settings();
                     return;
                 }
                 if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_BACKSPACE) {
@@ -3315,7 +3323,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                                 std::string fname = path_filename_utf8(it.path);
                                 if (platform::move_to_trash(it.path)) {
                                     favorites_.remove(it.path);
-                                    favorites_.save(Favorites::default_file_path());
+                                    persist_favorites();
                                     if (thumbs_ && !it.previews.empty()) {
                                         thumbs_->invalidate(it.previews[0]);
                                     }
@@ -3361,7 +3369,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     if (e.key.keysym.sym == SDLK_h && !ctrl) {
                         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
                             bool fav = favorites_.toggle(mk->file_path);
-                            favorites_.save(Favorites::default_file_path());
+                            persist_favorites();
                             topbar_.set_favorite_active(fav);
                             lightbox_.set_favorite_active(fav);
                             show_toast(fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);

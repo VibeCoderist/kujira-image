@@ -130,6 +130,8 @@ private:
     }
     void mark_settings_dirty();
     void flush_settings_if_due(double dt, bool force = false);
+    void persist_settings() const;   // named "write-now" persistence for explicit commits
+    void persist_favorites() const;
     void show_toast(std::string message, double duration_sec = 3.0);
     void update_cursor(bool hand);
     void set_cursor_visible(bool visible);
