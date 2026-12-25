@@ -53,6 +53,10 @@ public:
     int run();
     void shutdown();
 
+    // Keyboard entry point (dispatched by process_event); public so the regression
+    // test can pin one key per domain.
+    bool handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+
 private:
     // Per-frame display timing shared between the run loop and event handling.
     struct RunTiming {
@@ -70,7 +74,6 @@ private:
     bool handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
     bool handle_rename_dialog_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
     bool handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
-    bool handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
 
     // Keyboard-handler domains (dispatched by handle_keyboard_event in order)
     bool handle_filter_bar_keys(const SDL_Event& e, bool ctrl);

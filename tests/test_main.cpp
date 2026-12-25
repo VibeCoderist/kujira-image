@@ -43,6 +43,7 @@ void test_i18n_and_foldable_sections();
 void test_delete_restore_thumb_and_lightbox_sync();
 void test_strip_resize_and_root_dropdown_ctx();
 void test_file_manager_mode_and_marquee_select();
+void test_keyboard_dispatch();
 
 namespace {
 
@@ -75,6 +76,7 @@ const TestGroup k_groups[] = {
     {"test_adaptive_frame_pacer", test_adaptive_frame_pacer},
     {"test_strip_resize_and_root_dropdown_ctx", test_strip_resize_and_root_dropdown_ctx},
     {"test_file_manager_mode_and_marquee_select", test_file_manager_mode_and_marquee_select},
+    {"test_keyboard_dispatch", test_keyboard_dispatch},
 };
 
 } // namespace

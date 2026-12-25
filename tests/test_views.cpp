@@ -2,6 +2,7 @@
 
 #include "test_support.hpp"
 
+#include "app/App.hpp"
 #include "core/Favorites.hpp"
 #include "core/FramePacer.hpp"
 #include "core/I18n.hpp"
@@ -742,5 +743,37 @@ void test_file_manager_mode_and_marquee_select() {
         }
     }
 
+}
+
+// Keyboard dispatch (App::handle_keyboard_event): one key per reachable domain,
+// plus the state-gated strip key proving its guard does not misfire elsewhere.
+void test_keyboard_dispatch() {
+    const fs::path cfg = fs::temp_directory_path() / "kujira_kb_cfg";
+    setenv("XDG_CONFIG_HOME", cfg.string().c_str(), 1); // sandbox any settings writes
+
+    App app;
+    Rect vp{0, 54, 1000, 746};
+    bool redraw = false;
+    SDL_Event e{};
+    e.type = SDL_KEYDOWN;
+
+    // Global domain: F11 and F toggle fullscreen (null window under the dummy driver).
+    e.key.keysym.sym = SDLK_F11;
+    CHECK(app.handle_keyboard_event(e, vp, redraw));
+    e.key.keysym.sym = SDLK_f;
+    CHECK(app.handle_keyboard_event(e, vp, redraw));
+
+    // Gallery domain (the default view state): F2 rename fires even on an empty gallery.
+    e.key.keysym.sym = SDLK_F2;
+    CHECK(app.handle_keyboard_event(e, vp, redraw));
+
+    // Strip-reader domain is state-gated: `[` must NOT fire while browsing the gallery.
+    e.key.keysym.sym = SDLK_LEFTBRACKET;
+    CHECK(!app.handle_keyboard_event(e, vp, redraw));
+
+    // Filter-bar domain: Ctrl+F opens the filter bar.
+    e.key.keysym.mod = KMOD_CTRL;
+    e.key.keysym.sym = SDLK_f;
+    CHECK(app.handle_keyboard_event(e, vp, redraw));
 }
 
