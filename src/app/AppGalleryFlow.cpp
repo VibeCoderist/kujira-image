@@ -301,7 +301,7 @@ void App::gallery_toggle_favorite(size_t index, const GalleryItem& item) {
     if (index < gallery_.mutable_items().size()) {
         gallery_.mutable_items()[index].favorite = now_fav;
     }
-    if (active_root_index_ == -3 && !now_fav) {
+    if (active_root_index_ == kRootFavorites && !now_fav) {
         invalidate_scan_cache();
         reload_gallery(false);
     } else {
@@ -354,9 +354,9 @@ void App::handle_gallery_context_action(size_t index, const GalleryItem& item, G
                 for (auto& gi : item_search_.items) {
                     if (gi.path == item.path) gi.favorite = now_fav;
                 }
-                if ((active_root_index_ == -3 || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
+                if ((active_root_index_ == kRootFavorites || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
                     invalidate_scan_cache();
-                    if (active_root_index_ == -3) {
+                    if (active_root_index_ == kRootFavorites) {
                         reload_gallery(false, gallery_.scroll_y());
                     } else {
                         apply_gallery_filter(false, gallery_.scroll_y());
@@ -516,7 +516,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         !current_subdir_.empty() && is_supported_archive_extension(current_subdir_);
     monitor_.set_extra_dir(subdir_is_archive ? current_subdir_.parent_path() : current_subdir_);
 
-    const bool is_favorites = (current_subdir_.empty() && active_root_index_ == -3);
+    const bool is_favorites = (current_subdir_.empty() && active_root_index_ == kRootFavorites);
     const FolderDisplayMode folder_mode =
         (is_favorites || subdir_is_archive) ? FolderDisplayMode::Card : settings_.folder_mode;
     const bool use_expanded = (folder_mode == FolderDisplayMode::Line);

@@ -244,7 +244,11 @@ private:
     Favorites favorites_;
     ReadingProgress reading_progress_;
     std::vector<TempRoot> temp_roots_; // CLI / Open With folders not yet saved
-    int active_root_index_ = -1; // -1=All saved, -3=Favorites, 0..N-1=saved, N..=temp_roots_
+    // active_root_index_ encodings: kRootAllSaved = every saved root merged, kRootFavorites =
+    // the Favorites view, 0..N-1 = saved roots by index, N.. = temp_roots_ entries.
+    static constexpr int kRootAllSaved = -1;
+    static constexpr int kRootFavorites = -3;
+    int active_root_index_ = kRootAllSaved;
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;

@@ -401,7 +401,7 @@ void StripReaderView::clamp_scroll(const Rect& viewport) noexcept {
     const int vp_cross = horiz ? viewport.h : viewport.w;
     const double content_cross =
         (horiz ? base_page_height(viewport) : base_page_width(viewport)) * zoom_;
-    const double usable_cross = std::max(1.0, static_cast<double>(vp_cross - 14));
+    const double usable_cross = std::max(1.0, static_cast<double>(vp_cross - kScrollBarThicknessStrip));
     double& cross = horiz ? scroll_y_ : scroll_x_;
     if (content_cross <= usable_cross) {
         cross = 0.0;
@@ -504,7 +504,7 @@ bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
     sync_viewport(viewport);
     const bool horiz = is_horizontal();
     const bool rtl = (direction_ == StripDirection::HorizontalRTL);
-    const int sb_size = 14;
+    const int sb_size = kScrollBarThicknessStrip;
     scrollbar_.set_horizontal(horiz);
     if (horiz) {
         double total_w = compute_total_width(viewport);
@@ -853,8 +853,8 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
         constexpr double kDeadzone = 16.0;
         const bool horiz = is_horizontal();
         const bool rtl = (direction_ == StripDirection::HorizontalRTL);
-        const bool can_x = horiz || (base_page_width(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.w - 14)) + 1.0);
-        const bool can_y = !horiz || (base_page_height(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.h - 14)) + 1.0);
+        const bool can_x = horiz || (base_page_width(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.w - kScrollBarThicknessStrip)) + 1.0);
+        const bool can_y = !horiz || (base_page_height(viewport) * zoom_ > std::max(1.0, static_cast<double>(viewport.h - kScrollBarThicknessStrip)) + 1.0);
         const double dx = can_x ? static_cast<double>(autoscroll_cur_x_ - autoscroll_origin_x_) : 0.0;
         const double dy = can_y ? static_cast<double>(autoscroll_cur_y_ - autoscroll_origin_y_) : 0.0;
         const double dist = std::hypot(dx, dy);
@@ -951,7 +951,7 @@ void StripReaderView::render(SDL_Renderer* r,
 
     const bool horiz = is_horizontal();
     const bool rtl = (direction_ == StripDirection::HorizontalRTL);
-    const int sb_size = 14;
+    const int sb_size = kScrollBarThicknessStrip;
     const double gap = static_cast<double>(page_margin_);
     int first_vis = -1;
     int last_vis = -1;

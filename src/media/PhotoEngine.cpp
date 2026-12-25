@@ -18,11 +18,6 @@ inline uint8_t clamp_u8(float v) noexcept {
     return static_cast<uint8_t>(v + 0.5f);
 }
 
-SurfacePtr create_rgba32(int w, int h) {
-    if (w <= 0 || h <= 0) return nullptr;
-    return SurfacePtr(SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32));
-}
-
 // Precomputed sRGB <-> linear-light lookup tables for fast photographic exposure.
 struct ColorLuts {
     std::array<float, 256> srgb_to_lin{};
@@ -261,7 +256,7 @@ SurfacePtr straighten_surface(SDL_Surface* src, float degrees) {
     const float fh = static_cast<float>(h);
     const float k = std::min(fw / (fw * ac + fh * as), fh / (fw * as + fh * ac));
 
-    SurfacePtr dst = create_rgba32(w, h);
+    SurfacePtr dst = image_ops::create_rgba32(w, h);
     if (!dst) return nullptr;
 
     const auto* sp = static_cast<const uint8_t*>(rgba->pixels);
@@ -352,7 +347,7 @@ SurfacePtr process_color_and_tone(SDL_Surface* src, const EditParams& params) {
         }
     }
 
-    SurfacePtr dst = create_rgba32(w, h);
+    SurfacePtr dst = image_ops::create_rgba32(w, h);
     if (!dst) return nullptr;
     auto* dp = static_cast<uint8_t*>(dst->pixels);
 

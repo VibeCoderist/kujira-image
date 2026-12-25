@@ -28,18 +28,18 @@ inline uint8_t clamp_u8(float v) noexcept {
     return static_cast<uint8_t>(v + 0.5f);
 }
 
-SurfacePtr create_rgba32(int w, int h) {
-    if (w <= 0 || h <= 0) return nullptr;
-    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
-    return SurfacePtr(s);
-}
-
 bool looks_like_jpeg(const std::filesystem::path& p) {
     const std::string ext = lower_extension(p);
     return ext == ".jpg" || ext == ".jpeg";
 }
 
 } // namespace
+
+SurfacePtr create_rgba32(int w, int h) {
+    if (w <= 0 || h <= 0) return nullptr;
+    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
+    return SurfacePtr(s);
+}
 
 SurfacePtr to_rgba32(SDL_Surface* src) {
     if (!src) return nullptr;

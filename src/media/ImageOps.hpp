@@ -22,6 +22,9 @@ namespace image_ops {
 // Ensures surface is in tightly packed RGBA32 format.
 SurfacePtr to_rgba32(SDL_Surface* src);
 
+// Allocates an empty tightly packed RGBA32 surface (nullptr when w or h <= 0).
+SurfacePtr create_rgba32(int w, int h);
+
 // Loads an image from disk or a .cbz/.zip archive into an RGBA32 surface with EXIF orientation applied.
 SurfacePtr load_media_surface(const MediaKey& key);
 

@@ -18,6 +18,8 @@
 
 namespace kujira {
 
+inline constexpr int kScrollBarThicknessStrip = 14; // px reserved for the reader's scrollbar
+
 class FontManager;
 struct ThemePalette;
 

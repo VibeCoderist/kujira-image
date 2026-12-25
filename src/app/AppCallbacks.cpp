@@ -186,7 +186,7 @@ void App::remove_root(int root_idx) {
     const int old_active = active_root_index_;
     if (settings_.remove_directory(static_cast<size_t>(root_idx))) {
         if (old_active == root_idx) {
-            active_root_index_ = -1;
+            active_root_index_ = kRootAllSaved;
         } else if (old_active > root_idx) {
             --active_root_index_;
         }
@@ -268,7 +268,7 @@ void App::set_root_scan_depth(int root_idx, int depth) {
     }
     invalidate_scan_cache();
     if (view_state_ == ViewState::Gallery &&
-        (active_root_index_ == root_idx || active_root_index_ == -1)) {
+        (active_root_index_ == root_idx || active_root_index_ == kRootAllSaved)) {
         reload_gallery(false, gallery_.scroll_y());
     } else {
         sync_topbar();

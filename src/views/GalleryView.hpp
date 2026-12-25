@@ -14,6 +14,8 @@
 
 namespace kujira {
 
+inline constexpr int kScrollBarThicknessGallery = 16; // px reserved for the gallery's scrollbar
+
 class FontManager;
 class ThumbCache;
 struct ThemePalette;
@@ -179,7 +181,7 @@ private:
         int pad_x = 18;
         int pad_y = 16;
         int header_h = 34;
-        int scrollbar_w = 16;
+        int scrollbar_w = kScrollBarThicknessGallery;
         double content_h = 0.0;
         std::vector<Section> sections;
     };
