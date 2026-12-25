@@ -149,3 +149,18 @@ the frame loop samples motion once; `[PASS]` printing lives in exactly one runne
 
 **Release note:** unchanged — `v0.4.0` is version bump + changelog only (`RELEASING.md`), and
 ships whenever a networked machine is available.
+
+## Execution (done) — batches 1–6, one commit each, suite green per commit
+
+| Batch | Items | Commit | Notes |
+|---|---|---|---|
+| 1 | L1 + L2 + M1 | `92b1397` | `run_group()` is the single `[PASS]` printer (21 groups via one `k_groups[]` table); `pump()` / `fixtures::dark_palette()` helpers replace the repeated update/render pairs and dark-palette sites; `kDtClampMin`/`kDtClampMax` replace the eight `std::clamp(raw_dt, …)` literals. |
+| 2 | K | `4c16140` | `App::toast_fading_now()` + `App::current_view_animating()` — the idle-wait and post-update blocks share one motion sample; the duplicated `remaining > 0.0 && remaining <= 0.75` band is gone. |
+| 3 | J1 | `9527e70` | `App::handle_keyboard_event` → dispatcher + `handle_filter_bar_keys` / `handle_strip_reader_keys` / `handle_gallery_keys` / `handle_lightbox_keys`; bodies verbatim, `return true;` per consumed domain. |
+| 4 | J4 | `ee9b066` | `GalleryView::render` → dispatcher + 7 draw helpers (empty screen, section header, card, marquee overlay, FM tooltip, scrub pill, context menu); FNV-1a pixel checksum over 4 deterministic scenes identical before/after (a first attempt silently dropped `scrollbar_.render` — the checksum caught it). |
+| 5 | J3 | `de8cd39` | `TopBar::render` → dispatcher + 8 draw helpers (main bar, import progress, filter bar, edit bar, root dropdown, edit-more, import options, hamburger menu); pixel checksum over 8 scenes (five modes + edit strip + filter strip + click-opened hamburger popover) identical before/after. |
+| 5 | J2 | `91dfabd` | `TopBar::handle_event` → dispatcher + `handle_root_dropdown` / `handle_hamburger_menu` / `handle_import_opts` / `handle_edit_more_popover`; the widget fall-through tail stays in the dispatcher (round-1's B3 from the other end). |
+| 6 | M2 + M3 | `e935e69` | `kIdleWaitHot/Io/IdleMs` pacing ladder, `kSlideshowChromeHideSec`, and the toast pill chrome constants (`kToastPadX/Y`, `kToastBottomMargin`, text insets). |
+| — | J1 guardrail | `5d61523` | `test_keyboard_dispatch` pins F11/F (global), F2 (gallery), `[` (strip — state-gated, must not fire in gallery) and Ctrl+F (filter bar); `handle_keyboard_event` moved to public for the test. Suite now **22 groups**. |
+
+Remaining round-4 items are the optional/parked ones: N1 (`ui::mouse_state()`), N2 (`core/DateTime.hpp`), H1 (`LightboxView::render`, only if it grows), H2 (one TopBar state push).
