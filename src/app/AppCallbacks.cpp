@@ -171,24 +171,24 @@ void App::wire_view_callbacks() {
 // ---- Actions invoked by the callbacks above (extracted for uniform wiring) ----
 
 void App::select_root(int root_idx) {
-    active_root_index_ = root_idx;
+    nav_.active_root_index_ = root_idx;
     if (root_idx < static_cast<int>(settings_.indexed_dirs.size())) {
         settings_.active_root_index = root_idx;
         persist_settings();
     }
-    current_subdir_.clear();
-    nav_stack_.clear();
+    nav_.current_subdir_.clear();
+    nav_.nav_stack_.clear();
     reload_gallery(true);
 }
 
 void App::remove_root(int root_idx) {
     if (root_idx < 0 || root_idx >= static_cast<int>(settings_.indexed_dirs.size())) return;
-    const int old_active = active_root_index_;
+    const int old_active = nav_.active_root_index_;
     if (settings_.remove_directory(static_cast<size_t>(root_idx))) {
         if (old_active == root_idx) {
-            active_root_index_ = kRootAllSaved;
+            nav_.active_root_index_ = NavigationState::kRootAllSaved;
         } else if (old_active > root_idx) {
-            --active_root_index_;
+            --nav_.active_root_index_;
         }
         persist_settings();
         monitor_.set_roots(all_combined_roots());
@@ -206,7 +206,7 @@ void App::pin_temp_root(int root_idx) {
 
     TempRoot tr_item = temp_roots_[temp_idx];
     fs::path dir = tr_item.path;
-    const bool was_active = (active_root_index_ == root_idx);
+    const bool was_active = (nav_.active_root_index_ == root_idx);
     temp_roots_.erase(temp_roots_.begin() + static_cast<ptrdiff_t>(temp_idx));
     settings_.add_directory(dir);
     if (tr_item.depth_customized) {
@@ -229,15 +229,15 @@ void App::pin_temp_root(int root_idx) {
         }
     }
     if (was_active) {
-        active_root_index_ = new_idx;
+        nav_.active_root_index_ = new_idx;
         settings_.active_root_index = new_idx;
-    } else if (active_root_index_ >= static_cast<int>(saved_cnt)) {
+    } else if (nav_.active_root_index_ >= static_cast<int>(saved_cnt)) {
         // Adjust remaining temp root indices (saved grew by 1, temp erased at temp_idx)
-        const size_t cur_t = static_cast<size_t>(active_root_index_) - saved_cnt;
+        const size_t cur_t = static_cast<size_t>(nav_.active_root_index_) - saved_cnt;
         if (cur_t < temp_idx) {
-            active_root_index_ = static_cast<int>(settings_.indexed_dirs.size() + cur_t);
+            nav_.active_root_index_ = static_cast<int>(settings_.indexed_dirs.size() + cur_t);
         } else {
-            active_root_index_ = static_cast<int>(settings_.indexed_dirs.size() + cur_t - 1);
+            nav_.active_root_index_ = static_cast<int>(settings_.indexed_dirs.size() + cur_t - 1);
         }
     }
     persist_settings();
@@ -268,7 +268,7 @@ void App::set_root_scan_depth(int root_idx, int depth) {
     }
     invalidate_scan_cache();
     if (view_state_ == ViewState::Gallery &&
-        (active_root_index_ == root_idx || active_root_index_ == kRootAllSaved)) {
+        (nav_.active_root_index_ == root_idx || nav_.active_root_index_ == NavigationState::kRootAllSaved)) {
         reload_gallery(false, gallery_.scroll_y());
     } else {
         sync_topbar();
@@ -315,12 +315,12 @@ void App::add_folder_via_picker() {
     int idx = find_root_idx(settings_.indexed_dirs);
     if (idx >= 0) {
         settings_.active_root_index = idx;
-        active_root_index_ = idx;
+        nav_.active_root_index_ = idx;
     }
     monitor_.set_roots(all_combined_roots());
     persist_settings();
-    nav_stack_.clear();
-    current_subdir_.clear();
+    nav_.nav_stack_.clear();
+    nav_.current_subdir_.clear();
     view_state_ = ViewState::Gallery;
     invalidate_scan_cache();
     reload_gallery(true);

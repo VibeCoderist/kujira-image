@@ -52,7 +52,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
 
     fs::path direct_archive;
     fs::path direct_image;
-    active_root_index_ = settings_.active_root_index;
+    nav_.active_root_index_ = settings_.active_root_index;
 
     if (!cli_paths.empty()) {
         std::error_code ec;
@@ -91,7 +91,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
             if (cec) norm = raw_dir;
             int saved_idx = find_in(settings_.indexed_dirs, norm);
             if (saved_idx >= 0) {
-                active_root_index_ = saved_idx;
+                nav_.active_root_index_ = saved_idx;
                 return;
             }
             int temp_idx = find_in_temp(temp_roots_, norm);
@@ -103,7 +103,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
                 });
                 temp_idx = static_cast<int>(temp_roots_.size() - 1);
             }
-            active_root_index_ = static_cast<int>(settings_.indexed_dirs.size()) + temp_idx;
+            nav_.active_root_index_ = static_cast<int>(settings_.indexed_dirs.size()) + temp_idx;
         };
 
         for (const auto& p : cli_paths) {

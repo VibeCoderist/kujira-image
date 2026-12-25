@@ -331,7 +331,7 @@ bool App::handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& 
                         lightbox_.prev_image();
                     } else if (view_state_ == ViewState::StripReader ||
                                view_state_ == ViewState::Import ||
-                               gallery_select_mode_ || !nav_stack_.empty()) {
+                               gallery_select_mode_ || !nav_.nav_stack_.empty()) {
                         navigate_back();
                     }
                     return true;
@@ -386,7 +386,7 @@ bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& need
                     } else if (topbar_.dropdown_open()) {
                         topbar_.close_dropdown();
                     } else if (view_state_ != ViewState::Gallery || gallery_select_mode_ ||
-                               !nav_stack_.empty()) {
+                               !nav_.nav_stack_.empty()) {
                         navigate_back();
                     } else if (is_fullscreen_) {
                         toggle_fullscreen();

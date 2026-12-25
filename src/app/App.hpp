@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/NavigationState.hpp"
+
 #include "core/AsyncJob.hpp"
 #include "core/PeriodicGate.hpp"
 #include "core/Favorites.hpp"
@@ -88,11 +90,6 @@ private:
         Import,
         Lightbox,
         StripReader,
-    };
-
-    struct NavFrame {
-        std::filesystem::path dir; // empty = root view
-        double scroll_y = 0.0;
     };
 
     void wire_callbacks();
@@ -249,25 +246,14 @@ private:
         return settings_.strip_direction;
     }
 
-    struct TempRoot {
-        std::filesystem::path path;
-        int scan_depth = 1;
-        bool depth_customized = false;
-    };
-
     Settings settings_;
     Favorites favorites_;
     ReadingProgress reading_progress_;
     std::vector<TempRoot> temp_roots_; // CLI / Open With folders not yet saved
-    // active_root_index_ encodings: kRootAllSaved = every saved root merged, kRootFavorites =
-    // the Favorites view, 0..N-1 = saved roots by index, N.. = temp_roots_ entries.
-    static constexpr int kRootAllSaved = -1;
-    static constexpr int kRootFavorites = -3;
 
     // Frame-delta clamp bounds used across the frame loop and async-result pump.
     static constexpr double kDtClampMax = 0.5;    // ceiling: one long hitch never fast-forwards
     static constexpr double kDtClampMin = 0.001;  // floor: countdown/recheck accumulators always step
-    int active_root_index_ = kRootAllSaved;
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -315,8 +301,7 @@ private:
 
     ViewState view_state_ = ViewState::Gallery;
     ViewState lightbox_return_state_ = ViewState::Gallery;
-    std::vector<NavFrame> nav_stack_;
-    std::filesystem::path current_subdir_;
+    NavigationState nav_; // nav stack, current subdir, active root (NavigationState.hpp)
     double saved_gallery_scroll_ = 0.0;
     double saved_import_scroll_ = 0.0;
 

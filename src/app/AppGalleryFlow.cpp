@@ -28,91 +28,35 @@ namespace kujira {
 namespace fs = std::filesystem;
 
 std::vector<fs::path> App::all_combined_roots() const {
-    std::vector<fs::path> all = settings_.indexed_dirs;
-    all.reserve(all.size() + temp_roots_.size());
-    for (const auto& t : temp_roots_) {
-        all.push_back(t.path);
-    }
-    return all;
+    return nav_.all_combined_roots(settings_, temp_roots_);
 }
 
 std::vector<int> App::all_combined_root_depths() const {
-    std::vector<int> depths;
-    depths.reserve(settings_.indexed_dirs.size() + temp_roots_.size());
-    for (const auto& d : settings_.indexed_dirs) {
-        depths.push_back(settings_.scan_depth_for(d));
-    }
-    for (const auto& t : temp_roots_) {
-        depths.push_back(std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth));
-    }
-    return depths;
+    return nav_.all_combined_root_depths(settings_, temp_roots_);
 }
 
 std::vector<ScanRoot> App::all_combined_scan_roots() const {
-    std::vector<ScanRoot> all;
-    all.reserve(settings_.indexed_dirs.size() + temp_roots_.size());
-    for (const auto& d : settings_.indexed_dirs) {
-        all.push_back(ScanRoot{d, settings_.scan_depth_for(d)});
-    }
-    for (const auto& t : temp_roots_) {
-        all.push_back(ScanRoot{t.path, std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth)});
-    }
-    return all;
+    return nav_.all_combined_scan_roots(settings_, temp_roots_);
 }
 
 std::vector<ScanRoot> App::effective_scan_roots() const {
-    const size_t saved_cnt = settings_.indexed_dirs.size();
-    if (active_root_index_ >= 0 && active_root_index_ < static_cast<int>(saved_cnt)) {
-        const fs::path& p = settings_.indexed_dirs[static_cast<size_t>(active_root_index_)];
-        return {ScanRoot{p, settings_.scan_depth_for(p)}};
-    }
-    if (active_root_index_ >= static_cast<int>(saved_cnt) &&
-        static_cast<size_t>(active_root_index_) < saved_cnt + temp_roots_.size()) {
-        const auto& t = temp_roots_[static_cast<size_t>(active_root_index_) - saved_cnt];
-        return {ScanRoot{t.path, std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth)}};
-    }
-    std::vector<ScanRoot> out;
-    if (!settings_.indexed_dirs.empty()) {
-        out.reserve(settings_.indexed_dirs.size());
-        for (const auto& d : settings_.indexed_dirs) {
-            out.push_back(ScanRoot{d, settings_.scan_depth_for(d)});
-        }
-        return out;
-    }
-    out.reserve(temp_roots_.size());
-    for (const auto& t : temp_roots_) {
-        out.push_back(ScanRoot{t.path, std::clamp(t.scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth)});
-    }
-    return out;
+    return nav_.effective_scan_roots(settings_, temp_roots_);
 }
 
 std::vector<fs::path> App::effective_roots() const {
-    auto sroots = effective_scan_roots();
-    std::vector<fs::path> out;
-    out.reserve(sroots.size());
-    for (auto& sr : sroots) out.push_back(std::move(sr.path));
-    return out;
+    return nav_.effective_roots(settings_, temp_roots_);
 }
 
 int App::active_root_scan_depth() const {
-    const size_t saved_cnt = settings_.indexed_dirs.size();
-    if (active_root_index_ >= 0 && active_root_index_ < static_cast<int>(saved_cnt)) {
-        return settings_.scan_depth_for(settings_.indexed_dirs[static_cast<size_t>(active_root_index_)]);
-    }
-    if (active_root_index_ >= static_cast<int>(saved_cnt) &&
-        static_cast<size_t>(active_root_index_) < saved_cnt + temp_roots_.size()) {
-        return std::clamp(temp_roots_[static_cast<size_t>(active_root_index_) - saved_cnt].scan_depth,
-                          Settings::kMinScanDepth, Settings::kMaxScanDepth);
-    }
-    return std::clamp(settings_.default_scan_depth, Settings::kMinScanDepth, Settings::kMaxScanDepth);
+    return nav_.active_root_scan_depth(settings_, temp_roots_);
 }
 
 void App::open_strip_reader_from_button() {
-    if (!current_subdir_.empty()) {
-        if (is_supported_archive_extension(current_subdir_)) {
-            open_archive_as_strip(current_subdir_);
+    if (!nav_.current_subdir_.empty()) {
+        if (is_supported_archive_extension(nav_.current_subdir_)) {
+            open_archive_as_strip(nav_.current_subdir_);
         } else {
-            open_folder_as_strip(current_subdir_);
+            open_folder_as_strip(nav_.current_subdir_);
         }
         return;
     }
@@ -303,7 +247,7 @@ void App::gallery_toggle_favorite(size_t index, const GalleryItem& item) {
     if (index < gallery_.mutable_items().size()) {
         gallery_.mutable_items()[index].favorite = now_fav;
     }
-    if (active_root_index_ == kRootFavorites && !now_fav) {
+    if (nav_.active_root_index_ == NavigationState::kRootFavorites && !now_fav) {
         invalidate_scan_cache();
         reload_gallery(false);
     } else {
@@ -356,9 +300,9 @@ void App::handle_gallery_context_action(size_t index, const GalleryItem& item, G
                 for (auto& gi : item_search_.items) {
                     if (gi.path == item.path) gi.favorite = now_fav;
                 }
-                if ((active_root_index_ == kRootFavorites || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
+                if ((nav_.active_root_index_ == NavigationState::kRootFavorites || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
                     invalidate_scan_cache();
-                    if (active_root_index_ == kRootFavorites) {
+                    if (nav_.active_root_index_ == NavigationState::kRootFavorites) {
                         reload_gallery(false, gallery_.scroll_y());
                     } else {
                         apply_gallery_filter(false, gallery_.scroll_y());
@@ -499,19 +443,19 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     gallery_select_mode_ = false;
     gallery_.set_selection_mode(false);
     const bool subdir_is_archive =
-        !current_subdir_.empty() && is_supported_archive_extension(current_subdir_);
-    monitor_.set_extra_dir(subdir_is_archive ? current_subdir_.parent_path() : current_subdir_);
+        !nav_.current_subdir_.empty() && is_supported_archive_extension(nav_.current_subdir_);
+    monitor_.set_extra_dir(subdir_is_archive ? nav_.current_subdir_.parent_path() : nav_.current_subdir_);
 
-    const bool is_favorites = (current_subdir_.empty() && active_root_index_ == kRootFavorites);
+    const bool is_favorites = (nav_.current_subdir_.empty() && nav_.active_root_index_ == NavigationState::kRootFavorites);
     const FolderDisplayMode folder_mode =
         (is_favorites || subdir_is_archive) ? FolderDisplayMode::Card : settings_.folder_mode;
     const bool use_expanded = (folder_mode == FolderDisplayMode::Line);
     const bool group_by_date =
         (!subdir_is_archive && folder_mode == FolderDisplayMode::Card &&
          settings_.sort_mode == SortMode::Date);
-    const fs::path subdir = current_subdir_;
+    const fs::path subdir = nav_.current_subdir_;
     const int sub_depth =
-        std::clamp(std::max(1, active_root_scan_depth() - static_cast<int>(nav_stack_.size())),
+        std::clamp(std::max(1, active_root_scan_depth() - static_cast<int>(nav_.nav_stack_.size())),
                    1, Settings::kMaxScanDepth);
 
     ScanRequest scan_request;
@@ -616,7 +560,7 @@ void App::sync_topbar() {
     s.slideshow_interval_sec = settings_.slideshow_interval_sec;
     s.roots = all_combined_roots();
     s.root_depths = all_combined_root_depths();
-    s.active_root_index = active_root_index_;
+    s.active_root_index = nav_.active_root_index_;
     s.saved_root_count = settings_.indexed_dirs.size();
     s.favorites_count = favorites_.count();
 
@@ -633,13 +577,13 @@ void App::sync_topbar() {
             s.select_count = sel;
             s.title = tr_fmt("select.title", std::to_string(sel));
             s.subtitle = tr_fmt("gallery.items_count", std::to_string(total));
-        } else if (current_subdir_.empty()) {
+        } else if (nav_.current_subdir_.empty()) {
             s.mode = TopBarMode::GalleryRoot;
             s.title = "Kujira";
             s.subtitle = tr_fmt("gallery.items_count", std::to_string(total));
         } else {
             s.mode = TopBarMode::GallerySubdir;
-            s.title = path_filename_utf8(current_subdir_);
+            s.title = path_filename_utf8(nav_.current_subdir_);
             s.subtitle = tr_fmt("gallery.items_count", std::to_string(total));
         }
     } else if (view_state_ == ViewState::Import) {
@@ -779,8 +723,8 @@ void App::open_gallery_item(size_t /*index*/, const GalleryItem& item) {
     } else if (item.kind == ItemKind::Video) {
         platform::open_with_default_app(item.path);
     } else if (item.kind == ItemKind::Directory || item.kind == ItemKind::Archive) {
-        nav_stack_.push_back(NavFrame{current_subdir_, gallery_.scroll_y()});
-        current_subdir_ = item.path;
+        nav_.nav_stack_.push_back(NavFrame{nav_.current_subdir_, gallery_.scroll_y()});
+        nav_.current_subdir_ = item.path;
         reload_gallery(true);
     }
 }
@@ -974,7 +918,7 @@ void App::enter_gallery_select_mode() {
 void App::exit_gallery_select_mode() {
     gallery_select_mode_ = false;
     gallery_.set_selection_mode(false);
-    monitor_.set_extra_dir(current_subdir_);
+    monitor_.set_extra_dir(nav_.current_subdir_);
     sync_topbar();
 }
 
@@ -1160,8 +1104,8 @@ void App::open_dropped_path(const fs::path& raw_path) {
             }
             gallery_.set_file_manager_mode(gallery_file_manager_mode_);
         }
-        nav_stack_.push_back(NavFrame{current_subdir_, gallery_.scroll_y()});
-        current_subdir_ = p;
+        nav_.nav_stack_.push_back(NavFrame{nav_.current_subdir_, gallery_.scroll_y()});
+        nav_.current_subdir_ = p;
         view_state_ = ViewState::Gallery;
         reload_gallery(true);
         return;
@@ -1263,10 +1207,10 @@ void App::navigate_back() {
         sync_topbar();
     } else if (view_state_ == ViewState::Gallery && gallery_select_mode_) {
         exit_gallery_select_mode();
-    } else if (!nav_stack_.empty()) {
-        NavFrame prev = nav_stack_.back();
-        nav_stack_.pop_back();
-        current_subdir_ = prev.dir;
+    } else if (!nav_.nav_stack_.empty()) {
+        NavFrame prev = nav_.nav_stack_.back();
+        nav_.nav_stack_.pop_back();
+        nav_.current_subdir_ = prev.dir;
         reload_gallery(true, prev.scroll_y);
     }
 }

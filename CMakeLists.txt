@@ -144,6 +144,7 @@ set(KUJIRA_CORE_SOURCES
     src/app/App.cpp
     src/app/AppEvents.cpp
     src/app/AppGalleryFlow.cpp
+    src/app/NavigationState.cpp
     src/app/AppImportFlow.cpp
     src/app/AppCallbacks.cpp
 )
