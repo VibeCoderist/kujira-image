@@ -14,6 +14,7 @@ namespace kujira {
 
 class FontManager;
 struct ThemePalette;
+struct TopBarState;
 
 enum class TopBarMode {
     GalleryRoot,
@@ -221,6 +222,10 @@ public:
     void draw_edit_more_popover(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
     void draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
     void draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+
+    // Single-call state push: App fills a TopBarState per view state and hands
+    // it over once instead of chaining individual setters.
+    void apply(const TopBarState& state);
 
 private:
     struct DropdownRow {

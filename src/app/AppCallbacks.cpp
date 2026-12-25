@@ -163,7 +163,7 @@ void App::wire_view_callbacks() {
     strip_reader_.set_on_zoom_changed([this](float z) { reader_zoom_changed(z); });
     strip_reader_.set_on_dimmer_changed([this](int alpha) { reader_dimmer_changed(alpha); });
 
-    lightbox_.set_on_changed([this]() { sync_lightbox_topbar(); });
+    lightbox_.set_on_changed([this]() { sync_topbar(); });
     lightbox_.set_on_reveal_folder([](const fs::path& p) { platform::reveal_in_file_manager(p); });
     lightbox_.set_on_context_action([this](LightboxContextAction act) { handle_lightbox_context_action(act); });
 }

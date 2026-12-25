@@ -1,4 +1,5 @@
 #include "ui/TopBar.hpp"
+#include "ui/TopBarState.hpp"
 #include "core/I18n.hpp"
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
@@ -901,6 +902,39 @@ void TopBar::rebuild_lang_submenu_rows(int anchor_y) {
         cy += row_h + 2;
     }
     lang_submenu_rect_ = Rect{sub_x, sub_y, sub_w, sub_h};
+}
+
+void TopBar::apply(const TopBarState& state) {
+    set_mode(state.mode);
+    set_theme_mode(state.theme);
+    set_sort_mode(state.sort, state.sort_reversed);
+    set_folder_mode(state.folder_mode);
+    set_thumb_size(state.thumb_size);
+    set_reader_options(state.strip_direction, state.strip_page_margin);
+    set_scroll_options(state.manga_rtl, state.reverse_scroll, state.reverse_zoom,
+                        state.touch_momentum);
+    set_frameless_tiles(state.frameless_tiles);
+    set_remember_light_level(state.remember_light_level);
+    set_gallery_has_images(state.gallery_has_images);
+    set_file_manager_mode(state.file_manager_mode);
+    set_slideshow_state(state.slideshow_active, state.slideshow_interval_sec);
+    set_roots(state.roots, state.root_depths, state.active_root_index,
+              state.saved_root_count, state.favorites_count);
+    set_filter_state(state.filter_open, state.filter_query, state.filter_kind,
+                      state.filter_shown, state.filter_total);
+    set_select_count(state.select_count);
+    set_import_state(state.import_selected, state.import_dest, state.import_use_subfolders,
+                      state.import_naming, state.importing, state.import_prog_done,
+                      state.import_prog_total, state.import_scanning, state.import_anim_time);
+    set_edit_open(state.edit_open);
+    sync_edit_params(state.edit_params);
+    set_crop_state(state.crop_active, state.crop_aspect_label);
+    set_compare_active(state.compare_active);
+    set_info_active(state.info_open);
+    set_favorite_active(state.favorite_active);
+    set_title(state.title, state.subtitle);
+    set_reader_zoom(state.reader_zoom);
+    set_chapter_nav(state.chapter_has_prev, state.chapter_has_next);
 }
 
 } // namespace kujira

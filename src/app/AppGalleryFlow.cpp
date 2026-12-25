@@ -9,6 +9,7 @@
 #include "media/Exif.hpp"
 #include "platform/Platform.hpp"
 #include "ui/Theme.hpp"
+#include "ui/TopBarState.hpp"
 #include "ui/VectorIcons.hpp"
 
 #include <SDL2/SDL_image.h>
@@ -414,22 +415,6 @@ void App::handle_gallery_context_action(size_t index, const GalleryItem& item, G
     }
 }
 
-void App::sync_lightbox_topbar() {
-    topbar_.set_title(lightbox_.current_title(), lightbox_.current_subtitle());
-    topbar_.sync_edit_params(lightbox_.edit_params());
-    topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
-    topbar_.set_compare_active(lightbox_.compare_original());
-    topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
-    if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
-        bool fav = favorites_.is_favorite(mk->file_path);
-        topbar_.set_favorite_active(fav);
-        lightbox_.set_favorite_active(fav);
-    } else {
-        topbar_.set_favorite_active(false);
-        lightbox_.set_favorite_active(false);
-    }
-}
-
 void App::handle_lightbox_context_action(LightboxContextAction act) {
     switch (act) {
         case LightboxContextAction::ToggleFavorite:
@@ -617,92 +602,105 @@ void App::queue_background_thumbnails() {
 }
 
 void App::sync_topbar() {
-    topbar_.set_theme_mode(settings_.theme);
-    topbar_.set_sort_mode(settings_.sort_mode, settings_.sort_reversed);
-    topbar_.set_folder_mode(settings_.folder_mode);
     gallery_.set_context_menu_enabled(view_state_ == ViewState::Gallery);
-    topbar_.set_thumb_size(settings_.thumb_size);
-    topbar_.set_reader_options(settings_.strip_direction, settings_.strip_page_margin);
-    topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                               settings_.reverse_zoom, settings_.touch_momentum);
-    topbar_.set_frameless_tiles(settings_.frameless_gallery_tiles);
-    topbar_.set_remember_light_level(settings_.remember_light_level);
-    bool has_imgs = gallery_.has_displayable_images();
-    topbar_.set_gallery_has_images(has_imgs);
-    topbar_.set_file_manager_mode(gallery_.file_manager_mode());
-    topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
-    topbar_.set_roots(all_combined_roots(),
-                      all_combined_root_depths(),
-                      active_root_index_,
-                      settings_.indexed_dirs.size(),
-                      favorites_.count());
+
+    // Shared chrome: everything that does not depend on the active view state.
+    TopBarState s;
+    s.theme = settings_.theme;
+    s.sort = settings_.sort_mode;
+    s.sort_reversed = settings_.sort_reversed;
+    s.folder_mode = settings_.folder_mode;
+    s.thumb_size = settings_.thumb_size;
+    s.strip_direction = settings_.strip_direction;
+    s.strip_page_margin = settings_.strip_page_margin;
+    s.manga_rtl = settings_.strip_manga_rtl;
+    s.reverse_scroll = settings_.reverse_scroll;
+    s.reverse_zoom = settings_.reverse_zoom;
+    s.touch_momentum = settings_.touch_momentum;
+    s.frameless_tiles = settings_.frameless_gallery_tiles;
+    s.remember_light_level = settings_.remember_light_level;
+    s.gallery_has_images = gallery_.has_displayable_images();
+    s.file_manager_mode = gallery_.file_manager_mode();
+    s.slideshow_active = lightbox_.slideshow_active();
+    s.slideshow_interval_sec = settings_.slideshow_interval_sec;
+    s.roots = all_combined_roots();
+    s.root_depths = all_combined_root_depths();
+    s.active_root_index = active_root_index_;
+    s.saved_root_count = settings_.indexed_dirs.size();
+    s.favorites_count = favorites_.count();
 
     if (view_state_ == ViewState::Gallery) {
-        topbar_.set_edit_open(false);
-        topbar_.set_filter_state(filter_open_, filter_query_, filter_kind_, gallery_.items().size(),
-                                 item_search_.items.size());
+        const size_t total = gallery_.items().size();
+        s.filter_open = filter_open_;
+        s.filter_query = filter_query_;
+        s.filter_kind = filter_kind_;
+        s.filter_shown = total;
+        s.filter_total = item_search_.items.size();
         if (gallery_select_mode_) {
-            topbar_.set_mode(TopBarMode::GallerySelect);
-            int sel = gallery_.selected_count();
-            topbar_.set_select_count(sel);
-            topbar_.set_title(tr_fmt("select.title", std::to_string(sel)),
-                              tr_fmt("gallery.items_count",
-                                     std::to_string(gallery_.items().size())));
+            s.mode = TopBarMode::GallerySelect;
+            const int sel = gallery_.selected_count();
+            s.select_count = sel;
+            s.title = tr_fmt("select.title", std::to_string(sel));
+            s.subtitle = tr_fmt("gallery.items_count", std::to_string(total));
         } else if (current_subdir_.empty()) {
-            topbar_.set_mode(TopBarMode::GalleryRoot);
-            std::string count_txt = tr_fmt("gallery.items_count",
-                                           std::to_string(gallery_.items().size()));
-            topbar_.set_title("Kujira", count_txt);
+            s.mode = TopBarMode::GalleryRoot;
+            s.title = "Kujira";
+            s.subtitle = tr_fmt("gallery.items_count", std::to_string(total));
         } else {
-            topbar_.set_mode(TopBarMode::GallerySubdir);
-            std::string sub = tr_fmt("gallery.items_count",
-                                     std::to_string(gallery_.items().size()));
-            topbar_.set_title(path_filename_utf8(current_subdir_), sub);
+            s.mode = TopBarMode::GallerySubdir;
+            s.title = path_filename_utf8(current_subdir_);
+            s.subtitle = tr_fmt("gallery.items_count", std::to_string(total));
         }
     } else if (view_state_ == ViewState::Import) {
-        topbar_.set_mode(TopBarMode::Import);
+        s.mode = TopBarMode::Import;
         const bool scanning = active_scan_ && active_scan_->running.load(std::memory_order_acquire);
-        int sel = gallery_.selected_count();
-        int total = static_cast<int>(gallery_.items().size());
+        const int sel = gallery_.selected_count();
+        const int total = static_cast<int>(gallery_.items().size());
+        s.import_selected = sel;
+        s.import_dest = default_import_dest();
+        s.import_use_subfolders = settings_.import_use_subfolders;
+        s.import_naming = settings_.import_naming;
+        s.import_anim_time = app_time_sec_;
         if (scanning) {
-            int found = std::max(total, active_scan_->found_count.load(std::memory_order_acquire));
-            topbar_.set_title(tr_fmt("menu.import_device", import_source_name_),
-                              tr_fmt("import.scanning_sub", std::to_string(found)));
-            topbar_.set_import_state(sel, default_import_dest(), settings_.import_use_subfolders,
-                                     settings_.import_naming, false, 0, 0, true, app_time_sec_);
+            const int found = std::max(total, active_scan_->found_count.load(std::memory_order_acquire));
+            s.title = tr_fmt("menu.import_device", import_source_name_);
+            s.subtitle = tr_fmt("import.scanning_sub", std::to_string(found));
+            s.import_scanning = true;
         } else {
-            topbar_.set_title(tr_fmt("menu.import_device", import_source_name_),
-                              tr_fmt("import.selected_sub", std::to_string(sel), std::to_string(total)));
-            topbar_.set_import_state(sel, default_import_dest(), settings_.import_use_subfolders,
-                                     settings_.import_naming, import_active(),
-                                     active_import_ ? active_import_->done.load() : 0,
-                                     active_import_ ? active_import_->total.load() : 0,
-                                     false, app_time_sec_);
+            s.title = tr_fmt("menu.import_device", import_source_name_);
+            s.subtitle = tr_fmt("import.selected_sub", std::to_string(sel), std::to_string(total));
+            s.importing = import_active();
+            s.import_prog_done = active_import_ ? active_import_->done.load() : 0;
+            s.import_prog_total = active_import_ ? active_import_->total.load() : 0;
         }
     } else if (view_state_ == ViewState::Lightbox) {
-        topbar_.set_mode(TopBarMode::Lightbox);
-        topbar_.set_title(lightbox_.current_title(), lightbox_.current_subtitle());
-        topbar_.set_edit_open(lightbox_.edit_mode());
-        topbar_.sync_edit_params(lightbox_.edit_params());
-        topbar_.set_crop_state(lightbox_.crop_mode(), lightbox_.crop_aspect_label());
-        topbar_.set_compare_active(lightbox_.compare_original());
-        topbar_.set_info_active(lightbox_.info_open());
+        s.mode = TopBarMode::Lightbox;
+        s.title = lightbox_.current_title();
+        s.subtitle = lightbox_.current_subtitle();
+        s.edit_open = lightbox_.edit_mode();
+        s.edit_params = lightbox_.edit_params();
+        s.crop_active = lightbox_.crop_mode();
+        s.crop_aspect_label = lightbox_.crop_aspect_label();
+        s.compare_active = lightbox_.compare_original();
+        s.info_open = lightbox_.info_open();
         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
-            bool fav = favorites_.is_favorite(mk->file_path);
-            topbar_.set_favorite_active(fav);
-            lightbox_.set_favorite_active(fav);
+            s.favorite_active = favorites_.is_favorite(mk->file_path);
+            lightbox_.set_favorite_active(s.favorite_active);
         } else {
-            topbar_.set_favorite_active(false);
+            s.favorite_active = false;
             lightbox_.set_favorite_active(false);
         }
-    } else if (view_state_ == ViewState::StripReader) {
-        topbar_.set_mode(TopBarMode::StripReader);
-        topbar_.set_title(strip_reader_.title(), strip_reader_.page_subtitle());
-        topbar_.set_reader_zoom(strip_reader_.zoom());
-        topbar_.set_chapter_nav(strip_chapters_.size() > 1 && strip_chapter_index_ > 0,
-                                strip_chapters_.size() > 1 &&
-                                    strip_chapter_index_ + 1 < strip_chapters_.size());
+    } else {
+        s.mode = TopBarMode::StripReader;
+        s.title = strip_reader_.title();
+        s.subtitle = strip_reader_.page_subtitle();
+        s.reader_zoom = strip_reader_.zoom();
+        s.chapter_has_prev = strip_chapters_.size() > 1 && strip_chapter_index_ > 0;
+        s.chapter_has_next = strip_chapters_.size() > 1 &&
+                              strip_chapter_index_ + 1 < strip_chapters_.size();
     }
+
+    topbar_.apply(s);
 }
 
 void App::start_slideshow_from_gallery() {

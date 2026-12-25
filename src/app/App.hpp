@@ -172,7 +172,6 @@ private:
                                        GalleryContextAction act);
     void reader_zoom_changed(float z);
     void reader_dimmer_changed(int alpha);
-    void sync_lightbox_topbar();
     void handle_lightbox_context_action(LightboxContextAction act);
     void reload_gallery(bool reset_scroll, double restore_scroll_y = -1.0);
     void invalidate_scan_cache();
