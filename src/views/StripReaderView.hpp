@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ThreadPool.hpp"
+#include "ui/AutoScrollState.hpp"
 #include "core/Types.hpp"
 #include "media/ImageOps.hpp"
 #include "ui/ScrollBar.hpp"
@@ -84,9 +85,9 @@ public:
 
     bool handle_event(const SDL_Event& e, const Rect& viewport);
     bool update(double dt_seconds, const Rect& viewport, SDL_Renderer* r);
-    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 0.5 || autoscroll_active_; }
-    bool is_autoscrolling() const noexcept { return autoscroll_active_; }
-    void cancel_autoscroll() noexcept { autoscroll_active_ = false; }
+    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 0.5 || autoscroll_.active; }
+    bool is_autoscrolling() const noexcept { return autoscroll_.active; }
+    void cancel_autoscroll() noexcept { autoscroll_.active = false; }
     bool has_pending_pages() const;
     // Incremental window bookkeeping (main-thread only) — also used by tests to
     // assert the 1000-page windowed mode stays bounded without per-frame sweeps.
@@ -189,11 +190,7 @@ private:
     bool pan_drag_from_touch_ = false;
     int pan_last_x_ = 0;
     int pan_last_y_ = 0;
-    bool autoscroll_active_ = false;
-    int autoscroll_origin_x_ = 0;
-    int autoscroll_origin_y_ = 0;
-    int autoscroll_cur_x_ = 0;
-    int autoscroll_cur_y_ = 0;
+    AutoScrollState autoscroll_;  // shared drag-to-scroll state
     Rect last_viewport_{0, 54, 1280, 786};
     bool has_layout_viewport_ = false;
     ScrollBar scrollbar_;

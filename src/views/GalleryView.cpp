@@ -72,7 +72,7 @@ void GalleryView::set_items(std::vector<GalleryItem> items, bool reset_scroll) {
         scroll_vel_ = 0.0;
         pan_vel_y_ = 0.0;
         scroll_settle_sec_ = kScrollSettleDelaySec;
-        autoscroll_active_ = false;
+        autoscroll_.active = false;
     }
 }
 
@@ -465,9 +465,9 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
                 animating = true;
             }
         }
-    } else if (autoscroll_active_) {
+    } else if (autoscroll_.active) {
         constexpr double kDeadzone = 16.0;
-        const double dy = static_cast<double>(autoscroll_cur_y_ - autoscroll_origin_y_);
+        const double dy = static_cast<double>(autoscroll_.cur_y - autoscroll_.origin_y);
         const double abs_dy = std::abs(dy);
         if (abs_dy > kDeadzone) {
             const double off = abs_dy - kDeadzone;
@@ -523,7 +523,7 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
     const double inst_vel = signed_delta / std::max(dt_seconds, 0.016);
     const double inst_speed = std::abs(inst_vel);
 
-    if (autoscroll_active_) {
+    if (autoscroll_.active) {
         pan_vel_y_ = auto_vel;
     } else if (std::abs(scroll_vel_) > 0.5) {
         pan_vel_y_ = scroll_vel_;

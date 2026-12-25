@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Types.hpp"
+#include "ui/AutoScrollState.hpp"
 #include "ui/ScrollBar.hpp"
 #include "ui/TouchTracker.hpp"
 #include "ui/VectorIcons.hpp"
@@ -138,10 +139,10 @@ public:
     bool handle_event(const SDL_Event& e, const Rect& viewport);
     bool update(double dt_seconds, const Rect& viewport);
     bool is_animating() const noexcept {
-        return std::abs(scroll_vel_) > 0.5 || autoscroll_active_ || marquee_active_;
+        return std::abs(scroll_vel_) > 0.5 || autoscroll_.active || marquee_active_;
     }
-    bool is_autoscrolling() const noexcept { return autoscroll_active_; }
-    void cancel_autoscroll() noexcept { autoscroll_active_ = false; }
+    bool is_autoscrolling() const noexcept { return autoscroll_.active; }
+    void cancel_autoscroll() noexcept { autoscroll_.active = false; }
     bool wants_hand_cursor() const noexcept;
 
     void render(SDL_Renderer* r,
@@ -269,11 +270,7 @@ private:
     int mouse_drag_last_y_ = 0;
     double mouse_vel_ema_ = 0.0;
     uint32_t mouse_last_ms_ = 0;
-    bool autoscroll_active_ = false;
-    int autoscroll_origin_x_ = 0;
-    int autoscroll_origin_y_ = 0;
-    int autoscroll_cur_x_ = 0;
-    int autoscroll_cur_y_ = 0;
+    AutoScrollState autoscroll_;  // shared drag-to-scroll state
     int hovered_header_ = -1;
     bool hover_header_select_ = false;
     int pressed_header_ = -1;

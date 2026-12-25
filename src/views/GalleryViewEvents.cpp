@@ -163,7 +163,7 @@ bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& view
         e.button.button == SDL_BUTTON_RIGHT && viewport.contains(e.button.x, e.button.y)) {
         int idx = hit_test_item(e.button.x, e.button.y, viewport, nullptr);
         if (idx >= 0) {
-            autoscroll_active_ = false;
+            autoscroll_.active = false;
             cancel_marquee();
             mouse_drag_armed_ = false;
             mouse_dragging_ = false;
@@ -176,18 +176,18 @@ bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& view
 }
 
 bool GalleryView::handle_autoscroll_input(const SDL_Event& e, const Rect& viewport) {
-    if (autoscroll_active_) {
+    if (autoscroll_.active) {
         if (e.type == SDL_MOUSEMOTION) {
-            autoscroll_cur_x_ = e.motion.x;
-            autoscroll_cur_y_ = e.motion.y;
+            autoscroll_.cur_x = e.motion.x;
+            autoscroll_.cur_y = e.motion.y;
             return true;
         }
         if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN) {
-            autoscroll_active_ = false;
+            autoscroll_.active = false;
             return true;
         }
         if (e.type == SDL_MOUSEWHEEL) {
-            autoscroll_active_ = false;
+            autoscroll_.active = false;
         }
     }
     return false;
@@ -196,11 +196,11 @@ bool GalleryView::handle_autoscroll_input(const SDL_Event& e, const Rect& viewpo
 bool GalleryView::handle_middle_button_input(const SDL_Event& e, const Rect& viewport) {
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_MIDDLE &&
         viewport.contains(e.button.x, e.button.y)) {
-        autoscroll_active_ = true;
-        autoscroll_origin_x_ = e.button.x;
-        autoscroll_origin_y_ = e.button.y;
-        autoscroll_cur_x_ = e.button.x;
-        autoscroll_cur_y_ = e.button.y;
+        autoscroll_.active = true;
+        autoscroll_.origin_x = e.button.x;
+        autoscroll_.origin_y = e.button.y;
+        autoscroll_.cur_x = e.button.x;
+        autoscroll_.cur_y = e.button.y;
         scroll_vel_ = 0.0;
         touch_coasting_ = false;
         mouse_drag_armed_ = false;

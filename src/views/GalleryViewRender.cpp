@@ -635,10 +635,10 @@ void GalleryView::render(SDL_Renderer* r,
         }
     }
 
-    if (autoscroll_active_) {
-        const int dy = autoscroll_cur_y_ - autoscroll_origin_y_;
+    if (autoscroll_.active) {
+        const int dy = autoscroll_.cur_y - autoscroll_.origin_y;
         const int dir_y = (std::abs(dy) > 16) ? ((dy > 0) ? 1 : -1) : 0;
-        ui_draw::draw_autoscroll_indicator(r, autoscroll_origin_x_, autoscroll_origin_y_,
+        ui_draw::draw_autoscroll_indicator(r, autoscroll_.origin_x, autoscroll_.origin_y,
                                            false, true, 0, dir_y, theme);
     }
 
