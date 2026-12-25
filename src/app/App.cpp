@@ -1161,7 +1161,7 @@ void App::handle_gallery_context_action(size_t index, const GalleryItem& item, G
                 if (index < gallery_.mutable_items().size()) {
                     gallery_.mutable_items()[index].favorite = now_fav;
                 }
-                for (auto& gi : gallery_all_items_) {
+                for (auto& gi : item_search_.items) {
                     if (gi.path == item.path) gi.favorite = now_fav;
                 }
                 if ((active_root_index_ == -3 || filter_kind_ == GalleryFilterKind::Favorites) && !now_fav) {
@@ -1380,8 +1380,8 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
             }
             gallery_.set_use_item_sections(use_expanded);
             gallery_.set_group_by_date(group_by_date);
-            gallery_all_items_ = std::move(cached);
-            rebuild_item_search_caches();
+            item_search_.items = std::move(cached);
+            item_search_.rebuild();
             apply_gallery_filter(reset_scroll, restore_scroll_y);
             sync_topbar();
             return;
@@ -1486,7 +1486,7 @@ void App::sync_topbar() {
     if (view_state_ == ViewState::Gallery) {
         topbar_.set_edit_open(false);
         topbar_.set_filter_state(filter_open_, filter_query_, filter_kind_, gallery_.items().size(),
-                                 gallery_all_items_.size());
+                                 item_search_.items.size());
         if (gallery_select_mode_) {
             topbar_.set_mode(TopBarMode::GallerySelect);
             int sel = gallery_.selected_count();
@@ -1781,10 +1781,11 @@ void App::trash_current_lightbox_image() {
 
     // Immediately remove the trashed item from the in-memory gallery list so exiting
     // Lightbox never flashes a deleted ghost tile or caches a thumbnail miss for it.
-    gallery_all_items_.erase(
-        std::remove_if(gallery_all_items_.begin(), gallery_all_items_.end(),
+    item_search_.items.erase(
+        std::remove_if(item_search_.items.begin(), item_search_.items.end(),
                        [&](const GalleryItem& gi) { return gi.kind == ItemKind::Image && gi.path == target; }),
-        gallery_all_items_.end());
+        item_search_.items.end());
+    item_search_.rebuild();
     apply_gallery_filter(false, saved_gallery_scroll_);
 
     monitor_.trigger_now();
@@ -1947,35 +1948,35 @@ void App::toggle_filter_bar(bool open) {
     sync_topbar();
 }
 
-void App::rebuild_item_search_caches() {
-    // Parallel to gallery_all_items_: lowercase name+section key and lowercase month
-    // label, so filtering per keystroke never re-lowercases or re-formats every item.
-    all_item_search_keys_.clear();
-    all_item_month_labels_.clear();
-    all_item_search_keys_.reserve(gallery_all_items_.size());
-    all_item_month_labels_.reserve(gallery_all_items_.size());
-    for (const auto& it : gallery_all_items_) {
+void App::ItemSearchIndex::rebuild() {
+    // Derives the two parallel vectors from items: lowercase name+section key and lowercase
+    // month label, so filtering per keystroke never re-lowercases or re-formats every item.
+    search_keys.clear();
+    month_labels.clear();
+    search_keys.reserve(items.size());
+    month_labels.reserve(items.size());
+    for (const auto& it : items) {
         std::string key = ascii_lower(it.name);
         key.push_back('\x1');
         key.append(ascii_lower(it.section_header));
-        all_item_search_keys_.push_back(std::move(key));
+        search_keys.push_back(std::move(key));
         int64_t ts = it.date_taken > 0 ? it.date_taken : it.mtime;
-        all_item_month_labels_.push_back(ts > 0 ? ascii_lower(format_month_year(ts)) : std::string());
+        month_labels.push_back(ts > 0 ? ascii_lower(format_month_year(ts)) : std::string());
     }
 }
 
 void App::apply_gallery_filter(bool reset_scroll, double restore_scroll_y) {
     if (filter_query_.empty() && filter_kind_ == GalleryFilterKind::All) {
-        gallery_.set_items(gallery_all_items_, reset_scroll);
+        gallery_.set_items(item_search_.items, reset_scroll);
     } else {
         std::string needle = ascii_lower(filter_query_);
-        if (all_item_search_keys_.size() != gallery_all_items_.size()) {
-            rebuild_item_search_caches(); // defensive: keep the caches aligned
+        if (item_search_.search_keys.size() != item_search_.items.size()) {
+            item_search_.rebuild(); // defensive: keep the index aligned
         }
         std::vector<GalleryItem> filtered;
-        filtered.reserve(gallery_all_items_.size());
-        for (size_t i = 0; i < gallery_all_items_.size(); ++i) {
-            const auto& it = gallery_all_items_[i];
+        filtered.reserve(item_search_.items.size());
+        for (size_t i = 0; i < item_search_.items.size(); ++i) {
+            const auto& it = item_search_.items[i];
             if (filter_kind_ == GalleryFilterKind::Photos && it.kind != ItemKind::Image) {
                 continue;
             }
@@ -1990,12 +1991,12 @@ void App::apply_gallery_filter(bool reset_scroll, double restore_scroll_y) {
                 filtered.push_back(it);
                 continue;
             }
-            if (all_item_search_keys_[i].find(needle) != std::string::npos) {
+            if (item_search_.search_keys[i].find(needle) != std::string::npos) {
                 filtered.push_back(it);
                 continue;
             }
             int64_t ts = it.date_taken > 0 ? it.date_taken : it.mtime;
-            if (ts > 0 && all_item_month_labels_[i].find(needle) != std::string::npos) {
+            if (ts > 0 && item_search_.month_labels[i].find(needle) != std::string::npos) {
                 filtered.push_back(it);
             }
         }
@@ -2265,7 +2266,7 @@ void App::batch_favorite_selected() {
     }
     if (toggled > 0) {
         persist_favorites();
-        for (auto& it : gallery_all_items_) {
+        for (auto& it : item_search_.items) {
             if (is_media_kind(it.kind)) it.favorite = favorites_.is_favorite(it.path);
         }
         for (auto& it : gallery_.mutable_items()) {
@@ -3775,8 +3776,8 @@ void App::collect_async_results(double raw_dt, bool& needs_redraw) {
             if (view_state_ == ViewState::Gallery) {
                 gallery_.set_use_item_sections(done_job->use_expanded);
                 gallery_.set_group_by_date(done_job->group_by_date);
-                gallery_all_items_ = std::move(scanned);
-                rebuild_item_search_caches();
+                item_search_.items = std::move(scanned);
+                item_search_.rebuild();
                 apply_gallery_filter(done_job->reset_scroll, done_job->restore_scroll_y);
                 needs_redraw = true;
             } else if (view_state_ == ViewState::Lightbox) {
@@ -3784,8 +3785,8 @@ void App::collect_async_results(double raw_dt, bool& needs_redraw) {
                 // restored, added, or deleted while viewing single-image mode!
                 gallery_.set_use_item_sections(done_job->use_expanded);
                 gallery_.set_group_by_date(done_job->group_by_date);
-                gallery_all_items_ = std::move(scanned);
-                rebuild_item_search_caches();
+                item_search_.items = std::move(scanned);
+                item_search_.rebuild();
                 apply_gallery_filter(false, saved_gallery_scroll_);
 
                 const MediaKey* cur_mk = lightbox_.current_media();

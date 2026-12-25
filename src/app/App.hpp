@@ -174,7 +174,6 @@ private:
     void open_sibling_chapter(int delta);
     void toggle_filter_bar(bool open);
     void apply_gallery_filter(bool reset_scroll, double restore_scroll_y = -1.0);
-    void rebuild_item_search_caches();
     void enter_gallery_select_mode();
     void exit_gallery_select_mode();
     void toggle_file_manager_mode();
@@ -298,9 +297,17 @@ private:
     double saved_import_scroll_ = 0.0;
 
     // Gallery live filter & batch-select state
-    std::vector<GalleryItem> gallery_all_items_;
-    std::vector<std::string> all_item_search_keys_;  // lower(name \x1 section), parallel to gallery_all_items_
-    std::vector<std::string> all_item_month_labels_; // lower month label per item ("" when undated)
+    struct ItemSearchIndex {
+        std::vector<GalleryItem> items;         // canonical scan result
+        std::vector<std::string> search_keys;   // lower(name \x1 section) per item
+        std::vector<std::string> month_labels;  // lower month label per item ("" when undated)
+
+        void rebuild();  // derive both parallel vectors from items
+        bool consistent() const {
+            return search_keys.size() == items.size() && month_labels.size() == items.size();
+        }
+    };
+    ItemSearchIndex item_search_;
     bool filter_open_ = false;
     std::string filter_query_;
     GalleryFilterKind filter_kind_ = GalleryFilterKind::All;
