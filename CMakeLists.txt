@@ -154,7 +154,7 @@ if(WIN32)
         src/platform/WpdWindows.cpp
     )
 else()
-    list(APPEND KUJIRA_CORE_SOURCES src/platform/PlatformLinux.cpp)
+    list(APPEND KUJIRA_CORE_SOURCES src/platform/PlatformLinux.cpp src/platform/PlatformLinuxDevices.cpp)
 endif()
 
 # --- Generated single-source version header & Win32 resource ---
