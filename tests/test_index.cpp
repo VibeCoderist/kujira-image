@@ -190,6 +190,17 @@ void test_zip_and_library_index() {
         CHECK(cache.byte_count() == 0);
     }
 
+    // scan_cache_prefix pins the mode->key mapping used by App::reload_gallery.
+    {
+        ScanRequest r;
+        r.folder_mode = FolderDisplayMode::Line;
+        CHECK(LibraryIndex::scan_cache_prefix(r) == "E|");
+        r.folder_mode = FolderDisplayMode::Flat;
+        CHECK(LibraryIndex::scan_cache_prefix(r) == "F|");
+        r.folder_mode = FolderDisplayMode::Card;
+        CHECK(LibraryIndex::scan_cache_prefix(r) == "C|");
+    }
+
     int img_count = 0, dir_count = 0, cbz_count = 0;
     for (const auto& item : items) {
         if (item.kind == ItemKind::Image) {

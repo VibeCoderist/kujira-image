@@ -1058,6 +1058,37 @@ std::size_t LibraryIndex::estimate_scan_bytes(const std::vector<GalleryItem>& it
     return estimate_scan_payload(items);
 }
 
+std::vector<GalleryItem> LibraryIndex::scan_for(const ScanRequest& req) {
+    if (req.subdir.empty()) {
+        if (req.is_favorites) {
+            return scan_file_list(req.fav_files, req.sort_mode, req.sort_reversed);
+        }
+        if (req.folder_mode == FolderDisplayMode::Line) {
+            return scan_roots_expanded(req.scan_roots, req.sort_mode, req.sort_reversed);
+        }
+        if (req.folder_mode == FolderDisplayMode::Flat) {
+            return scan_roots_flat(req.scan_roots, req.sort_mode, req.sort_reversed);
+        }
+        return scan_roots(req.scan_roots, req.sort_mode, req.sort_reversed);
+    }
+    if (req.subdir_is_archive) {
+        return scan_archive(req.subdir, req.sort_mode, req.sort_reversed);
+    }
+    if (req.folder_mode == FolderDisplayMode::Line) {
+        return scan_directory_expanded(req.subdir, req.sort_mode, req.sort_reversed, req.sub_depth);
+    }
+    if (req.folder_mode == FolderDisplayMode::Flat) {
+        return scan_directory_flat(req.subdir, req.sort_mode, req.sort_reversed, req.sub_depth);
+    }
+    return scan_directory(req.subdir, req.sort_mode, req.sort_reversed, req.sub_depth);
+}
+
+std::string LibraryIndex::scan_cache_prefix(const ScanRequest& req) {
+    if (req.folder_mode == FolderDisplayMode::Line) return "E|";
+    if (req.folder_mode == FolderDisplayMode::Flat) return "F|";
+    return "C|";
+}
+
 void LibraryIndex::flush_exif_dates(bool force) {
     ExifDateCache::instance().flush(force);
 }

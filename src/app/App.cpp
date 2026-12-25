@@ -1339,28 +1339,35 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     const FolderDisplayMode folder_mode =
         (is_favorites || subdir_is_archive) ? FolderDisplayMode::Card : settings_.folder_mode;
     const bool use_expanded = (folder_mode == FolderDisplayMode::Line);
-    const bool use_flat = (folder_mode == FolderDisplayMode::Flat);
     const bool group_by_date =
         (!subdir_is_archive && folder_mode == FolderDisplayMode::Card &&
          settings_.sort_mode == SortMode::Date);
-    const SortMode sort_mode = settings_.sort_mode;
-    const bool sort_reversed = settings_.sort_reversed;
     const fs::path subdir = current_subdir_;
-    const std::vector<ScanRoot> scan_roots = effective_scan_roots();
     const int sub_depth =
         std::clamp(std::max(1, active_root_scan_depth() - static_cast<int>(nav_stack_.size())),
                    1, Settings::kMaxScanDepth);
 
+    ScanRequest scan_request;
+    scan_request.is_favorites = is_favorites;
+    scan_request.fav_files = is_favorites ? favorites_.all_existing() : std::vector<fs::path>();
+    scan_request.scan_roots = effective_scan_roots();
+    scan_request.subdir = subdir;
+    scan_request.subdir_is_archive = subdir_is_archive;
+    scan_request.folder_mode = folder_mode;
+    scan_request.sort_mode = settings_.sort_mode;
+    scan_request.sort_reversed = settings_.sort_reversed;
+    scan_request.sub_depth = sub_depth;
+
     // Cache recent scans so toggling Card <-> Line <-> Flat, Name <-> Date, or going Back is instant!
     std::string cache_key;
     if (!is_favorites) {
-        cache_key = use_expanded ? "E|" : (use_flat ? "F|" : "C|");
-        cache_key += (sort_mode == SortMode::Date ? "D|" : "N|");
-        cache_key += (sort_reversed ? "R|" : "A|");
+        cache_key = LibraryIndex::scan_cache_prefix(scan_request);
+        cache_key += (scan_request.sort_mode == SortMode::Date ? "D|" : "N|");
+        cache_key += (scan_request.sort_reversed ? "R|" : "A|");
         if (!subdir.empty()) {
             cache_key += "S:" + path_generic_utf8(subdir) + "@" + std::to_string(sub_depth);
         } else {
-            for (const auto& r : scan_roots) {
+            for (const auto& r : scan_request.scan_roots) {
                 cache_key += "R:" + path_generic_utf8(r.path) + "@" + std::to_string(r.max_depth) + "|";
             }
         }
@@ -1381,11 +1388,6 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
         }
     }
 
-    std::vector<fs::path> fav_files;
-    if (is_favorites) {
-        fav_files = favorites_.all_existing();
-    }
-
     auto job = std::make_shared<GalleryScanJob>();
     job->reset_scroll = reset_scroll;
     job->restore_scroll_y = restore_scroll_y;
@@ -1396,34 +1398,12 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     active_gallery_scan_ = job;
     sync_topbar();
 
-    bg_pool_.enqueue(100, 0, [job, subdir, subdir_is_archive, scan_roots, sub_depth,
-                              fav_files = std::move(fav_files),
-                              is_favorites, folder_mode, sort_mode, sort_reversed]() {
+    bg_pool_.enqueue(100, 0, [job, req = std::move(scan_request)]() {
         if (job->cancel.load(std::memory_order_acquire)) {
             job->finished.store(true, std::memory_order_release);
             return;
         }
-        std::vector<GalleryItem> items;
-        if (subdir.empty()) {
-            if (is_favorites) {
-                items = LibraryIndex::scan_file_list(fav_files, sort_mode, sort_reversed);
-            } else if (folder_mode == FolderDisplayMode::Line) {
-                items = LibraryIndex::scan_roots_expanded(scan_roots, sort_mode, sort_reversed);
-            } else if (folder_mode == FolderDisplayMode::Flat) {
-                items = LibraryIndex::scan_roots_flat(scan_roots, sort_mode, sort_reversed);
-            } else {
-                items = LibraryIndex::scan_roots(scan_roots, sort_mode, sort_reversed);
-            }
-        } else if (subdir_is_archive) {
-            items = LibraryIndex::scan_archive(subdir, sort_mode, sort_reversed);
-        } else if (folder_mode == FolderDisplayMode::Line) {
-            items = LibraryIndex::scan_directory_expanded(subdir, sort_mode, sort_reversed, sub_depth);
-        } else if (folder_mode == FolderDisplayMode::Flat) {
-            items = LibraryIndex::scan_directory_flat(subdir, sort_mode, sort_reversed, sub_depth);
-        } else {
-            items = LibraryIndex::scan_directory(subdir, sort_mode, sort_reversed, sub_depth);
-        }
-
+        std::vector<GalleryItem> items = LibraryIndex::scan_for(req);
         if (!job->cancel.load(std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(job->mutex);
             job->items = std::move(items);

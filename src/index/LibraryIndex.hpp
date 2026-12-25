@@ -12,6 +12,20 @@ struct ScanRoot {
     int max_depth = 1; // 0 = root files only, 1..10 = subdirectory levels
 };
 
+// Everything a single gallery scan needs; the one source of truth consumed by
+// scan_for() and the cache-key prefix builder.
+struct ScanRequest {
+    bool is_favorites = false;
+    std::vector<std::filesystem::path> fav_files;
+    std::vector<ScanRoot> scan_roots;
+    std::filesystem::path subdir; // empty = scan roots instead
+    bool subdir_is_archive = false;
+    FolderDisplayMode folder_mode = FolderDisplayMode::Card;
+    SortMode sort_mode = SortMode::Name;
+    bool sort_reversed = false;
+    int sub_depth = 1;
+};
+
 class LibraryIndex {
 public:
     static constexpr size_t kMaxPreviewCount = 4;
@@ -74,6 +88,12 @@ public:
     static std::vector<GalleryItem> scan_file_list(const std::vector<std::filesystem::path>& files,
                                                    SortMode sort_mode,
                                                    bool sort_reversed = false);
+
+    // Single dispatch: runs exactly one of the scan_* primitives for a request.
+    static std::vector<GalleryItem> scan_for(const ScanRequest& req);
+
+    // Cache-key mode prefix: "E|" expanded (Line), "F|" flat, "C|" cards.
+    static std::string scan_cache_prefix(const ScanRequest& req);
 
     // Returns all naturally-sorted image MediaKeys directly inside a directory.
     static std::vector<MediaKey> list_directory_images(const std::filesystem::path& dir);
