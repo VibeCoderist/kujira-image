@@ -84,4 +84,27 @@ in `layout()`, not in render loops. Fine.
 
 ## Execution
 
-_(appended as batches land)_
+| # | Commit | Content | Guard result |
+|---|---|---|---|
+| P1 | `f502943` | Fluke coverage mask cached per size (`vector_icons::fluke_coverage_mask`); `draw_whale_fluke` now only scales the mask by the tint; new group `test_fluke_mask` (24 groups) | **19/19 checksums identical** (float mask keeps output bit-identical by construction); 0 warnings; 24/24 tests; smoke 124 |
+| P2 | — | Verdict: `FontManager::measure` already memoized (`measure_cache_`) — widget-level caching would save a hash lookup, not a TTF call | no code change |
+| P3 | — | Verdict: static alphas stay per-frame (integer math; same-value pairs have different semantics) | no code change |
+| P4 | — | Parked: per-frame `tr()` label builds (TopBarRender popovers, empty-screen headline) — cache on state change if frame time ever matters | follow-up candidate |
+| P5 | — | Verdict: animated values (swimming whale, toast fade, hover alphas) are correctly per-frame | no code change |
+| Docs | (this commit) | `ARCHITECTURE.md`: 24 test groups, fluke-mask note; this table | — |
+
+### Lessons
+
+- **Audit before acting.** Most candidates turned out to be already precomputed upstream
+  (`FontManager::measure_cache_`) or legitimately animated; the only heavy per-frame raster in the
+  app was the fluke. Precompute audits should end with "nothing to do" verdicts as often as with
+  commits.
+- **Float masks avoid quantization drift.** A `uint8` coverage mask would shift edge alphas by ±1
+  (checksum drift); storing the coverage as `float` keeps `clamp(cov * color.a)` bit-identical to the
+  inline original, so the guard proves pixel equality instead of merely "close".
+- **Same value ≠ same meaning.** `accent.with_alpha(150)` appears twice and `accent.with_alpha(120)`
+  twice, but each pair mixes different semantics (icon tint vs selection outline; button border vs
+  heart border) — sharing slots would conflate them to save nanoseconds.
+- The mask is keyed by canvas size in a function-local static map — renderer-independent, so it
+  survives the test fixtures' per-context renderer recreation (the texture-cache instinct would not
+  have).
