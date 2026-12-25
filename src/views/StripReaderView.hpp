@@ -8,9 +8,11 @@
 
 #include <SDL2/SDL.h>
 
+#include <atomic>
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -84,6 +86,10 @@ public:
     bool is_autoscrolling() const noexcept { return autoscroll_active_; }
     void cancel_autoscroll() noexcept { autoscroll_active_ = false; }
     bool has_pending_pages() const;
+    // Incremental window bookkeeping (main-thread only) — also used by tests to
+    // assert the 1000-page windowed mode stays bounded without per-frame sweeps.
+    int queued_count() const noexcept { return queued_count_; }
+    int live_texture_count() const noexcept { return live_textures_; }
     bool wants_hand_cursor() const noexcept;
 
     void render(SDL_Renderer* r,
@@ -116,6 +122,7 @@ private:
     double page_left_at(size_t index, const Rect& viewport, double z) const noexcept;
     double compute_total_height(const Rect& viewport) const noexcept;
     double compute_total_width(const Rect& viewport) const noexcept;
+    void ensure_totals(const Rect& viewport) const noexcept;
     void sync_viewport(const Rect& viewport) noexcept;
     void clamp_scroll(const Rect& viewport) noexcept;
     int pump_decoded_pages(SDL_Renderer* r, const Rect& viewport);
@@ -123,9 +130,25 @@ private:
     std::string title_;
     std::vector<PageSlot> pages_;
 
+    // Windowed-loading bookkeeping: no per-frame O(pages) sweeps.
+    int queued_count_ = 0;       // slots with a decode request in flight
+    int live_textures_ = 0;      // slots currently owning an SDL_Texture
+    std::set<size_t> live_tex_set_; // live-slot indices, for O(log n) eviction picks
+    uint64_t layout_version_ = 0;   // bumped when page dims change (uploads/open/close)
+
+    // Cached strip totals (valid while viewport base size, zoom, margin & layout_version match)
+    mutable bool totals_valid_ = false;
+    mutable double totals_bw_ = -1.0;
+    mutable double totals_bh_ = -1.0;
+    mutable double totals_zoom_ = -1.0;
+    mutable double totals_margin_ = -1.0;
+    mutable uint64_t totals_version_ = ~0ull;
+    mutable double total_h_cache_ = 0.0;
+    mutable double total_w_cache_ = 0.0;
+
     mutable std::mutex mutex_;
     std::deque<DecodedPage> ready_;
-    uint64_t session_id_ = 1;
+    std::atomic<uint64_t> session_id_{1};
 
     StripDirection direction_ = StripDirection::Vertical;
     int page_margin_ = 4;

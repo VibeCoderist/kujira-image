@@ -291,6 +291,45 @@ void test_strip_reader_anchored_zoom() {
         view.handle_event(ke, vp);
         CHECK(view.dimmer_alpha() < after_minus);
 
+        // 1000-page windowing: incremental bookkeeping keeps queue & live-texture
+        // counts bounded without per-frame full-library sweeps (huge comics)
+        {
+            std::vector<MediaKey> big;
+            big.reserve(1000);
+            for (int i = 0; i < 1000; ++i) big.push_back(pages[i % pages.size()]);
+            view.open("big1000", std::move(big), 1.0f, 0);
+            CHECK(view.page_count() == 1000);
+            CHECK(!view.has_pending_pages());
+            CHECK(view.queued_count() == 0);
+
+            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            CHECK(view.queued_count() > 0);
+            CHECK(view.queued_count() <= 16); // load window spans first_vis-3 .. last_vis+5
+
+            for (int i = 0; i < 60; ++i) {
+                view.update(0.05, vp, ren);
+                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            }
+            CHECK(view.queued_count() <= 16);
+            CHECK(view.live_texture_count() > 0);
+            CHECK(view.live_texture_count() <= 60); // <= 1 upload per frame
+
+            view.jump_to_page(500);
+            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            CHECK(view.queued_count() <= 16);
+            for (int i = 0; i < 250; ++i) {
+                view.update(0.05, vp, ren);
+                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            }
+            CHECK(view.queued_count() <= 16);
+            CHECK(!view.has_pending_pages()); // window fully decoded after settling
+
+            view.close();
+            CHECK(view.page_count() == 0);
+            CHECK(view.queued_count() == 0);
+            CHECK(view.live_texture_count() == 0);
+        }
+
         // ReadingProgress persistence round-trip
         fs::path prog_file = fs::temp_directory_path() / "kujira_test_progress.ini";
         std::error_code ec;

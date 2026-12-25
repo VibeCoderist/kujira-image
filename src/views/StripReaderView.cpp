@@ -63,7 +63,7 @@ void StripReaderView::open(std::string title,
 }
 
 void StripReaderView::close() {
-    ++session_id_;
+    session_id_.fetch_add(1, std::memory_order_acq_rel);
     pool_.bump_generation();
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -76,6 +76,10 @@ void StripReaderView::close() {
         }
     }
     pages_.clear();
+    queued_count_ = 0;
+    live_textures_ = 0;
+    live_tex_set_.clear();
+    ++layout_version_;
     title_.clear();
     current_page_ = 0;
     last_first_vis_ = 0;
@@ -286,30 +290,43 @@ void StripReaderView::adjust_dimmer(int delta) noexcept {
     set_dimmer(dimmer_alpha_ + delta, true);
 }
 
-double StripReaderView::compute_total_height(const Rect& viewport) const noexcept {
+void StripReaderView::ensure_totals(const Rect& viewport) const noexcept {
     const double bw = base_page_width(viewport) * zoom_;
-    const double gap = static_cast<double>(page_margin_);
-    double total = 12.0;
+    const double bh = base_page_height(viewport) * zoom_;
+    const double margin = static_cast<double>(page_margin_);
+    if (totals_valid_ && totals_bw_ == bw && totals_bh_ == bh && totals_zoom_ == zoom_ &&
+        totals_margin_ == margin && totals_version_ == layout_version_) {
+        return;
+    }
+    double total_h = 12.0;
+    double total_w = 12.0;
     for (size_t i = 0; i < pages_.size(); ++i) {
         const auto& p = pages_[i];
-        double aspect = static_cast<double>(p.h) / static_cast<double>(std::max(1, p.w));
-        total += bw * aspect;
-        if (i + 1 < pages_.size()) total += gap;
+        total_h += bw * (static_cast<double>(p.h) / static_cast<double>(std::max(1, p.w)));
+        total_w += bh * (static_cast<double>(p.w) / static_cast<double>(std::max(1, p.h)));
+        if (i + 1 < pages_.size()) {
+            total_h += margin;
+            total_w += margin;
+        }
     }
-    return total + 12.0;
+    total_h_cache_ = total_h + 12.0;
+    total_w_cache_ = total_w + 12.0;
+    totals_valid_ = true;
+    totals_bw_ = bw;
+    totals_bh_ = bh;
+    totals_zoom_ = zoom_;
+    totals_margin_ = margin;
+    totals_version_ = layout_version_;
+}
+
+double StripReaderView::compute_total_height(const Rect& viewport) const noexcept {
+    ensure_totals(viewport);
+    return total_h_cache_;
 }
 
 double StripReaderView::compute_total_width(const Rect& viewport) const noexcept {
-    const double bh = base_page_height(viewport) * zoom_;
-    const double gap = static_cast<double>(page_margin_);
-    double total = 12.0;
-    for (size_t i = 0; i < pages_.size(); ++i) {
-        const auto& p = pages_[i];
-        double aspect = static_cast<double>(p.w) / static_cast<double>(std::max(1, p.h));
-        total += bh * aspect;
-        if (i + 1 < pages_.size()) total += gap;
-    }
-    return total + 12.0;
+    ensure_totals(viewport);
+    return total_w_cache_;
 }
 
 void StripReaderView::sync_viewport(const Rect& viewport) noexcept {
@@ -430,7 +447,8 @@ int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
             dp = std::move(ready_.front());
             ready_.pop_front();
         }
-        if (dp.session != session_id_ || dp.index >= pages_.size()) continue;
+        if (dp.session != session_id_.load(std::memory_order_acquire) ||
+            dp.index >= pages_.size()) continue;
         // While momentum coasting, only upload pages actually visible on screen right now;
         // off-screen prefetched pages stay decoded in RAM and upload 1/frame once settled!
         if (coasting) {
@@ -442,6 +460,7 @@ int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
         }
         auto& slot = pages_[dp.index];
         slot.queued = false;
+        --queued_count_;
         if (!dp.surface) {
             slot.failed = true;
             continue;
@@ -456,11 +475,18 @@ int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
         SDL_Texture* tex = SDL_CreateTextureFromSurface(r, dp.surface.get());
         if (tex) {
-            if (slot.texture) SDL_DestroyTexture(slot.texture);
+            if (slot.texture) {
+                SDL_DestroyTexture(slot.texture);
+                live_tex_set_.erase(dp.index);
+                --live_textures_;
+            }
             slot.texture = tex;
             slot.w = dp.surface->w;
             slot.h = dp.surface->h;
             slot.has_real_dims = true;
+            ++live_textures_;
+            live_tex_set_.insert(dp.index);
+            ++layout_version_; // real page dims changed → invalidate cached strip totals
 
             // Keep viewport steady if a page before the current view changed size on load
             const double new_span = horiz ? page_width_at(dp.index, viewport, zoom_)
@@ -890,14 +916,9 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
 }
 
 bool StripReaderView::has_pending_pages() const {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!ready_.empty()) return true;
-    }
-    for (const auto& p : pages_) {
-        if (p.queued) return true;
-    }
-    return false;
+    if (queued_count_ > 0) return true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    return !ready_.empty();
 }
 
 bool StripReaderView::wants_hand_cursor() const noexcept {
@@ -1044,45 +1065,66 @@ void StripReaderView::render(SDL_Renderer* r,
     int keep_lo = std::max(0, first_vis - 12);
     int keep_hi = std::min(static_cast<int>(pages_.size()) - 1, last_vis + 14);
 
-    int live_textures = 0;
-    for (const auto& slot : pages_) {
-        if (slot.texture) ++live_textures;
-    }
     // Defer synchronous glDeleteTextures eviction while actively coasting unless VRAM budget is high,
     // and destroy at most 1 texture per frame to prevent GPU pipeline flushes.
-    const bool allow_evict = (std::abs(scroll_vel_) <= 0.5 && !pan_dragging_) || live_textures > 32;
+    const bool allow_evict = (std::abs(scroll_vel_) <= 0.5 && !pan_dragging_) || live_textures_ > 32;
     int evicted_this_frame = 0;
 
     const uint64_t gen = pool_.current_generation();
-    const uint64_t sess = session_id_;
+    const uint64_t sess = session_id_.load(std::memory_order_acquire);
 
-    for (size_t i = 0; i < pages_.size(); ++i) {
-        int ii = static_cast<int>(i);
-        auto& slot = pages_[i];
-
-        if (ii >= load_lo && ii <= load_hi) {
-            if (!slot.texture && !slot.queued && !slot.failed) {
-                slot.queued = true;
-                MediaKey mk = slot.key;
-                int prio = (ii >= first_vis && ii <= last_vis) ? 200 : 100;
-                pool_.enqueue(prio, gen, [this, mk, i, sess]() {
-                    SurfacePtr surf = image_ops::load_media_surface(mk);
-                    // Downscale huge multi-megapixel photos on the worker thread so GPU texture
-                    // uploads stay fast (<3ms) instead of stalling VSync for 15-45ms!
-                    constexpr int kMaxStripTexDim = 2048;
-                    if (surf && (surf->w > kMaxStripTexDim || surf->h > kMaxStripTexDim)) {
-                        if (SurfacePtr scaled = image_ops::downscale_box(surf.get(), kMaxStripTexDim)) {
-                            surf = std::move(scaled);
-                        }
+    // Incremental windowing: only the small load window is inspected (never a full
+    // per-page sweep), and eviction targets come from the live-texture index set.
+    for (int ii = load_lo; ii <= load_hi; ++ii) {
+        auto& slot = pages_[static_cast<size_t>(ii)];
+        if (!slot.texture && !slot.queued && !slot.failed) {
+            slot.queued = true;
+            ++queued_count_;
+            MediaKey mk = slot.key;
+            int prio = (ii >= first_vis && ii <= last_vis) ? 200 : 100;
+            pool_.enqueue(prio, gen, [this, mk, ii, sess]() {
+                SurfacePtr surf = image_ops::load_media_surface(mk);
+                // Downscale huge multi-megapixel photos on the worker thread so GPU texture
+                // uploads stay fast (<3ms) instead of stalling VSync for 15-45ms!
+                constexpr int kMaxStripTexDim = 2048;
+                if (surf && (surf->w > kMaxStripTexDim || surf->h > kMaxStripTexDim)) {
+                    if (SurfacePtr scaled = image_ops::downscale_box(surf.get(), kMaxStripTexDim)) {
+                        surf = std::move(scaled);
                     }
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    ready_.push_back(DecodedPage{i, sess, std::move(surf)});
-                });
-            }
-        } else if (allow_evict && evicted_this_frame < 1 && (ii < keep_lo || ii > keep_hi)) {
+                }
+                std::lock_guard<std::mutex> lock(mutex_);
+                // Drop decodes belonging to an older session (book was closed/reopened
+                // while this worker was running) instead of polluting the new one.
+                if (session_id_.load(std::memory_order_acquire) != sess) return;
+                ready_.push_back(DecodedPage{static_cast<size_t>(ii), sess, std::move(surf)});
+            });
+        }
+    }
+
+    if (allow_evict) {
+        auto evict_index = [this](size_t idx) {
+            auto& slot = pages_[idx];
             if (slot.texture) {
                 SDL_DestroyTexture(slot.texture);
                 slot.texture = nullptr;
+                --live_textures_;
+                live_tex_set_.erase(idx);
+            }
+        };
+        if (keep_lo > 0) {
+            auto below = live_tex_set_.lower_bound(static_cast<size_t>(keep_lo));
+            if (below != live_tex_set_.begin()) {
+                auto it = std::prev(below);
+                if (*it < static_cast<size_t>(keep_lo)) {
+                    evict_index(*it);
+                    ++evicted_this_frame;
+                }
+            }
+        }
+        if (evicted_this_frame < 1 && keep_hi + 1 < static_cast<int>(pages_.size())) {
+            auto above = live_tex_set_.upper_bound(static_cast<size_t>(keep_hi));
+            if (above != live_tex_set_.end()) {
+                evict_index(*above);
                 ++evicted_this_frame;
             }
         }
