@@ -167,3 +167,17 @@ green (0 warnings + 21/21 + smoke), with a unit test added wherever a new type c
 
 **Release note:** `v0.4.0` ships whenever a networked machine is available (`RELEASING.md`); the
 release commit is version bump + changelog only — no code changes ride along.
+## Execution (done) — batches 1–5, one commit each, suite green per commit
+
+| Batch | Items | Commit | Notes |
+|---|---|---|---|
+| 1 | F1 + F2 + G4 | `5b67162` | `kRootAllSaved`/`kRootFavorites`, `kScrollBarThicknessStrip/Gallery`, `image_ops::create_rgba32` published once. |
+| 2 | G5 | `5e3360a` | `StripReaderView::sync_scrollbar(viewport, pos, total)` replaces all four scrollbar-geometry copies (RTL stays a sign flip). |
+| 3 | G1 | `6dec16d` | `src/ui/AutoScrollState.hpp`; the five autoscroll members in each view collapse into one struct member; `begin()/move()/cancel()` API kept for future activation unification. |
+| 4 | G2 | `042cffd` | `src/core/AsyncJob.hpp` (`cancel`/`finished`/`mutex`) behind six `App` structs + `LightboxView::LoadJob`. `LoadJob`'s `cancelled`/`ready` renamed to the base names — the `exchange(false)` consume-once pattern in `handle_async_results` survives verbatim. |
+| — | flake hardening | `13eeef3` | The two strip-decode timing checks (`live_texture_count() > 0`, `!has_pending_pages()`) flaked twice right after parallel rebuilds; bounded 600-frame top-up loops keep the invariant ("eventually decodes") without frame-count sensitivity. |
+| 5 | G3 | `779dc34` | `src/core/PeriodicGate.hpp`; all five App timers converted (device-poll `seed`/`advance`/`reached`, settings-save + toast `arm`/`tick_down`, recheck + chrome-reveal `tick_up`/`clear`). Unit test for the tick math added to `test_settings_roundtrip`. |
+
+Remaining round-3 items are the optional/parked ones: H1 (split `LightboxView::render`, only if it
+grows), H2 (one TopBar state push), F3 (remaining layout literals), H3 (VectorIcons — leave alone),
+H4 (INI rewrite — parked in `FIX_PLAN.md`).

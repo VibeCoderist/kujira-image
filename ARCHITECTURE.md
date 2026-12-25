@@ -26,7 +26,7 @@ main.cpp
        │    ├─ ZipArchive       — miniz wrapper with cached entry lists for .cbz/.zip archives
        │    ├─ DirectoryMonitor — lightweight background polling for filesystem changes
        │    └─ Importer         — camera/SD/MTP streaming scan, deduplication, date-subfolder copy
-       ├─ Core utilities (src/core/) — Types, Utf8, Settings, Favorites, ReadingProgress, I18n, NaturalSort, ThreadPool
+       ├─ Core utilities (src/core/) — Types, Utf8, Settings, Favorites, ReadingProgress, I18n, NaturalSort, ThreadPool, ScanCache, AsyncJob, PeriodicGate
        └─ Platform layer (src/platform/) — OS pickers, Trash, clipboard, wallpaper, WPD (Windows), GTK3 (Linux)
 ```
 
@@ -52,6 +52,8 @@ main.cpp
 - **`I18n.hpp/.cpp`**: Loads `assets/lang/*.lang` (`key = value` with `{0}`/`{1}` placeholder substitution via `tr()` / `tr_fmt()`), with built-in English fallback and first-launch OS language auto-detection.
 - **`NaturalSort.hpp/.cpp`**: Case-insensitive natural string comparator (`2.jpg` before `10.jpg`).
 - **`ThreadPool.hpp/.cpp`**: Priority worker pool supporting high-priority visible requests and cancellable background work.
+- **`AsyncJob.hpp`**: Common lifecycle (cancel flag, completion flag, payload mutex) behind every pool-job struct in `App` and `LightboxView`; job-specific state stays in the derived struct.
+- **`PeriodicGate.hpp`**: Frame-time timing gate covering the app's timer idioms — countdown (`arm`/`tick_down`, toasts, debounced settings save) and count-up (`advance`/`reached`, `tick_up`, device polling, chrome auto-hide).
 
 ### `src/index/` — Library Scanning, Archives & Camera Import
 - **`LibraryIndex.hpp/.cpp`**:
@@ -78,6 +80,7 @@ main.cpp
 - **`FrameStatsHud.hpp/.cpp`**: Collapsible `--frame-stats` on-screen HUD — per-frame accumulators, a 0.25 s display snapshot, a 1 s stderr dump, and hover/minimize interaction. Zero cost when disabled.
 - **`VectorIcons.hpp/.cpp`**: Procedural vector icon renderer (brand whale fluke, swimming whale loader, navigation/editing icons, and frameless window Min/Max/Restore/Close glyphs).
 - **`Widget`, `Button`, `Slider`, `ScrollBar`**: Lightweight retained-bounds widgets; `ScrollBar` supports both vertical and horizontal orientations.
+- **`AutoScrollState.hpp`**: Shared drag-to-scroll state (press origin + live pointer position) used by `GalleryView` and `StripReaderView`.
 - **`TopBar.hpp/.cpp`**: Single persistent chrome bar adapting to 6 modes (`GalleryRoot`, `GallerySubdir`, `GallerySelect`, `Import`, `Lightbox`, `StripReader`), plus floating popovers (root switcher, `≡` hamburger menu, `< Language` and `< Comic & Scroll` flyout sub-menus, `More v` PhotoEngine popover, Import options popover) and `is_draggable_point()` for frameless window dragging. Implementation is split by responsibility: `TopBar.cpp` (state, setters, menu rows), `TopBarLayout.cpp` (layout & popover geometry), `TopBarEvents.cpp` (input routing), `TopBarRender.cpp` (drawing), with `TopBarInternal.hpp` holding the shared menu identifiers.
 
 ### `src/views/` — Main Workspace Views
