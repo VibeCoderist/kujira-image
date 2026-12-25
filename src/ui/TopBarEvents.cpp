@@ -18,6 +18,51 @@ bool TopBar::handle_event(const SDL_Event& e) {
         whale_hovered_ = (!dropdown_open() && hit.contains(e.motion.x, e.motion.y));
     }
 
+    if (handle_root_dropdown(e)) return true;
+    if (handle_hamburger_menu(e)) return true;
+    if (handle_import_opts(e)) return true;
+    if (handle_edit_more_popover(e)) return true;
+    // 5. Regular TopBar & Edit Sub-Bar Widgets
+    bool was_dragging_basic = slider_brightness_.dragging() || slider_contrast_.dragging() ||
+                              slider_saturation_.dragging() || slider_warmth_.dragging();
+
+    Widget* widgets[] = {
+        &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_, &slider_thumb_size_,
+        &btn_fullscreen_, &btn_theme_, &btn_menu_,
+        &btn_win_min_, &btn_win_max_, &btn_win_close_,
+        &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
+        &btn_fav_, &btn_info_, &btn_edit_, &btn_fit_,
+        &slider_brightness_, &slider_contrast_, &slider_saturation_, &slider_warmth_,
+        &btn_auto_enhance_, &btn_edit_more_, &btn_crop_, &btn_crop_aspect_,
+        &btn_compare_, &btn_save_copy_,
+        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_, &btn_filter_clear_,
+        &btn_filter_kind_[0], &btn_filter_kind_[1], &btn_filter_kind_[2], &btn_filter_kind_[3],
+        &btn_prev_chapter_, &btn_next_chapter_,
+        &btn_reader_flow_, &btn_reader_margin_,
+        &slider_reader_zoom_, &btn_dim_minus_, &btn_dim_plus_,
+    };
+
+    for (Widget* w : widgets) {
+        if (w->handle_event(e)) {
+            if (was_dragging_basic && e.type == SDL_MOUSEBUTTONUP && cb_.on_edit_commit_history) {
+                cb_.on_edit_commit_history();
+            }
+            return true;
+        }
+    }
+
+    // Consume mouse-DOWN inside non-draggable top bar chrome (edit/filter strips, etc.),
+    // while leaving empty main-bar drag space open for window dragging & double-click maximize!
+    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.y < total_height() &&
+        !is_draggable_point(e.button.x, e.button.y)) {
+        return true;
+    }
+
+    return false;
+}
+
+bool TopBar::handle_root_dropdown(const SDL_Event& e) {
     // 1. Root Switcher Dropdown (+ item right-click context menu with numeric scan depth 0..10)
     if (dropdown_open_) {
         if (root_ctx_open_ && e.type == SDL_KEYDOWN) {
@@ -216,7 +261,10 @@ bool TopBar::handle_event(const SDL_Event& e) {
             return true;
         }
     }
+    return false;
+}
 
+bool TopBar::handle_hamburger_menu(const SDL_Event& e) {
     // 2. Hamburger Menu Popover (+ Language & Comic/Scroll Sub-Menus)
     if (menu_open_) {
         if (e.type == SDL_MOUSEMOTION) {
@@ -386,7 +434,10 @@ bool TopBar::handle_event(const SDL_Event& e) {
             return true;
         }
     }
+    return false;
+}
 
+bool TopBar::handle_import_opts(const SDL_Event& e) {
     // 3. Import Options Popover
     if (import_opts_open_) {
         if (e.type == SDL_MOUSEMOTION) {
@@ -430,7 +481,10 @@ bool TopBar::handle_event(const SDL_Event& e) {
             return true;
         }
     }
+    return false;
+}
 
+bool TopBar::handle_edit_more_popover(const SDL_Event& e) {
     // 4. PhotoEngine "More v" Popover
     if (edit_more_open_) {
         Widget* adv_widgets[] = {
@@ -460,44 +514,6 @@ bool TopBar::handle_event(const SDL_Event& e) {
             }
         }
     }
-
-    // 5. Regular TopBar & Edit Sub-Bar Widgets
-    bool was_dragging_basic = slider_brightness_.dragging() || slider_contrast_.dragging() ||
-                              slider_saturation_.dragging() || slider_warmth_.dragging();
-
-    Widget* widgets[] = {
-        &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_, &slider_thumb_size_,
-        &btn_fullscreen_, &btn_theme_, &btn_menu_,
-        &btn_win_min_, &btn_win_max_, &btn_win_close_,
-        &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
-        &btn_fav_, &btn_info_, &btn_edit_, &btn_fit_,
-        &slider_brightness_, &slider_contrast_, &slider_saturation_, &slider_warmth_,
-        &btn_auto_enhance_, &btn_edit_more_, &btn_crop_, &btn_crop_aspect_,
-        &btn_compare_, &btn_save_copy_,
-        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_, &btn_filter_clear_,
-        &btn_filter_kind_[0], &btn_filter_kind_[1], &btn_filter_kind_[2], &btn_filter_kind_[3],
-        &btn_prev_chapter_, &btn_next_chapter_,
-        &btn_reader_flow_, &btn_reader_margin_,
-        &slider_reader_zoom_, &btn_dim_minus_, &btn_dim_plus_,
-    };
-
-    for (Widget* w : widgets) {
-        if (w->handle_event(e)) {
-            if (was_dragging_basic && e.type == SDL_MOUSEBUTTONUP && cb_.on_edit_commit_history) {
-                cb_.on_edit_commit_history();
-            }
-            return true;
-        }
-    }
-
-    // Consume mouse-DOWN inside non-draggable top bar chrome (edit/filter strips, etc.),
-    // while leaving empty main-bar drag space open for window dragging & double-click maximize!
-    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.y < total_height() &&
-        !is_draggable_point(e.button.x, e.button.y)) {
-        return true;
-    }
-
     return false;
 }
 

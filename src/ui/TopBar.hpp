@@ -202,6 +202,13 @@ public:
 
     void layout(int window_w, FontManager& fonts);
     bool handle_event(const SDL_Event& e);
+
+    // Event-domain helpers (dispatched by TopBar::handle_event; each returns
+    // true when the event was consumed, false to fall through)
+    bool handle_root_dropdown(const SDL_Event& e);
+    bool handle_hamburger_menu(const SDL_Event& e);
+    bool handle_import_opts(const SDL_Event& e);
+    bool handle_edit_more_popover(const SDL_Event& e);
     bool wants_hand_cursor() const noexcept;
     void render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
 
