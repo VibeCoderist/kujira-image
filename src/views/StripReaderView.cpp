@@ -329,6 +329,21 @@ double StripReaderView::compute_total_width(const Rect& viewport) const noexcept
     return total_w_cache_;
 }
 
+void StripReaderView::sync_scrollbar(const Rect& viewport, double pos, double total) {
+    const bool horiz = is_horizontal();
+    scrollbar_.set_horizontal(horiz);
+    const int sb = kScrollBarThicknessStrip;
+    if (horiz) {
+        const double max_x = std::max(0.0, total - viewport.w);
+        const double sb_pos = (direction_ == StripDirection::HorizontalRTL) ? (max_x - pos) : pos;
+        scrollbar_.set_bounds(Rect{viewport.x, viewport.y + viewport.h - sb, viewport.w, sb});
+        scrollbar_.set_metrics(sb_pos, viewport.w, total);
+    } else {
+        scrollbar_.set_bounds(Rect{viewport.x + viewport.w - sb, viewport.y, sb, viewport.h});
+        scrollbar_.set_metrics(pos, viewport.h, total);
+    }
+}
+
 void StripReaderView::sync_viewport(const Rect& viewport) noexcept {
     if (viewport.w <= 0 || viewport.h <= 0) return;
     if (!has_layout_viewport_) {
@@ -502,20 +517,10 @@ int StripReaderView::pump_decoded_pages(SDL_Renderer* r, const Rect& viewport) {
 
 bool StripReaderView::handle_event(const SDL_Event& e, const Rect& viewport) {
     sync_viewport(viewport);
-    const bool horiz = is_horizontal();
-    const bool rtl = (direction_ == StripDirection::HorizontalRTL);
-    const int sb_size = kScrollBarThicknessStrip;
-    scrollbar_.set_horizontal(horiz);
-    if (horiz) {
-        double total_w = compute_total_width(viewport);
-        double max_x = std::max(0.0, total_w - viewport.w);
-        double sb_pos = rtl ? (max_x - scroll_x_) : scroll_x_;
-        scrollbar_.set_bounds(Rect{viewport.x, viewport.y + viewport.h - sb_size, viewport.w, sb_size});
-        scrollbar_.set_metrics(sb_pos, viewport.w, total_w);
+    if (is_horizontal()) {
+        sync_scrollbar(viewport, scroll_x_, compute_total_width(viewport));
     } else {
-        double total_h = compute_total_height(viewport);
-        scrollbar_.set_bounds(Rect{viewport.x + viewport.w - sb_size, viewport.y, sb_size, viewport.h});
-        scrollbar_.set_metrics(scroll_y_, viewport.h, total_h);
+        sync_scrollbar(viewport, scroll_y_, compute_total_height(viewport));
     }
 
     if (handle_chrome_input(e, viewport)) return true;
@@ -1098,15 +1103,10 @@ void StripReaderView::render(SDL_Renderer* r,
     }
 
     // Scrollbar (bottom horizontal in Horizontal/RTL mode, right vertical in Vertical mode)
-    scrollbar_.set_horizontal(horiz);
     if (horiz) {
-        double max_x = std::max(0.0, total_span - viewport.w);
-        double sb_pos = rtl ? (max_x - scroll_x_) : scroll_x_;
-        scrollbar_.set_bounds(Rect{viewport.x, viewport.y + viewport.h - sb_size, viewport.w, sb_size});
-        scrollbar_.set_metrics(sb_pos, viewport.w, total_span);
+        sync_scrollbar(viewport, scroll_x_, total_span);
     } else {
-        scrollbar_.set_bounds(Rect{viewport.x + viewport.w - sb_size, viewport.y, sb_size, viewport.h});
-        scrollbar_.set_metrics(scroll_y_, viewport.h, total_span);
+        sync_scrollbar(viewport, scroll_y_, total_span);
     }
     scrollbar_.render(r, theme, fonts);
 

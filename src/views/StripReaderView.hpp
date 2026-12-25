@@ -139,6 +139,7 @@ private:
     }
     double compute_total_height(const Rect& viewport) const noexcept;
     double compute_total_width(const Rect& viewport) const noexcept;
+    void sync_scrollbar(const Rect& viewport, double pos, double total);
     void ensure_totals(const Rect& viewport) const noexcept;
     void sync_viewport(const Rect& viewport) noexcept;
     void clamp_scroll(const Rect& viewport) noexcept;
