@@ -28,6 +28,13 @@ const ThemePalette& theme_palette(ThemeMode mode) noexcept {
         .scrollbar_thumb_hover = Color{98, 162, 198, 230},
         .slider_track          = Color{38, 61, 86, 255},
         .placeholder_bg        = Color{25, 42, 62, 255},
+        .danger_fg             = Color{245, 115, 115, 255},
+        .danger_hover          = Color{195, 55, 65, 58},
+        .danger_row_bg         = Color{140, 42, 48, 220},
+        .danger_row_text       = Color{230, 115, 120, 255},
+        .danger_row_text_hover = Color{255, 240, 240, 255},
+        .remove_hover          = Color{235, 100, 100, 255},
+        .selection_fill        = Color{78, 168, 206, 62}, // accent alpha-62 selection tint
     };
 
     static const ThemePalette kLightSeaMist{
@@ -52,6 +59,13 @@ const ThemePalette& theme_palette(ThemeMode mode) noexcept {
         .scrollbar_thumb_hover = Color{36, 123, 160, 225},
         .slider_track          = Color{200, 218, 232, 255},
         .placeholder_bg        = Color{226, 236, 244, 255},
+        .danger_fg             = Color{195, 42, 48, 255},
+        .danger_hover          = Color{220, 60, 70, 34},
+        .danger_row_bg         = Color{140, 42, 48, 220},
+        .danger_row_text       = Color{230, 115, 120, 255},
+        .danger_row_text_hover = Color{255, 240, 240, 255},
+        .remove_hover          = Color{235, 100, 100, 255},
+        .selection_fill        = Color{36, 123, 160, 44}, // accent alpha-44 selection tint
     };
 
     return mode == ThemeMode::LightSeaMist ? kLightSeaMist : kDarkOcean;

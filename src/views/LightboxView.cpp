@@ -1546,15 +1546,14 @@ void LightboxView::render_info_popover(SDL_Renderer* r, const Rect& viewport, co
 void LightboxView::render_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Right-Click Context Menu
     if (ctx_open_ && !ctx_rows_.empty()) {
-        const bool dark_theme = (theme.bg.r < 128);
         ui_draw::fill_rounded_rect(
             r, Rect{ctx_rect_.x + 2, ctx_rect_.y + 4, ctx_rect_.w, ctx_rect_.h},
             9, Color{0, 0, 0, 115});
         ui_draw::fill_rounded_rect(r, ctx_rect_, 9, theme.topbar_bg);
         ui_draw::draw_rounded_rect(r, ctx_rect_, 9, theme.card_border);
 
-        const Color danger_fg = dark_theme ? Color{245, 115, 115, 255} : Color{195, 42, 48, 255};
-        const Color danger_hover = dark_theme ? Color{195, 55, 65, 58} : Color{220, 60, 70, 34};
+        const Color& danger_fg = theme.danger_fg;
+        const Color& danger_hover = theme.danger_hover;
 
         for (size_t i = 0; i < ctx_rows_.size(); ++i) {
             const auto& row = ctx_rows_[i];

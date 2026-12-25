@@ -283,12 +283,11 @@ void GalleryView::draw_card(SDL_Renderer* r, const Rect& viewport, const GridLay
                 const bool compact_fm = file_manager_mode_;
                 const bool frameless_img = (!compact_fm && frameless_tiles_ && is_media_kind(item.kind));
                 if (compact_fm) {
-                    const bool dark_theme = (theme.bg.r < 128);
                     if (is_selected) {
                         ui_draw::fill_rounded_rect_f(
                             r, static_cast<float>(x), static_cast<float>(yf),
                             static_cast<float>(gl.cell_w), static_cast<float>(gl.cell_h), 7,
-                            theme.accent.with_alpha(dark_theme ? 62 : 44));
+                            theme.selection_fill);
                     } else if (is_hover) {
                         ui_draw::fill_rounded_rect_f(
                             r, static_cast<float>(x), static_cast<float>(yf),
@@ -665,15 +664,14 @@ void GalleryView::draw_scrub_pill(SDL_Renderer* r, const Rect& viewport, const G
 
 void GalleryView::draw_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     if (ctx_open_ && !ctx_rows_.empty()) {
-        const bool dark_theme = (theme.bg.r < 128);
         ui_draw::fill_rounded_rect(
             r, Rect{ctx_rect_.x + 2, ctx_rect_.y + 4, ctx_rect_.w, ctx_rect_.h},
             9, Color{0, 0, 0, 115});
         ui_draw::fill_rounded_rect(r, ctx_rect_, 9, theme.topbar_bg);
         ui_draw::draw_rounded_rect(r, ctx_rect_, 9, theme.card_border);
 
-        const Color danger_fg = dark_theme ? Color{245, 115, 115, 255} : Color{195, 42, 48, 255};
-        const Color danger_hover = dark_theme ? Color{195, 55, 65, 58} : Color{220, 60, 70, 34};
+        const Color& danger_fg = theme.danger_fg;
+        const Color& danger_hover = theme.danger_hover;
 
         for (size_t i = 0; i < ctx_rows_.size(); ++i) {
             const auto& row = ctx_rows_[i];

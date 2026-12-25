@@ -28,6 +28,16 @@ struct ThemePalette {
     Color scrollbar_thumb_hover;
     Color slider_track;
     Color placeholder_bg; // Subtle shimmer while thumb decodes
+
+    // Semantic state colors — defined once per palette in Theme.cpp and read
+    // directly by render code (no per-frame dark/light re-derivation).
+    Color danger_fg;              // Destructive-action text (context-menu rows)
+    Color danger_hover;           // Destructive-row hover fill
+    Color danger_row_bg;          // Hovered danger row in the hamburger menu
+    Color danger_row_text;        // Danger-row label, idle
+    Color danger_row_text_hover;  // Danger-row label, hovered
+    Color remove_hover;           // Removable-row "x"/label hover tint
+    Color selection_fill;         // Selection overlay tint (accent pre-alphaed per palette)
 };
 
 const ThemePalette& theme_palette(ThemeMode mode) noexcept;

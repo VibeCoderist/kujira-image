@@ -237,7 +237,7 @@ void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, Font
                 fonts.draw_text(r, temp_badge, pill.x + 6, pill.y + (ph - badge_h) / 2, 11,
                                 theme.accent);
             } else if (row.removable) {
-                Color xc = (is_hover && dropdown_hover_remove_) ? Color{235, 100, 100, 255}
+                Color xc = (is_hover && dropdown_hover_remove_) ? theme.remove_hover
                                                                 : theme.text_muted;
                 vector_icons::draw(r, IconKind::Reset,
                                    Rect{row.remove_rect.x + 5, row.remove_rect.y + 5, 14, 14}, xc);
@@ -310,7 +310,7 @@ void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, Font
                                         : tr("ctx.remove_from_list", "Remove from List");
             const Color lcol = root_ctx_is_temp_
                                    ? theme.accent
-                                   : (root_ctx_hover_part_ == 4 ? Color{240, 110, 110, 255} : theme.text);
+                                   : (root_ctx_hover_part_ == 4 ? theme.remove_hover : theme.text);
             int lw = 0, lh = 0;
             fonts.measure(lbl, 13, lw, lh);
             fonts.draw_text_ellipsized(r, lbl, root_ctx_item_rect_.x + 10,
@@ -431,10 +431,10 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
             const auto& row = menu_rows_[i];
             const bool hov = (static_cast<int>(i) == menu_hover_row_);
             if (hov) {
-                Color hbg = row.danger ? Color{140, 42, 48, 220} : theme.button_hover;
+                Color hbg = row.danger ? theme.danger_row_bg : theme.button_hover;
                 ui_draw::fill_rounded_rect(r, row.rect, 6, hbg);
             }
-            Color tc = row.danger ? (hov ? Color{255, 240, 240, 255} : Color{230, 115, 120, 255})
+            Color tc = row.danger ? (hov ? theme.danger_row_text_hover : theme.danger_row_text)
                                   : (row.id >= kMenuDeviceBase ? theme.accent : theme.text);
             int tw = 0, th = 0;
             fonts.measure(row.label, 14, tw, th);
