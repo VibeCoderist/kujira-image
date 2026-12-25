@@ -126,6 +126,15 @@ private:
     double page_width_at(size_t index, const Rect& viewport, double z) const noexcept;
     double page_top_at(size_t index, const Rect& viewport, double z) const noexcept;
     double page_left_at(size_t index, const Rect& viewport, double z) const noexcept;
+    // Axis-generic accessors: extent of a page along the scroll axis and its origin there.
+    double page_extent_at(size_t index, const Rect& viewport, double z) const noexcept {
+        return is_horizontal() ? page_width_at(index, viewport, z)
+                               : page_height_at(index, viewport, z);
+    }
+    double page_origin_at(size_t index, const Rect& viewport, double z) const noexcept {
+        return is_horizontal() ? page_left_at(index, viewport, z)
+                               : page_top_at(index, viewport, z);
+    }
     double compute_total_height(const Rect& viewport) const noexcept;
     double compute_total_width(const Rect& viewport) const noexcept;
     void ensure_totals(const Rect& viewport) const noexcept;

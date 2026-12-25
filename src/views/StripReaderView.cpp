@@ -343,55 +343,40 @@ void StripReaderView::sync_viewport(const Rect& viewport) noexcept {
 
     if (!pages_.empty()) {
         const Rect old_vp = last_viewport_;
+        const bool horiz = is_horizontal();
         const double gap = static_cast<double>(page_margin_);
-        if (is_horizontal()) {
-            const double old_ax = static_cast<double>(old_vp.w) * 0.5;
-            const double new_ax = static_cast<double>(viewport.w) * 0.5;
-            const double doc_x = scroll_x_ + old_ax;
+        const double old_axis = static_cast<double>(horiz ? old_vp.w : old_vp.h) * 0.5;
+        const double new_axis = static_cast<double>(horiz ? viewport.w : viewport.h) * 0.5;
+        const double doc_pos = (horiz ? scroll_x_ : scroll_y_) + old_axis;
 
-            size_t anchor_idx = pages_.size() - 1;
-            double anchor_frac = 1.0;
-            double cur_x = 12.0;
-            for (size_t i = 0; i < pages_.size(); ++i) {
-                const double pw = page_width_at(i, old_vp, zoom_);
-                if (doc_x < cur_x + pw + gap || i + 1 == pages_.size()) {
-                    anchor_idx = i;
-                    anchor_frac = (doc_x - cur_x) / std::max(1.0, pw);
-                    break;
-                }
-                cur_x += pw + gap;
+        size_t anchor_idx = pages_.size() - 1;
+        double anchor_frac = 1.0;
+        double cur = 12.0;
+        for (size_t i = 0; i < pages_.size(); ++i) {
+            const double ext = page_extent_at(i, old_vp, zoom_);
+            if (doc_pos < cur + ext + gap || i + 1 == pages_.size()) {
+                anchor_idx = i;
+                anchor_frac = (doc_pos - cur) / std::max(1.0, ext);
+                break;
             }
+            cur += ext + gap;
+        }
 
-            const double new_left = page_left_at(anchor_idx, viewport, zoom_);
-            const double new_pw = page_width_at(anchor_idx, viewport, zoom_);
-            scroll_x_ = new_left + anchor_frac * new_pw - new_ax;
-            const double old_bh = base_page_height(old_vp);
-            const double new_bh = base_page_height(viewport);
-            if (old_bh > 1.0) scroll_y_ *= (new_bh / old_bh);
+        const double new_origin = page_origin_at(anchor_idx, viewport, zoom_);
+        const double new_ext = page_extent_at(anchor_idx, viewport, zoom_);
+        if (horiz) {
+            scroll_x_ = new_origin + anchor_frac * new_ext - new_axis;
         } else {
-            const double old_ay = static_cast<double>(old_vp.h) * 0.5;
-            const double new_ay = static_cast<double>(viewport.h) * 0.5;
-            const double doc_y = scroll_y_ + old_ay;
-
-            size_t anchor_idx = pages_.size() - 1;
-            double anchor_frac = 1.0;
-            double cur_y = 12.0;
-            for (size_t i = 0; i < pages_.size(); ++i) {
-                const double ph = page_height_at(i, old_vp, zoom_);
-                if (doc_y < cur_y + ph + gap || i + 1 == pages_.size()) {
-                    anchor_idx = i;
-                    anchor_frac = (doc_y - cur_y) / std::max(1.0, ph);
-                    break;
-                }
-                cur_y += ph + gap;
+            scroll_y_ = new_origin + anchor_frac * new_ext - new_axis;
+        }
+        const double old_bc = horiz ? base_page_height(old_vp) : base_page_width(old_vp);
+        const double new_bc = horiz ? base_page_height(viewport) : base_page_width(viewport);
+        if (old_bc > 1.0) {
+            if (horiz) {
+                scroll_y_ *= (new_bc / old_bc);
+            } else {
+                scroll_x_ *= (new_bc / old_bc);
             }
-
-            const double new_top = page_top_at(anchor_idx, viewport, zoom_);
-            const double new_ph = page_height_at(anchor_idx, viewport, zoom_);
-            scroll_y_ = new_top + anchor_frac * new_ph - new_ay;
-            const double old_bw = base_page_width(old_vp);
-            const double new_bw = base_page_width(viewport);
-            if (old_bw > 1.0) scroll_x_ *= (new_bw / old_bw);
         }
     }
 
@@ -400,33 +385,29 @@ void StripReaderView::sync_viewport(const Rect& viewport) noexcept {
 }
 
 void StripReaderView::clamp_scroll(const Rect& viewport) noexcept {
-    if (is_horizontal()) {
-        double total_w = compute_total_width(viewport);
-        double max_x = std::max(0.0, total_w - viewport.w);
-        scroll_x_ = std::clamp(scroll_x_, 0.0, max_x);
+    const bool horiz = is_horizontal();
 
-        double content_h = base_page_height(viewport) * zoom_;
-        double usable_h = std::max(1.0, static_cast<double>(viewport.h - 14));
-        if (content_h <= usable_h) {
-            scroll_y_ = 0.0;
-        } else {
-            double max_y = (content_h - usable_h) * 0.5;
-            scroll_y_ = std::clamp(scroll_y_, -max_y, max_y);
-        }
-        return;
+    // Primary axis: full-range scroll over the whole strip.
+    const double total = horiz ? compute_total_width(viewport) : compute_total_height(viewport);
+    const int vp_main = horiz ? viewport.w : viewport.h;
+    const double max_main = std::max(0.0, total - vp_main);
+    if (horiz) {
+        scroll_x_ = std::clamp(scroll_x_, 0.0, max_main);
+    } else {
+        scroll_y_ = std::clamp(scroll_y_, 0.0, max_main);
     }
 
-    double total_h = compute_total_height(viewport);
-    double max_y = std::max(0.0, total_h - viewport.h);
-    scroll_y_ = std::clamp(scroll_y_, 0.0, max_y);
-
-    double content_w = base_page_width(viewport) * zoom_;
-    double usable_w = std::max(1.0, static_cast<double>(viewport.w - 14));
-    if (content_w <= usable_w) {
-        scroll_x_ = 0.0;
+    // Cross axis: pan the single oversized page around the viewport centre.
+    const int vp_cross = horiz ? viewport.h : viewport.w;
+    const double content_cross =
+        (horiz ? base_page_height(viewport) : base_page_width(viewport)) * zoom_;
+    const double usable_cross = std::max(1.0, static_cast<double>(vp_cross - 14));
+    double& cross = horiz ? scroll_y_ : scroll_x_;
+    if (content_cross <= usable_cross) {
+        cross = 0.0;
     } else {
-        double max_x = (content_w - usable_w) * 0.5;
-        scroll_x_ = std::clamp(scroll_x_, -max_x, max_x);
+        const double max_cross = (content_cross - usable_cross) * 0.5;
+        cross = std::clamp(cross, -max_cross, max_cross);
     }
 }
 
@@ -974,108 +955,64 @@ void StripReaderView::render(SDL_Renderer* r,
     const double gap = static_cast<double>(page_margin_);
     int first_vis = -1;
     int last_vis = -1;
-    double total_span = 12.0;
 
-    if (horiz) {
-        const double usable_h = std::max(1.0, static_cast<double>(viewport.h - sb_size));
-        const double bh = base_page_height(viewport) * zoom_;
-        const double draw_y = viewport.y + (usable_h - bh) * 0.5 - scroll_y_;
+    // Axis-generic layout: pages advance along the scroll axis (x when horizontal,
+    // y when vertical); the cross axis is centred with the secondary scroll as pan.
+    const double usable_cross = std::max(1.0, static_cast<double>((horiz ? viewport.h : viewport.w) - sb_size));
+    const double cross_base = (horiz ? base_page_height(viewport) : base_page_width(viewport)) * zoom_;
+    const double cross_off = static_cast<double>(horiz ? viewport.x : viewport.y);
+    const double cross_origin = static_cast<double>(horiz ? viewport.y : viewport.x)
+                              + (usable_cross - cross_base) * 0.5 - (horiz ? scroll_y_ : scroll_x_);
+    const double axis_len = static_cast<double>(horiz ? viewport.w : viewport.h);
+    const double view_mid = (horiz ? scroll_x_ : scroll_y_) + axis_len * 0.35;
 
-        double cur_x = 12.0;
-        double view_mid = scroll_x_ + viewport.w * 0.35;
+    double cur = 12.0;
+    for (size_t i = 0; i < pages_.size(); ++i) {
+        auto& p = pages_[i];
+        const double aspect = horiz
+                                  ? static_cast<double>(p.w) / static_cast<double>(std::max(1, p.h))
+                                  : static_cast<double>(p.h) / static_cast<double>(std::max(1, p.w));
+        const double ext = cross_base * aspect;
+        const double screen_main =
+            horiz ? (rtl ? cross_off + viewport.w - cur - ext + scroll_x_
+                         : cross_off + cur - scroll_x_)
+                  : (viewport.y + cur - scroll_y_);
 
-        for (size_t i = 0; i < pages_.size(); ++i) {
-            auto& p = pages_[i];
-            double aspect = static_cast<double>(p.w) / static_cast<double>(std::max(1, p.h));
-            double pw = bh * aspect;
-            double screen_x = rtl ? (viewport.x + viewport.w - cur_x - pw + scroll_x_)
-                                  : (viewport.x + cur_x - scroll_x_);
-
-            if (cur_x <= view_mid && cur_x + pw >= view_mid) {
-                current_page_ = static_cast<int>(i);
-            }
-
-            const bool visible =
-                (screen_x + pw >= viewport.x - 60 && screen_x <= viewport.x + viewport.w + 60);
-            if (visible) {
-                if (first_vis < 0) first_vis = static_cast<int>(i);
-                last_vis = static_cast<int>(i);
-
-                SDL_FRect dst{
-                    static_cast<float>(screen_x),
-                    static_cast<float>(draw_y),
-                    static_cast<float>(pw),
-                    static_cast<float>(bh),
-                };
-
-                if (p.texture) {
-                    SDL_RenderCopyF(r, p.texture, nullptr, &dst);
-                } else {
-                    Rect box{static_cast<int>(dst.x), static_cast<int>(dst.y),
-                             static_cast<int>(dst.w), static_cast<int>(dst.h)};
-                    ui_draw::fill_rounded_rect(r, box, 6, theme.placeholder_bg);
-                    std::string label = tr_fmt("strip.loading_page", std::to_string(i + 1));
-                    int lw = 0, lh = 0;
-                    fonts.measure(label, 14, lw, lh);
-                    fonts.draw_text(r, label, box.x + (box.w - lw) / 2, box.y + (box.h - lh) / 2,
-                                    14, theme.text_muted);
-                }
-            }
-
-            cur_x += pw;
-            if (i + 1 < pages_.size()) cur_x += gap;
+        if (cur <= view_mid && cur + ext >= view_mid) {
+            current_page_ = static_cast<int>(i);
         }
-        total_span = cur_x + 12.0;
-    } else {
-        const double usable_w = std::max(1.0, static_cast<double>(viewport.w - sb_size));
-        const double bw = base_page_width(viewport) * zoom_;
-        const double draw_x = viewport.x + (usable_w - bw) * 0.5 - scroll_x_;
 
-        double cur_y = 12.0;
-        double view_mid = scroll_y_ + viewport.h * 0.35;
+        const bool visible = (screen_main + ext >= cross_off - 60 &&
+                              screen_main <= cross_off + axis_len + 60);
+        if (visible) {
+            if (first_vis < 0) first_vis = static_cast<int>(i);
+            last_vis = static_cast<int>(i);
 
-        for (size_t i = 0; i < pages_.size(); ++i) {
-            auto& p = pages_[i];
-            double aspect = static_cast<double>(p.h) / static_cast<double>(std::max(1, p.w));
-            double ph = bw * aspect;
-            double screen_y = viewport.y + cur_y - scroll_y_;
+            SDL_FRect dst{
+                static_cast<float>(horiz ? screen_main : cross_origin),
+                static_cast<float>(horiz ? cross_origin : screen_main),
+                static_cast<float>(horiz ? ext : cross_base),
+                static_cast<float>(horiz ? cross_base : ext),
+            };
 
-            if (cur_y <= view_mid && cur_y + ph >= view_mid) {
-                current_page_ = static_cast<int>(i);
+            if (p.texture) {
+                SDL_RenderCopyF(r, p.texture, nullptr, &dst);
+            } else {
+                Rect box{static_cast<int>(dst.x), static_cast<int>(dst.y),
+                         static_cast<int>(dst.w), static_cast<int>(dst.h)};
+                ui_draw::fill_rounded_rect(r, box, 6, theme.placeholder_bg);
+                std::string label = tr_fmt("strip.loading_page", std::to_string(i + 1));
+                int lw = 0, lh = 0;
+                fonts.measure(label, 14, lw, lh);
+                fonts.draw_text(r, label, box.x + (box.w - lw) / 2, box.y + (box.h - lh) / 2,
+                                14, theme.text_muted);
             }
-
-            const bool visible =
-                (screen_y + ph >= viewport.y - 60 && screen_y <= viewport.y + viewport.h + 60);
-            if (visible) {
-                if (first_vis < 0) first_vis = static_cast<int>(i);
-                last_vis = static_cast<int>(i);
-
-                SDL_FRect dst{
-                    static_cast<float>(draw_x),
-                    static_cast<float>(screen_y),
-                    static_cast<float>(bw),
-                    static_cast<float>(ph),
-                };
-
-                if (p.texture) {
-                    SDL_RenderCopyF(r, p.texture, nullptr, &dst);
-                } else {
-                    Rect box{static_cast<int>(dst.x), static_cast<int>(dst.y),
-                             static_cast<int>(dst.w), static_cast<int>(dst.h)};
-                    ui_draw::fill_rounded_rect(r, box, 6, theme.placeholder_bg);
-                    std::string label = tr_fmt("strip.loading_page", std::to_string(i + 1));
-                    int lw = 0, lh = 0;
-                    fonts.measure(label, 14, lw, lh);
-                    fonts.draw_text(r, label, box.x + (box.w - lw) / 2, box.y + (box.h - lh) / 2,
-                                    14, theme.text_muted);
-                }
-            }
-
-            cur_y += ph;
-            if (i + 1 < pages_.size()) cur_y += gap;
         }
-        total_span = cur_y + 12.0;
+
+        cur += ext;
+        if (i + 1 < pages_.size()) cur += gap;
     }
+    const double total_span = cur + 12.0;
 
     // Windowed loading & unloading around visible pages
     if (first_vis < 0) {
