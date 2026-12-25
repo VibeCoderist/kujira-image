@@ -151,6 +151,7 @@ public:
                 FontManager& fonts,
                 ThumbCache& thumbs);
 
+
 private:
     // Event-handler domains (dispatched by GalleryView::handle_event in order).
     bool handle_context_menu_input(const SDL_Event& e, const Rect& viewport);
@@ -194,6 +195,15 @@ private:
     int hit_test_header(int mx, int my, const Rect& viewport, bool* hit_select_pill = nullptr) const;
     int hit_test_item(int mx, int my, const Rect& viewport, bool* hit_heart = nullptr) const;
     bool is_item_selectable(size_t idx) const noexcept;
+
+    // Render-domain helpers (dispatched by GalleryView::render in draw order)
+    void draw_empty_screen(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme, FontManager& fonts);
+    void draw_section_header(SDL_Renderer* r, const Section& sec, size_t sidx, const GridLayout& gl, const Rect& viewport, const ThemePalette& theme, FontManager& fonts);
+    void draw_card(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts, ThumbCache& thumbs, size_t idx, const GalleryItem& item, int col, double yf, int priority, bool fast_scrolling);
+    void draw_marquee_overlay(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme);
+    void draw_fm_tooltip(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts);
+    void draw_scrub_pill(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts, int row_step);
+    void draw_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
     void apply_marquee_selection(const Rect& viewport);
     void cancel_marquee() noexcept;
     void clamp_scroll(const Rect& viewport);

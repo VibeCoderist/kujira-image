@@ -39,29 +39,7 @@ void GalleryView::render(SDL_Renderer* r,
     SDL_RenderSetClipRect(r, &clip);
 
     if (items_.empty()) {
-        int cx = viewport.x + viewport.w / 2;
-        int cy = viewport.y + viewport.h / 2 - 24;
-        vector_icons::draw(r, IconKind::WhaleFluke, Rect{cx - 32, cy - 32, 64, 64},
-                           theme.accent.with_alpha(150));
-
-        const std::string headline = selection_mode_
-            ? tr("gallery.import_empty_title")
-            : tr("gallery.empty_title");
-        const std::string sub = selection_mode_
-            ? (import_device_hint_ ? tr("gallery.import_device_empty_sub")
-                                   : tr("gallery.import_empty_sub"))
-            : tr("gallery.empty_sub");
-        int hw = 0, hh = 0, sw = 0, sh = 0;
-        fonts.measure(headline, 18, hw, hh);
-        fonts.measure(sub, 14, sw, sh);
-        const int max_w = std::max(120, viewport.w - 48);
-        fonts.draw_text_ellipsized(r, headline, std::max(viewport.x + 24, cx - hw / 2), cy + 44,
-                                   max_w, 18, theme.text);
-        fonts.draw_text_ellipsized(r, sub, std::max(viewport.x + 24, cx - sw / 2), cy + 72,
-                                   max_w, 14,
-                                   (selection_mode_ && import_device_hint_) ? theme.accent
-                                                                            : theme.text_muted);
-
+        draw_empty_screen(r, viewport, theme, fonts);
         SDL_RenderSetClipRect(r, nullptr);
         return;
     }
@@ -115,6 +93,104 @@ void GalleryView::render(SDL_Renderer* r,
         if (static_cast<double>(sec.y_header) > pre_bot) break;
 
         // Draw foldable section header bar (click to fold / unfold folder or date group!)
+        draw_section_header(r, sec, sidx, gl, viewport, theme, fonts);
+
+        if (sec.collapsed || sec.rows <= 0) continue;
+
+        // Jump straight to visible/prefetch row range inside this section (O(visible), not O(N))
+        int first_row = std::max(0, static_cast<int>(std::floor((pre_top - sec.y_grid) / row_step)));
+        int last_row = std::min(sec.rows - 1,
+                                static_cast<int>(std::ceil((pre_bot - sec.y_grid) / row_step)));
+
+        for (int row = first_row; row <= last_row; ++row) {
+            double row_doc_y = static_cast<double>(sec.y_grid + row * row_step);
+            if (row_doc_y + gl.cell_h < pre_top || row_doc_y > pre_bot) continue;
+
+            const bool is_visible = (row_doc_y + gl.cell_h >= vis_top && row_doc_y <= vis_bot);
+            int priority = 200;
+            if (!is_visible) {
+                const double dist_px = (row_doc_y > vis_bot)
+                                           ? (row_doc_y - vis_bot)
+                                           : (vis_top - (row_doc_y + gl.cell_h));
+                const int rows_away = std::max(0, static_cast<int>(dist_px / row_step));
+                priority = std::max(80, 145 - rows_away * 5);
+            }
+
+            for (int col = 0; col < gl.cols; ++col) {
+                size_t local = static_cast<size_t>(row) * gl.cols + static_cast<size_t>(col);
+                if (local >= sec.count) break;
+                size_t idx = sec.start_index + local;
+                const auto& item = items_[idx];
+
+                if (!is_visible) {
+                    if (do_lookahead) {
+                        for (const auto& pk : item.previews) {
+                            if (lookahead_cached_only) {
+                                (void)thumbs.request_cached_only(pk, priority);
+                            } else {
+                                (void)thumbs.request_texture(pk, priority);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                const double yf = static_cast<double>(viewport.y + sec.y_grid + row * row_step) - scroll_y_;
+                draw_card(r, viewport, gl, theme, fonts, thumbs, idx, item, col, yf, priority, fast_scrolling);
+            }
+        }
+    }
+
+    // File-manager rectangle (marquee) selection overlay
+        draw_marquee_overlay(r, viewport, gl, theme);
+    // Compact hover filename + date tooltip bar at bottom-left in file-manager mode
+        draw_fm_tooltip(r, viewport, gl, theme, fonts);
+
+    scrollbar_.set_bounds(Rect{viewport.x + viewport.w - gl.scrollbar_w, viewport.y,
+                               gl.scrollbar_w, viewport.h});
+    scrollbar_.set_metrics(scroll_y_, viewport.h, gl.content_h);
+    scrollbar_.render(r, theme, fonts);
+    // Floating timeline date/section pill beside the scrollbar thumb while scrubbing
+        draw_scrub_pill(r, viewport, gl, theme, fonts, row_step);
+
+    if (autoscroll_.active) {
+        const int dy = autoscroll_.cur_y - autoscroll_.origin_y;
+        const int dir_y = (std::abs(dy) > 16) ? ((dy > 0) ? 1 : -1) : 0;
+        ui_draw::draw_autoscroll_indicator(r, autoscroll_.origin_x, autoscroll_.origin_y,
+                                           false, true, 0, dir_y, theme);
+    }
+
+    // Floating Right-Click Context Menu
+        draw_context_menu(r, theme, fonts);
+    SDL_RenderSetClipRect(r, nullptr);
+}
+
+void GalleryView::draw_empty_screen(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme, FontManager& fonts) {
+        int cx = viewport.x + viewport.w / 2;
+        int cy = viewport.y + viewport.h / 2 - 24;
+        vector_icons::draw(r, IconKind::WhaleFluke, Rect{cx - 32, cy - 32, 64, 64},
+                           theme.accent.with_alpha(150));
+
+        const std::string headline = selection_mode_
+            ? tr("gallery.import_empty_title")
+            : tr("gallery.empty_title");
+        const std::string sub = selection_mode_
+            ? (import_device_hint_ ? tr("gallery.import_device_empty_sub")
+                                   : tr("gallery.import_empty_sub"))
+            : tr("gallery.empty_sub");
+        int hw = 0, hh = 0, sw = 0, sh = 0;
+        fonts.measure(headline, 18, hw, hh);
+        fonts.measure(sub, 14, sw, sh);
+        const int max_w = std::max(120, viewport.w - 48);
+        fonts.draw_text_ellipsized(r, headline, std::max(viewport.x + 24, cx - hw / 2), cy + 44,
+                                   max_w, 18, theme.text);
+        fonts.draw_text_ellipsized(r, sub, std::max(viewport.x + 24, cx - sw / 2), cy + 72,
+                                   max_w, 14,
+                                   (selection_mode_ && import_device_hint_) ? theme.accent
+                                                                            : theme.text_muted);
+}
+
+void GalleryView::draw_section_header(SDL_Renderer* r, const Section& sec, size_t sidx, const GridLayout& gl, const Rect& viewport, const ThemePalette& theme, FontManager& fonts) {
         if (!sec.header.empty()) {
             const float hyf = static_cast<float>(static_cast<double>(viewport.y + sec.y_header) - scroll_y_);
             int hy = static_cast<int>(std::lround(hyf));
@@ -199,49 +275,10 @@ void GalleryView::render(SDL_Renderer* r,
                 }
             }
         }
+}
 
-        if (sec.collapsed || sec.rows <= 0) continue;
-
-        // Jump straight to visible/prefetch row range inside this section (O(visible), not O(N))
-        int first_row = std::max(0, static_cast<int>(std::floor((pre_top - sec.y_grid) / row_step)));
-        int last_row = std::min(sec.rows - 1,
-                                static_cast<int>(std::ceil((pre_bot - sec.y_grid) / row_step)));
-
-        for (int row = first_row; row <= last_row; ++row) {
-            double row_doc_y = static_cast<double>(sec.y_grid + row * row_step);
-            if (row_doc_y + gl.cell_h < pre_top || row_doc_y > pre_bot) continue;
-
-            const bool is_visible = (row_doc_y + gl.cell_h >= vis_top && row_doc_y <= vis_bot);
-            int priority = 200;
-            if (!is_visible) {
-                const double dist_px = (row_doc_y > vis_bot)
-                                           ? (row_doc_y - vis_bot)
-                                           : (vis_top - (row_doc_y + gl.cell_h));
-                const int rows_away = std::max(0, static_cast<int>(dist_px / row_step));
-                priority = std::max(80, 145 - rows_away * 5);
-            }
-
-            for (int col = 0; col < gl.cols; ++col) {
-                size_t local = static_cast<size_t>(row) * gl.cols + static_cast<size_t>(col);
-                if (local >= sec.count) break;
-                size_t idx = sec.start_index + local;
-                const auto& item = items_[idx];
-
-                if (!is_visible) {
-                    if (do_lookahead) {
-                        for (const auto& pk : item.previews) {
-                            if (lookahead_cached_only) {
-                                (void)thumbs.request_cached_only(pk, priority);
-                            } else {
-                                (void)thumbs.request_texture(pk, priority);
-                            }
-                        }
-                    }
-                    continue;
-                }
-
+void GalleryView::draw_card(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts, ThumbCache& thumbs, size_t idx, const GalleryItem& item, int col, double yf, int priority, bool fast_scrolling) {
                 int x = viewport.x + gl.pad_x + col * (gl.cell_w + gl.gap);
-                const double yf = static_cast<double>(viewport.y + sec.y_grid + row * row_step) - scroll_y_;
                 int y = static_cast<int>(std::lround(yf));
                 const float sub_dy = static_cast<float>(yf - static_cast<double>(y));
                 const bool is_hover = (static_cast<int>(idx) == hovered_index_);
@@ -546,11 +583,9 @@ void GalleryView::render(SDL_Renderer* r,
                                                  gl.cell_w - text_pad * 2, 13,
                                                  (is_hover || is_selected) ? theme.text : theme.text_muted);
                 }
-            }
-        }
-    }
+}
 
-    // File-manager rectangle (marquee) selection overlay
+void GalleryView::draw_marquee_overlay(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme) {
     if (marquee_active_) {
         const int start_sy =
             viewport.y + static_cast<int>(std::lround(marquee_start_doc_y_ - scroll_y_));
@@ -568,8 +603,9 @@ void GalleryView::render(SDL_Renderer* r,
             ui_draw::draw_rect(r, mbox, theme.accent.with_alpha(230));
         }
     }
+}
 
-    // Compact hover filename + date tooltip bar at bottom-left in file-manager mode
+void GalleryView::draw_fm_tooltip(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts) {
     if (file_manager_mode_ && !marquee_active_ && !ctx_open_ &&
         hovered_index_ >= 0 && static_cast<size_t>(hovered_index_) < items_.size()) {
         const auto& hi = items_[static_cast<size_t>(hovered_index_)];
@@ -588,13 +624,9 @@ void GalleryView::render(SDL_Renderer* r,
         ui_draw::draw_rounded_rect(r, pill, 6, theme.card_border);
         fonts.draw_text_ellipsized(r, tip, pill.x + 10, pill.y + 5, bw - 20, 12, theme.badge_text);
     }
+}
 
-    scrollbar_.set_bounds(Rect{viewport.x + viewport.w - gl.scrollbar_w, viewport.y,
-                               gl.scrollbar_w, viewport.h});
-    scrollbar_.set_metrics(scroll_y_, viewport.h, gl.content_h);
-    scrollbar_.render(r, theme, fonts);
-
-    // Floating timeline date/section pill beside the scrollbar thumb while scrubbing
+void GalleryView::draw_scrub_pill(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts, int row_step) {
     if (scrollbar_.dragging() && scrollbar_.is_scrollable() && !gl.sections.empty()) {
         std::string pill_label;
         const double probe_y = scroll_y_ + viewport.h * 0.15;
@@ -634,15 +666,9 @@ void GalleryView::render(SDL_Renderer* r,
                                        theme.badge_text);
         }
     }
+}
 
-    if (autoscroll_.active) {
-        const int dy = autoscroll_.cur_y - autoscroll_.origin_y;
-        const int dir_y = (std::abs(dy) > 16) ? ((dy > 0) ? 1 : -1) : 0;
-        ui_draw::draw_autoscroll_indicator(r, autoscroll_.origin_x, autoscroll_.origin_y,
-                                           false, true, 0, dir_y, theme);
-    }
-
-    // Floating Right-Click Context Menu
+void GalleryView::draw_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     if (ctx_open_ && !ctx_rows_.empty()) {
         const bool dark_theme = (theme.bg.r < 128);
         ui_draw::fill_rounded_rect(
@@ -685,8 +711,6 @@ void GalleryView::render(SDL_Renderer* r,
                                        row.rect.y + (row.rect.h - th) / 2, max_w, 14, fg);
         }
     }
-
-    SDL_RenderSetClipRect(r, nullptr);
 }
 
 } // namespace kujira
