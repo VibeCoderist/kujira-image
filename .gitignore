@@ -27,6 +27,8 @@ Screenshot_*.png
 PUBLISH_AND_WEBSITE_PROMPT.md
 login.txt
 hey.txt
+runfulltrust.txt
+store-description.txt
 
 # Tooling & OS noise
 .cache/
