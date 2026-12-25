@@ -201,6 +201,23 @@ void test_zip_and_library_index() {
         CHECK(LibraryIndex::scan_cache_prefix(r) == "C|");
     }
 
+    // scan_for must agree with the per-mode scan primitives it dispatches to.
+    {
+        ScanRequest r;
+        r.subdir = pics_dir;
+        r.sub_depth = 2;
+        CHECK(LibraryIndex::scan_for(r).size() ==
+              LibraryIndex::scan_directory(pics_dir, SortMode::Name, false, 2).size());
+        r.folder_mode = FolderDisplayMode::Flat;
+        CHECK(LibraryIndex::scan_for(r).size() ==
+              LibraryIndex::scan_directory_flat(pics_dir, SortMode::Name, false, 2).size());
+        r.subdir.clear();
+        r.folder_mode = FolderDisplayMode::Card;
+        r.scan_roots = {ScanRoot{pics_dir, 1}};
+        CHECK(LibraryIndex::scan_for(r).size() ==
+              LibraryIndex::scan_roots(r.scan_roots, SortMode::Name).size());
+    }
+
     int img_count = 0, dir_count = 0, cbz_count = 0;
     for (const auto& item : items) {
         if (item.kind == ItemKind::Image) {
