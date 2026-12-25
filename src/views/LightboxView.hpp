@@ -159,6 +159,14 @@ public:
                 ThumbCache& thumbs);
 
 private:
+    // Event-handler domains (dispatched by LightboxView::handle_event in order).
+    bool handle_context_menu_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_info_panel_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_crop_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_scroll_touch_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_button_input(const SDL_Event& e, const Rect& viewport);
+    bool handle_key_input(const SDL_Event& e, const Rect& viewport);
+
     enum class CropHandle {
         None,
         TopLeft,

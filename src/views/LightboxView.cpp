@@ -885,6 +885,16 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
     prev_btn_rect_ = Rect{viewport.x + 16, viewport.y + (viewport.h - bh) / 2, bw, bh};
     next_btn_rect_ = Rect{viewport.x + viewport.w - bw - 16, viewport.y + (viewport.h - bh) / 2, bw, bh};
 
+    if (handle_context_menu_input(e, viewport)) return true;
+    if (handle_info_panel_input(e, viewport)) return true;
+    if (handle_crop_input(e, viewport)) return true;
+    if (handle_scroll_touch_input(e, viewport)) return true;
+    if (handle_button_input(e, viewport)) return true;
+    if (handle_key_input(e, viewport)) return true;
+    return false;
+}
+
+bool LightboxView::handle_context_menu_input(const SDL_Event& e, const Rect& viewport) {
     // Right-click context menu interaction (captures clicks & hover while open)
     if (ctx_open_) {
         if (e.type == SDL_MOUSEMOTION) {
@@ -933,7 +943,10 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
             return true;
         }
     }
+    return false;
+}
 
+bool LightboxView::handle_info_panel_input(const SDL_Event& e, const Rect& viewport) {
     // Photo Info popover "Open Folder" button click
     if (info_open_) {
         if (e.type == SDL_MOUSEMOTION) {
@@ -947,7 +960,10 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
             }
         }
     }
+    return false;
+}
 
+bool LightboxView::handle_crop_input(const SDL_Event& e, const Rect& viewport) {
     Rect img_rect = compute_image_screen_rect(viewport);
 
     if (crop_mode_) {
@@ -1015,7 +1031,10 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
             }
         }
     }
+    return false;
+}
 
+bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& viewport) {
     const int win_w = viewport.x + viewport.w;
     const int win_h = viewport.y + viewport.h;
     const bool native_touch_owns_mouse =
@@ -1100,7 +1119,10 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
         }
         return true;
     }
+    return false;
+}
 
+bool LightboxView::handle_button_input(const SDL_Event& e, const Rect& viewport) {
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         if (touch_tracker_.active_count() >= 2) return true;
         if (!viewport.contains(e.button.x, e.button.y)) return false;
@@ -1148,7 +1170,10 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
             return true;
         }
     }
+    return false;
+}
 
+bool LightboxView::handle_key_input(const SDL_Event& e, const Rect& viewport) {
     if (e.type == SDL_KEYUP) {
         if (e.key.keysym.sym == SDLK_SPACE && edit_mode_ && compare_original_) {
             compare_original_ = false;
@@ -1261,9 +1286,9 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
                 break;
         }
     }
-
     return false;
 }
+
 
 bool LightboxView::wants_hand_cursor() const noexcept {
     if (ctx_open_) return ctx_hover_ >= 0;
