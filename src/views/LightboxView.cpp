@@ -1326,6 +1326,16 @@ void LightboxView::render(SDL_Renderer* r,
         }
     }
 
+    render_image_pass(r, viewport, theme, fonts, tex, iw, ih);
+    render_edge_nav(r, viewport, theme);
+    render_info_popover(r, viewport, theme, fonts);
+    render_context_menu(r, theme, fonts);
+
+    SDL_RenderSetClipRect(r, nullptr);
+}
+
+void LightboxView::render_image_pass(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme, FontManager& fonts,
+                         SDL_Texture* tex, int iw, int ih) {
     if (tex) {
         Rect img_rect = compute_image_screen_rect(viewport);
         if (compare_original_ && full_surface_) {
@@ -1414,7 +1424,9 @@ void LightboxView::render(SDL_Renderer* r,
         fonts.draw_text(r, loading, viewport.x + (viewport.w - lw) / 2,
                         viewport.y + (viewport.h - lh) / 2, 15, theme.text_muted);
     }
+}
 
+void LightboxView::render_edge_nav(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme) {
     // Subtle edge prev/next buttons (hidden while cropping or in fullscreen slideshow auto-hide)
     if (!crop_mode_ && !chrome_hidden_) {
         const int bw = 44, bh = 72;
@@ -1450,7 +1462,9 @@ void LightboxView::render(SDL_Renderer* r,
         hover_prev_ = false;
         hover_next_ = false;
     }
+}
 
+void LightboxView::render_info_popover(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme, FontManager& fonts) {
     // Photo Info Popover (bottom-right ocean-glass card)
     if (info_open_) {
         const MediaKey* mk = current_media();
@@ -1527,7 +1541,9 @@ void LightboxView::render(SDL_Renderer* r,
         info_reveal_rect_ = Rect{};
         hover_info_reveal_ = false;
     }
+}
 
+void LightboxView::render_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Right-Click Context Menu
     if (ctx_open_ && !ctx_rows_.empty()) {
         const bool dark_theme = (theme.bg.r < 128);
@@ -1571,8 +1587,6 @@ void LightboxView::render(SDL_Renderer* r,
                                        row.rect.y + (row.rect.h - th) / 2, max_w, 14, fg);
         }
     }
-
-    SDL_RenderSetClipRect(r, nullptr);
 }
 
 } // namespace kujira

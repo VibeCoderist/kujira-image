@@ -168,6 +168,14 @@ private:
     bool handle_button_input(const SDL_Event& e, const Rect& viewport);
     bool handle_key_input(const SDL_Event& e, const Rect& viewport);
 
+    // Render-domain helpers (dispatched by LightboxView::render in draw order)
+    void render_image_pass(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme,
+                           FontManager& fonts, SDL_Texture* tex, int iw, int ih);
+    void render_edge_nav(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme);
+    void render_info_popover(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme,
+                             FontManager& fonts);
+    void render_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+
     enum class CropHandle {
         None,
         TopLeft,
