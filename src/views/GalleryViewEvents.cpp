@@ -6,6 +6,7 @@
 #include "media/ThumbCache.hpp"
 #include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MouseState.hpp"
 #include "ui/Theme.hpp"
 #include "ui/VectorIcons.hpp"
 
@@ -241,14 +242,13 @@ bool GalleryView::handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect
             if (file_manager_mode_) {
                 return true; // Fixed 64x64 compact icon size in file-manager mode
             }
-            int mx = 0, my = 0;
-            SDL_GetMouseState(&mx, &my);
+            const MouseState mouse = mouse_state();
             const double wy = reverse_zoom_ ? -raw_wy : raw_wy;
             tile_size_f_ = std::clamp(tile_size_f_ + wy * 24.0, 110.0, 400.0);
             int next_size = static_cast<int>(std::lround(tile_size_f_));
             if (next_size != tile_size_) {
                 set_tile_size(next_size, viewport.w, viewport.h,
-                              static_cast<double>(my - viewport.y));
+                              static_cast<double>(mouse.y - viewport.y));
                 if (on_tile_size_changed_) on_tile_size_changed_(tile_size_);
             }
             return true;

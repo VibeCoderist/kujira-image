@@ -5,6 +5,7 @@
 #include "index/ZipArchive.hpp"
 #include "media/ThumbCache.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MouseState.hpp"
 #include "ui/Theme.hpp"
 
 #include <SDL2/SDL_image.h>
@@ -1059,11 +1060,10 @@ bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& vie
                                   ? static_cast<double>(e.wheel.preciseY)
                                   : static_cast<double>(e.wheel.y);
         if (std::abs(raw_wy) > 1e-6) {
-            int mx = 0, my = 0;
-            SDL_GetMouseState(&mx, &my);
+            const MouseState mouse = mouse_state();
             const double wy = reverse_zoom_ ? -raw_wy : raw_wy;
             const double factor = std::pow(1.18, wy);
-            zoom_at(zoom_ * factor, mx, my, viewport);
+            zoom_at(zoom_ * factor, mouse.x, mouse.y, viewport);
         }
         return true;
     }

@@ -8,6 +8,7 @@
 #include "index/LibraryIndex.hpp"
 #include "media/Exif.hpp"
 #include "platform/Platform.hpp"
+#include "ui/MouseState.hpp"
 #include "ui/Theme.hpp"
 #include "ui/VectorIcons.hpp"
 
@@ -671,9 +672,8 @@ int App::run() {
             if (is_topbar_pinned_in_fullscreen()) {
                 fs_topbar_reveal_.clear();
             } else {
-                int mx = 0, my = 0;
-                uint32_t mbtn = SDL_GetMouseState(&mx, &my);
-                if (my <= topbar_.total_height() + 18 || (mbtn & SDL_BUTTON_LMASK) != 0) {
+                const MouseState mouse = mouse_state();
+                if (mouse.y <= topbar_.total_height() + 18 || (mouse.buttons & SDL_BUTTON_LMASK) != 0) {
                     fs_topbar_reveal_.clear();
                 } else if (fs_topbar_reveal_.tick_up(std::clamp(raw_dt, 0.0, kDtClampMax), 0.30)) {
                     fs_topbar_visible_ = false;

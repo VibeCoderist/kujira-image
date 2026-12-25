@@ -2,6 +2,7 @@
 #include "core/I18n.hpp"
 #include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MouseState.hpp"
 #include "ui/Theme.hpp"
 
 #include <algorithm>
@@ -578,12 +579,11 @@ bool StripReaderView::handle_wheel_pan_input(const SDL_Event& e, const Rect& vie
                                   : static_cast<double>(e.wheel.x);
         if (platform::is_ctrl_pressed()) {
             if (std::abs(raw_wy) > 1e-6) {
-                int mx = 0, my = 0;
-                SDL_GetMouseState(&mx, &my);
+                const MouseState mouse = mouse_state();
                 const double wy = reverse_zoom_ ? -raw_wy : raw_wy;
                 const double factor = std::pow(1.14, wy);
-                double anchor = horiz ? static_cast<double>(mx - viewport.x)
-                                      : static_cast<double>(my - viewport.y);
+                double anchor = horiz ? static_cast<double>(mouse.x - viewport.x)
+                                      : static_cast<double>(mouse.y - viewport.y);
                 set_zoom(static_cast<float>(zoom_ * factor), viewport, anchor, true);
             }
             return true;
