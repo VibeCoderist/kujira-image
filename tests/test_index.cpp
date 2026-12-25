@@ -2,6 +2,7 @@
 
 #include "test_support.hpp"
 
+#include "core/DateTime.hpp"
 #include "core/Favorites.hpp"
 #include "core/FramePacer.hpp"
 #include "core/I18n.hpp"
@@ -467,6 +468,18 @@ void test_exif_dates_and_favorites() {
         LibraryIndex::flush_exif_dates(true); // forced: shutdown persists everything
         CHECK(LibraryIndex::exif_date_cache_flush_count() == c1 + 1);
         fs::remove_all(fdir, tec);
+    }
+
+    // core/DateTime.hpp: the shared epoch→local-time primitive's guard semantics
+    // (time-zone independent: any local zone maps a valid epoch to a valid Y/M/D).
+    {
+        std::tm tm_val{};
+        CHECK(!kujira::epoch_to_local_tm(0, tm_val));
+        CHECK(!kujira::epoch_to_local_tm(-5, tm_val));
+        CHECK(kujira::epoch_to_local_tm(1717200000, tm_val)); // 2024-06-01T00:00Z
+        CHECK(tm_val.tm_year >= 70 && tm_val.tm_year <= 300); // tm_year is years-since-1900
+        CHECK(tm_val.tm_mon >= 0 && tm_val.tm_mon <= 11);
+        CHECK(tm_val.tm_mday >= 1 && tm_val.tm_mday <= 31);
     }
 
 }

@@ -1,4 +1,5 @@
 #include "views/GalleryView.hpp"
+#include "core/DateTime.hpp"
 #include "core/I18n.hpp"
 #include "core/Strings.hpp"
 #include "core/Utf8.hpp"
@@ -16,14 +17,8 @@
 
 namespace kujira {
 int32_t epoch_to_month_key(int64_t epoch) noexcept {
-    if (epoch <= 0) return -1;
-    std::time_t t = static_cast<std::time_t>(epoch);
     std::tm tm_val{};
-#ifdef _WIN32
-    if (localtime_s(&tm_val, &t) != 0) return -1;
-#else
-    if (localtime_r(&t, &tm_val) == nullptr) return -1;
-#endif
+    if (!epoch_to_local_tm(epoch, tm_val)) return -1;
     return (tm_val.tm_year + 1900) * 12 + tm_val.tm_mon;
 }
 

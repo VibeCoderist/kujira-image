@@ -1,4 +1,5 @@
 #include "media/Exif.hpp"
+#include "core/DateTime.hpp"
 #include "core/I18n.hpp"
 
 #include <algorithm>
@@ -59,16 +60,6 @@ double read_rational_value(const uint8_t* tiff, size_t tiff_len,
     uint32_t den = read_u32(tiff + off + 4, le);
     if (den == 0) return 0.0;
     return static_cast<double>(num) / static_cast<double>(den);
-}
-
-bool to_local_tm(int64_t epoch, std::tm& out) noexcept {
-    if (epoch <= 0) return false;
-    std::time_t t = static_cast<std::time_t>(epoch);
-#ifdef _WIN32
-    return localtime_s(&out, &t) == 0;
-#else
-    return localtime_r(&t, &out) != nullptr;
-#endif
 }
 
 } // namespace
@@ -255,14 +246,14 @@ ExifTransform exif_orientation_to_transform(int orientation) noexcept {
 
 std::string format_month_year(int64_t epoch) {
     std::tm tm_val{};
-    if (!to_local_tm(epoch, tm_val)) return tr("date.unknown", "Unknown Date");
+    if (!epoch_to_local_tm(epoch, tm_val)) return tr("date.unknown", "Unknown Date");
     int m = std::clamp(tm_val.tm_mon, 0, 11);
     return tr("month." + std::to_string(m)) + " " + std::to_string(tm_val.tm_year + 1900);
 }
 
 std::string format_date_human(int64_t epoch) {
     std::tm tm_val{};
-    if (!to_local_tm(epoch, tm_val)) return "Unknown";
+    if (!epoch_to_local_tm(epoch, tm_val)) return "Unknown";
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d  %02d:%02d",
                   tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
@@ -273,7 +264,7 @@ std::string format_date_human(int64_t epoch) {
 std::string format_import_subfolder(int64_t epoch, ImportNaming naming) {
     if (naming == ImportNaming::Flat) return {};
     std::tm tm_val{};
-    if (!to_local_tm(epoch, tm_val)) {
+    if (!epoch_to_local_tm(epoch, tm_val)) {
         return "Unsorted";
     }
     char buf[64];

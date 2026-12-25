@@ -1,4 +1,5 @@
 #include "views/GalleryView.hpp"
+#include "core/DateTime.hpp"
 #include "core/I18n.hpp"
 #include "core/Strings.hpp"
 #include "core/Utf8.hpp"
@@ -16,14 +17,8 @@
 
 namespace kujira {
 std::string format_short_ymd(int64_t epoch) {
-    if (epoch <= 0) return {};
-    std::time_t t = static_cast<std::time_t>(epoch);
     std::tm tm_val{};
-#ifdef _WIN32
-    if (localtime_s(&tm_val, &t) != 0) return {};
-#else
-    if (localtime_r(&t, &tm_val) == nullptr) return {};
-#endif
+    if (!epoch_to_local_tm(epoch, tm_val)) return {};
     char buf[32]{};
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d",
                   tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday);
