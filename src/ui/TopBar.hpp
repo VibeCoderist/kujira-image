@@ -205,6 +205,16 @@ public:
     bool wants_hand_cursor() const noexcept;
     void render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
 
+    // Render-domain helpers (dispatched by TopBar::render in draw order)
+    void draw_main_bar(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+    void draw_import_progress(SDL_Renderer* r, const ThemePalette& theme);
+    void draw_filter_bar(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+    void draw_edit_bar(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+    void draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+    void draw_edit_more_popover(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+    void draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+    void draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts);
+
 private:
     struct DropdownRow {
         Rect row_rect;

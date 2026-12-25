@@ -13,6 +13,17 @@
 namespace kujira {
 
 void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
+    draw_main_bar(r, theme, fonts);
+    draw_import_progress(r, theme);
+    draw_filter_bar(r, theme, fonts);
+    draw_edit_bar(r, theme, fonts);
+    draw_root_dropdown(r, theme, fonts);
+    draw_edit_more_popover(r, theme, fonts);
+    draw_import_opts_popover(r, theme, fonts);
+    draw_hamburger_menu(r, theme, fonts);
+}
+
+void TopBar::draw_main_bar(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Main bar background
     ui_draw::fill_rect(r, Rect{0, 0, window_w_, kMainHeight}, theme.topbar_bg);
     ui_draw::fill_rect(r, Rect{0, kMainHeight - 1, window_w_, 1}, theme.topbar_border);
@@ -84,7 +95,9 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     btn_win_min_.render(r, theme, fonts);
     btn_win_max_.render(r, theme, fonts);
     btn_win_close_.render(r, theme, fonts);
+}
 
+void TopBar::draw_import_progress(SDL_Renderer* r, const ThemePalette& theme) {
     // Thick, clearly visible progress bar along bottom of top bar (import copy or live streaming scan)
     if (mode_ == TopBarMode::Import && importing_ && import_prog_total_ > 0) {
         const int bar_h = 8;
@@ -110,7 +123,9 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
             ui_draw::fill_rect(r, Rect{x0, bar_y, x1 - x0, 2}, theme.accent_hover);
         }
     }
+}
 
+void TopBar::draw_filter_bar(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Inline Search / Filter sub-bar (shown on Ctrl+F or Menu -> Search)
     if ((mode_ == TopBarMode::GalleryRoot || mode_ == TopBarMode::GallerySubdir ||
          mode_ == TopBarMode::GallerySelect) &&
@@ -148,7 +163,9 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
         fonts.draw_text(r, cnt, count_x,
                         filter_box_rect_.y + (filter_box_rect_.h - ch) / 2, 13, theme.text_muted);
     }
+}
 
+void TopBar::draw_edit_bar(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Edit sub-bar
     if (mode_ == TopBarMode::Lightbox && edit_open_) {
         ui_draw::fill_rect(r, Rect{0, kMainHeight, window_w_, kEditStripHeight}, theme.topbar_bg);
@@ -166,7 +183,9 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
         btn_compare_.render(r, theme, fonts);
         btn_save_copy_.render(r, theme, fonts);
     }
+}
 
+void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Popover 1: Root Switcher Dropdown
     if (dropdown_open_) {
         ui_draw::fill_rounded_rect(
@@ -301,7 +320,9 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
                                        root_ctx_item_rect_.w - 16, 13, lcol);
         }
     }
+}
 
+void TopBar::draw_edit_more_popover(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Popover 2: PhotoEngine "More v" Advanced Editing Dropdown
     if (edit_more_open_) {
         ui_draw::fill_rounded_rect(
@@ -324,7 +345,9 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
         btn_redo_.render(r, theme, fonts);
         btn_reset_edit_.render(r, theme, fonts);
     }
+}
 
+void TopBar::draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Popover 3: Import Options Dropdown
     if (import_opts_open_) {
         ui_draw::fill_rounded_rect(
@@ -395,7 +418,9 @@ void TopBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
                                        import_opts_rect_.w - 28, 12, theme.text_muted);
         }
     }
+}
 
+void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Popover 4: Hamburger Menu
     if (menu_open_) {
         ui_draw::fill_rounded_rect(
