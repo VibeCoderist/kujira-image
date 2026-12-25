@@ -45,7 +45,7 @@ Harmless API sugar; only worth touching if C1 changes the call sites anyway. **N
 
 ## B. Structural splits (mechanical, zero behavior change)
 
-### B1 — Split `App::wire_callbacks()` (~850 lines, `App.cpp:355–1205`) (M, trivial risk)
+### B1 — Split `App::wire_callbacks()` (~850 lines, `App.cpp:355–1205`) (M, trivial risk) ✅ done `7a511d2`
 One function assembles a `TopBarCallbacks` struct of ~60 lambdas. Most are already perfect
 one-line delegates (`cb.on_back = [this]{ navigate_back(); };`), but three are heavy inline bodies:
 `on_remove_root` (:371, ~17 lines), `on_pin_temp_root` (:388, ~54), `on_add_folder` (:467, ~51),
@@ -57,7 +57,7 @@ one-line delegates (`cb.on_back = [this]{ navigate_back(); };`), but three are h
   `wire_import_callbacks(cb)` / `wire_lightbox_callbacks(cb)` / `wire_reader_callbacks(cb)`.
 **Done when:** `wire_callbacks()` is ≤ ~120 lines and every lambda is a one-liner.
 
-### B2 — Decompose the giant event handlers (M each, trivial risk) — the biggest recurring shape
+### B2 — Decompose the giant event handlers (M each, trivial risk) — the biggest recurring shape ✅ done `c93e61a` `c8e99b5` `46ba694` `839c055`
 After the TopBar split, the same "one 300–600-line `handle_event`" pattern remains in four places:
 
 | Handler | Span | ≈ lines |
@@ -156,12 +156,16 @@ is genuinely hard to read afterwards.
 | # | Item | Size | Risk | Why here |
 |---|------|------|------|-----------|
 | 1 | A1 + A2 (+ D1) ✅ | S | trivial | pure dedup/hygiene, no math |
-| 2 | B1 | M | trivial | kills the last 800-line function in App |
-| 3 | B2 (GalleryView → Lightbox → StripReader → App) | 4×M | trivial | biggest navigability win; TopBar recipe reused |
+| 2 | B1 ✅ | M | trivial | kills the last 800-line function in App |
+| 3 | B2 (GalleryView → Lightbox → StripReader → App) ✅ | 4×M | trivial | biggest navigability win; TopBar recipe reused |
 | 4 | C3 + C4 | S–M | low | make the phase-2/3.4 invariants self-contained |
 | 5 | C1 | M | low | one source of truth for scan modes |
 | 6 | C2 | M | medium | half the mirrored StripReader math; test-first |
 | 7 | B3 / D2 | optional | — | only if growth demands it |
+
+**Post-B2 state:** every public event handler ≤ ~50 lines of dispatch; the largest remaining
+functions are `GalleryView::render` (658), `App::run` (537) and `App::collect_async_results` (214) —
+rendering decomposition, if ever wanted, would follow the same domain-split recipe.
 
 **Done when (batch 1–3):** every file ≤ ~1,600 lines, every public event handler ≤ ~60 lines,
 no per-file string helpers, and `git log` shows one behavior-preserving commit per item with the
