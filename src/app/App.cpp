@@ -25,6 +25,17 @@ namespace kujira {
 
 namespace fs = std::filesystem;
 
+namespace {
+// Idle event-wait pacing ladder (milliseconds) for App::run's SDL_WaitEventTimeout:
+// hot decode/settle work wakes every 10 ms, IO-bound idle every 50 ms, fully idle every 250 ms.
+constexpr int kIdleWaitHotMs = 10;
+constexpr int kIdleWaitIoMs = 50;
+constexpr int kIdleWaitIdleMs = 250;
+
+// Fullscreen slideshow chrome auto-hide: fade TopBar & cursor after this idle time.
+constexpr double kSlideshowChromeHideSec = 2.5;
+} // namespace
+
 App::~App() {
     shutdown();
 }
@@ -501,7 +512,8 @@ int App::run() {
         bool have_first_event = false;
         if (!needs_redraw && !animating && !thumbs_ready) {
             throttle_pace_active = false;
-            int wait_ms = (thumbs_busy || gallery_settling) ? 10 : (waiting_io ? 50 : 250);
+            int wait_ms = (thumbs_busy || gallery_settling) ? kIdleWaitHotMs
+                                         : (waiting_io ? kIdleWaitIoMs : kIdleWaitIdleMs);
             if (SDL_WaitEventTimeout(&first_event, wait_ms) == 1) {
                 have_first_event = true;
                 needs_redraw = true;
@@ -638,7 +650,7 @@ int App::run() {
             (view_state_ == ViewState::Lightbox && lightbox_.slideshow_active() && is_fullscreen_);
         if (in_fs_slideshow && !topbar_.dropdown_open()) {
             slideshow_idle_sec_ += std::clamp(raw_dt, 0.0, kDtClampMax);
-            if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= 2.5) {
+            if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= kSlideshowChromeHideSec) {
                 slideshow_chrome_hidden_ = true;
                 set_cursor_visible(false);
                 needs_redraw = true;
@@ -846,16 +858,22 @@ int App::run() {
         }
 
         if (toast_.remaining > 0.0 && !toast_text_.empty()) {
+            // Toast pill chrome: total text padding, bottom margin and label insets.
+            constexpr int kToastPadX = 28;          // horizontal padding around the label
+            constexpr int kToastPadY = 14;          // vertical padding around the label
+            constexpr int kToastBottomMargin = 22;  // gap between pill and window bottom
+            constexpr int kToastTextInsetX = 14;
+            constexpr int kToastTextInsetY = 7;
             int tw = 0, th = 0;
             fonts_.measure(toast_text_, 14, tw, th);
-            int pw = tw + 28;
-            int ph = th + 14;
-            Rect pill{(win_w - pw) / 2, win_h - ph - 22, pw, ph};
+            int pw = tw + kToastPadX;
+            int ph = th + kToastPadY;
+            Rect pill{(win_w - pw) / 2, win_h - ph - kToastBottomMargin, pw, ph};
             uint8_t alpha = static_cast<uint8_t>(std::clamp(toast_.remaining * 1.5, 0.0, 1.0) * 230.0);
             ui_draw::fill_rounded_rect(renderer_, pill, 9, theme.badge_bg.with_alpha(alpha));
             ui_draw::draw_rounded_rect(renderer_, pill, 9, theme.accent.with_alpha(alpha));
-            fonts_.draw_text(renderer_, toast_text_, pill.x + 14, pill.y + 7, 14,
-                             theme.badge_text.with_alpha(alpha));
+            fonts_.draw_text(renderer_, toast_text_, pill.x + kToastTextInsetX,
+                             pill.y + kToastTextInsetY, 14, theme.badge_text.with_alpha(alpha));
         }
 
         frame_stats_hud_.render(renderer_, theme, fonts_, win_w, win_h);
