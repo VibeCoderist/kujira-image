@@ -567,7 +567,7 @@ int App::run() {
             frame_stats_hud_.note_drop();
         }
         prev_raw_dt = raw_dt;
-        app_time_sec_ += std::clamp(raw_dt, 0.0, 0.5);
+        app_time_sec_ += std::clamp(raw_dt, 0.0, kDtClampMax);
 
         int win_w = 0, win_h = 0;
         SDL_GetWindowSize(window_, &win_w, &win_h);
@@ -633,7 +633,7 @@ int App::run() {
         const bool in_fs_slideshow =
             (view_state_ == ViewState::Lightbox && lightbox_.slideshow_active() && is_fullscreen_);
         if (in_fs_slideshow && !topbar_.dropdown_open()) {
-            slideshow_idle_sec_ += std::clamp(raw_dt, 0.0, 0.5);
+            slideshow_idle_sec_ += std::clamp(raw_dt, 0.0, kDtClampMax);
             if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= 2.5) {
                 slideshow_chrome_hidden_ = true;
                 set_cursor_visible(false);
@@ -659,7 +659,7 @@ int App::run() {
                 uint32_t mbtn = SDL_GetMouseState(&mx, &my);
                 if (my <= topbar_.total_height() + 18 || (mbtn & SDL_BUTTON_LMASK) != 0) {
                     fs_topbar_reveal_.clear();
-                } else if (fs_topbar_reveal_.tick_up(std::clamp(raw_dt, 0.0, 0.5), 0.30)) {
+                } else if (fs_topbar_reveal_.tick_up(std::clamp(raw_dt, 0.0, kDtClampMax), 0.30)) {
                     fs_topbar_visible_ = false;
                     topbar_.clear_hover();
                     needs_redraw = true;
@@ -668,11 +668,11 @@ int App::run() {
         }
 
         // Flush debounced slider/zoom settings writes after brief idle
-        flush_settings_if_due(std::clamp(raw_dt, 0.0, 0.5), false);
+        flush_settings_if_due(std::clamp(raw_dt, 0.0, kDtClampMax), false);
 
         if (toast_.remaining > 0.0) {
             const double prev_toast = toast_.remaining;
-            toast_.tick_down(std::clamp(raw_dt, 0.0, 0.5));
+            toast_.tick_down(std::clamp(raw_dt, 0.0, kDtClampMax));
             // Only force redraws while fading out (<= 0.75s) or on final disappearance
             if (toast_.remaining <= 0.75 || prev_toast <= 0.75) {
                 needs_redraw = true;
@@ -681,7 +681,7 @@ int App::run() {
 
         // Skip rendering completely when idle — keeps idle CPU at ~0%!
         if (!needs_redraw) {
-            timing_.pacer.on_idle(std::clamp(raw_dt, 0.0, 0.5));
+            timing_.pacer.on_idle(std::clamp(raw_dt, 0.0, kDtClampMax));
             was_animating = false;
             pace_active = false;
             throttle_pace_active = false;
@@ -971,7 +971,7 @@ double App::display_target_dt() const {
 
 void App::collect_async_results(double raw_dt, bool& needs_redraw) {
         // Poll connected cameras / SD cards periodically (non-blocking)
-        if (poll_devices_if_due(std::clamp(raw_dt, 0.001, 0.5))) {
+        if (poll_devices_if_due(std::clamp(raw_dt, kDtClampMin, kDtClampMax))) {
             needs_redraw = true;
         }
 
@@ -1022,7 +1022,7 @@ void App::collect_async_results(double raw_dt, bool& needs_redraw) {
         if (view_state_ == ViewState::Import && import_source_is_device_ &&
             gallery_.items().empty() && !active_scan_ && !import_active() &&
             !import_source_dir_.empty()) {
-            if (import_recheck_.tick_up(std::clamp(raw_dt, 0.001, 0.5), 2.0)) {
+            if (import_recheck_.tick_up(std::clamp(raw_dt, kDtClampMin, kDtClampMax), 2.0)) {
                 std::error_code ec;
                 auto it = fs::directory_iterator(
                     import_source_dir_, fs::directory_options::skip_permission_denied, ec);

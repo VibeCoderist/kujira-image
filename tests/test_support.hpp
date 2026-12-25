@@ -5,6 +5,7 @@
 
 #include "miniz.h"
 #include "ui/FontManager.hpp"
+#include "ui/Theme.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -27,6 +28,19 @@ namespace fs = std::filesystem;
             ++kujira_test::g_failures;                                                       \
         }                                                                                   \
     } while (0)
+
+// Run one test group and report it. The [PASS] line is printed unconditionally
+// (matching the historical per-group printf); CHECK counts failures independently.
+inline void run_group(const char* name, void (*fn)()) {
+    fn();
+    std::printf("[PASS] %s\n", name);
+}
+
+// The suite's pump idiom: run `frames` iterations of `step` (view update/render loops).
+template <typename Fn>
+void pump(int frames, Fn&& step) {
+    for (int i = 0; i < frames; ++i) step(i);
+}
 
 namespace fixtures {
 
@@ -60,6 +74,11 @@ struct TestFonts {
         ready = fonts.init(font_path);
     }
 };
+
+// The dark palette used by nearly every render test — named once, here.
+inline const kujira::ThemePalette& dark_palette() {
+    return kujira::theme_palette(kujira::ThemeMode::DarkOcean);
+}
 
 } // namespace fixtures
 

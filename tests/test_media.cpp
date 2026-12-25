@@ -229,7 +229,6 @@ void test_exif_and_image_ops() {
     Rect fit = ui_draw::fit_aspect(1920, 1080, Rect{0, 0, 200, 200});
     CHECK(fit.w == 200 && fit.h == 113 && fit.x == 0 && fit.y > 40);
 
-    std::printf("[PASS] test_exif_and_image_ops\n");
 }
 
 
@@ -283,7 +282,6 @@ void test_thumb_cache_and_lru() {
     }
 
     fs::remove_all(cache_dir, ec);
-    std::printf("[PASS] test_thumb_cache_and_lru\n");
 }
 
 
@@ -355,7 +353,6 @@ void test_photo_engine_library() {
     CHECK(hist.can_redo());
     CHECK(hist.redo() == p2);
 
-    std::printf("[PASS] test_photo_engine_library\n");
 }
 
 
@@ -444,7 +441,6 @@ void test_exif_overflow_and_atomic_saves() {
     CHECK(ev.get_page("book_5") == 9);
 
     fs::remove_all(tmp_dir, ec);
-    std::printf("[PASS] test_exif_overflow_and_atomic_saves\n");
 }
 
 
@@ -507,7 +503,6 @@ void test_video_listing_and_import() {
     }
 
     fs::remove_all(tmp_root, ec);
-    std::printf("[PASS] test_video_listing_and_import\n");
 }
 
 
@@ -649,9 +644,8 @@ void test_scale_2500_images_and_whale_loader() {
     fixtures::RenderContext rc("whale_test", 320, 240);
     CHECK(rc.valid());
     SDL_Renderer* ren = rc.renderer;
-    const auto& theme = theme_palette(ThemeMode::DarkOcean);
+    const auto& theme = fixtures::dark_palette();
     vector_icons::draw_swimming_whale(ren, 160, 120, 1.25, theme.accent, theme.text_muted);
 
-    std::printf("[PASS] test_scale_2500_images_and_whale_loader (%.1f ms)\n", ms);
 }
 

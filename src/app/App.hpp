@@ -250,6 +250,10 @@ private:
     // the Favorites view, 0..N-1 = saved roots by index, N.. = temp_roots_ entries.
     static constexpr int kRootAllSaved = -1;
     static constexpr int kRootFavorites = -3;
+
+    // Frame-delta clamp bounds used across the frame loop and async-result pump.
+    static constexpr double kDtClampMax = 0.5;    // ceiling: one long hitch never fast-forwards
+    static constexpr double kDtClampMin = 0.001;  // floor: countdown/recheck accumulators always step
     int active_root_index_ = kRootAllSaved;
 
     SDL_Window* window_ = nullptr;

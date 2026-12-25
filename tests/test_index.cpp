@@ -67,7 +67,6 @@ void test_natural_sort() {
     CHECK(!is_supported_image_name("readme.txt"));
     CHECK(is_supported_archive_extension(fs::path("184.cbz")));
     CHECK(is_supported_archive_extension(fs::path("manga.ZIP")));
-    std::printf("[PASS] test_natural_sort\n");
 }
 
 
@@ -140,7 +139,6 @@ void test_settings_roundtrip() {
     CHECK(loaded.active_root_index == -1);
 
     fs::remove(tmp, ec);
-    std::printf("[PASS] test_settings_roundtrip\n");
 }
 
 
@@ -381,7 +379,6 @@ void test_zip_and_library_index() {
     fs::remove_all(ucount_dir, ec);
     fs::remove_all(zedge_dir, ec);
 
-    std::printf("[PASS] test_zip_and_library_index\n");
 }
 
 void test_exif_dates_and_favorites() {
@@ -472,7 +469,6 @@ void test_exif_dates_and_favorites() {
         fs::remove_all(fdir, tec);
     }
 
-    std::printf("[PASS] test_exif_dates_and_favorites\n");
 }
 
 
@@ -585,7 +581,6 @@ void test_camera_importer() {
     }
 
     fs::remove_all(base, ec);
-    std::printf("[PASS] test_camera_importer\n");
 }
 
 
@@ -729,7 +724,6 @@ void test_utf8_and_cache_prune() {
     }
 
     fs::remove_all(tmp_thumbs, ec);
-    std::printf("[PASS] test_utf8_and_cache_prune\n");
 }
 
 
@@ -801,7 +795,6 @@ void test_expanded_date_interleaving() {
     }
 
     fs::remove_all(tmp_root, ec);
-    std::printf("[PASS] test_expanded_date_interleaving\n");
 }
 
 
@@ -887,7 +880,6 @@ void test_flat_folder_scan() {
     CHECK(legacy_s.folder_mode == FolderDisplayMode::Line);
 
     fs::remove_all(tmp_root, ec);
-    std::printf("[PASS] test_flat_folder_scan\n");
 }
 
 
@@ -937,7 +929,6 @@ void test_sort_reverse_and_semver() {
     CHECK(gv.selected_count() == 3);
 
     fs::remove_all(tmp, ec);
-    std::printf("[PASS] test_sort_reverse_and_semver\n");
 }
 
 
@@ -1055,6 +1046,5 @@ void test_adaptive_frame_pacer() {
         CHECK(up.reached(2.5));
     }
 
-    std::printf("[PASS] test_adaptive_frame_pacer\n");
 }
 

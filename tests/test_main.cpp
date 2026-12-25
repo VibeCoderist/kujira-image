@@ -44,6 +44,41 @@ void test_delete_restore_thumb_and_lightbox_sync();
 void test_strip_resize_and_root_dropdown_ctx();
 void test_file_manager_mode_and_marquee_select();
 
+namespace {
+
+struct TestGroup {
+    const char* name;
+    void (*fn)();
+};
+
+// Single source of truth for group names and run order: run_group() prints the
+// [PASS] line, so no group file carries its own print.
+const TestGroup k_groups[] = {
+    {"test_natural_sort", test_natural_sort},
+    {"test_settings_roundtrip", test_settings_roundtrip},
+    {"test_zip_and_library_index", test_zip_and_library_index},
+    {"test_exif_and_image_ops", test_exif_and_image_ops},
+    {"test_thumb_cache_and_lru", test_thumb_cache_and_lru},
+    {"test_strip_reader_anchored_zoom", test_strip_reader_anchored_zoom},
+    {"test_exif_dates_and_favorites", test_exif_dates_and_favorites},
+    {"test_photo_engine_library", test_photo_engine_library},
+    {"test_camera_importer", test_camera_importer},
+    {"test_scale_2500_images_and_whale_loader", test_scale_2500_images_and_whale_loader},
+    {"test_i18n_and_foldable_sections", test_i18n_and_foldable_sections},
+    {"test_utf8_and_cache_prune", test_utf8_and_cache_prune},
+    {"test_exif_overflow_and_atomic_saves", test_exif_overflow_and_atomic_saves},
+    {"test_expanded_date_interleaving", test_expanded_date_interleaving},
+    {"test_delete_restore_thumb_and_lightbox_sync", test_delete_restore_thumb_and_lightbox_sync},
+    {"test_video_listing_and_import", test_video_listing_and_import},
+    {"test_flat_folder_scan", test_flat_folder_scan},
+    {"test_sort_reverse_and_semver", test_sort_reverse_and_semver},
+    {"test_adaptive_frame_pacer", test_adaptive_frame_pacer},
+    {"test_strip_resize_and_root_dropdown_ctx", test_strip_resize_and_root_dropdown_ctx},
+    {"test_file_manager_mode_and_marquee_select", test_file_manager_mode_and_marquee_select},
+};
+
+} // namespace
+
 int main(int /*argc*/, char* /*argv*/[]) {
     if (SDL_Init(SDL_INIT_VIDEO) < 0) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -52,27 +87,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
     IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG | IMG_INIT_WEBP);
     TTF_Init();
 
-    test_natural_sort();
-    test_settings_roundtrip();
-    test_zip_and_library_index();
-    test_exif_and_image_ops();
-    test_thumb_cache_and_lru();
-    test_strip_reader_anchored_zoom();
-    test_exif_dates_and_favorites();
-    test_photo_engine_library();
-    test_camera_importer();
-    test_scale_2500_images_and_whale_loader();
-    test_i18n_and_foldable_sections();
-    test_utf8_and_cache_prune();
-    test_exif_overflow_and_atomic_saves();
-    test_expanded_date_interleaving();
-    test_delete_restore_thumb_and_lightbox_sync();
-    test_video_listing_and_import();
-    test_flat_folder_scan();
-    test_sort_reverse_and_semver();
-    test_adaptive_frame_pacer();
-    test_strip_resize_and_root_dropdown_ctx();
-    test_file_manager_mode_and_marquee_select();
+    for (const auto& group : k_groups) run_group(group.name, group.fn);
 
     fixtures::cleanup();
 

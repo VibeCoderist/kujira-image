@@ -71,19 +71,19 @@ void test_strip_reader_anchored_zoom() {
         for (int i = 0; i < 14; ++i) {
             view.handle_event(kd, vp);
         }
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         int page_before = view.current_page_one_based();
         CHECK(page_before >= 5);
 
         // Zoom in sharply (1.0 -> 2.0) and verify we stay on the same page!
         view.set_zoom(2.0f, vp, vp.h * 0.35, false);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         int page_after_in = view.current_page_one_based();
         CHECK(page_after_in == page_before);
 
         // Zoom out sharply (2.0 -> 0.55) and verify we STILL stay on the same page!
         view.set_zoom(0.55f, vp, vp.h * 0.35, false);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         int page_after_out = view.current_page_one_based();
         CHECK(page_after_out == page_before);
 
@@ -92,20 +92,20 @@ void test_strip_reader_anchored_zoom() {
         CHECK(view.page_margin() == 24);
         view.set_direction(StripDirection::Horizontal);
         CHECK(view.direction() == StripDirection::Horizontal);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         int page_horiz = view.current_page_one_based();
         CHECK(page_horiz == page_before);
 
         // Anchored zoom in Horizontal mode preserves current page
         view.set_zoom(1.5f, vp, vp.w * 0.5, false);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         CHECK(view.current_page_one_based() == page_horiz);
 
         // Right-to-Left (Manga) horizontal mode + jump_to_page
         view.set_direction(StripDirection::HorizontalRTL);
         CHECK(view.direction() == StripDirection::HorizontalRTL);
         view.jump_to_page(10);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         CHECK(view.current_page_one_based() == 11);
 
         // Reverse scroll direction flips mouse-wheel movement in StripReaderView (Vertical + Horizontal)
@@ -116,21 +116,21 @@ void test_strip_reader_anchored_zoom() {
         view.set_direction(StripDirection::Vertical);
         auto wheel_from_page = [&](int page, bool reverse) {
             view.jump_to_page(page);
-            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            view.render(ren, vp, fixtures::dark_palette(), fm);
             SDL_Event wh{};
             wh.type = SDL_MOUSEWHEEL;
             wh.wheel.y = -8; // normal wheel down -> advances pages
             view.set_scroll_options(reverse, false);
-            for (int i = 0; i < 12; ++i) {
+            pump(12, [&](int) {
                 view.handle_event(wh, vp);
                 view.update(0.05, vp, ren);
-            }
+            });
             for (int i = 0; i < 20; ++i) view.update(0.05, vp, ren);
-            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            view.render(ren, vp, fixtures::dark_palette(), fm);
             return view.current_page_one_based();
         };
         view.jump_to_page(6);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         const int p_base = view.current_page_one_based();
         const int p_down = wheel_from_page(6, false);
         const int p_up = wheel_from_page(6, true);
@@ -142,12 +142,12 @@ void test_strip_reader_anchored_zoom() {
         ke.type = SDL_KEYDOWN;
         ke.key.keysym.sym = SDLK_END;
         view.handle_event(ke, vp);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         CHECK(view.current_page_one_based() >= 17);
 
         ke.key.keysym.sym = SDLK_HOME;
         view.handle_event(ke, vp);
-        view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+        view.render(ren, vp, fixtures::dark_palette(), fm);
         CHECK(view.current_page_one_based() == 1);
 
         // Light- ('-') darkens (higher dimmer alpha), Light+ ('+') brightens (lower dimmer alpha)
@@ -171,34 +171,34 @@ void test_strip_reader_anchored_zoom() {
             CHECK(!view.has_pending_pages());
             CHECK(view.queued_count() == 0);
 
-            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            view.render(ren, vp, fixtures::dark_palette(), fm);
             CHECK(view.queued_count() > 0);
             CHECK(view.queued_count() <= 16); // load window spans first_vis-3 .. last_vis+5
 
-            for (int i = 0; i < 60; ++i) {
+            pump(60, [&](int) {
                 view.update(0.05, vp, ren);
-                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
-            }
+                view.render(ren, vp, fixtures::dark_palette(), fm);
+            });
             // Bounded top-up: worker decode throughput varies with machine load; the
             // invariant is "textures eventually arrive", not "arrive within 60 frames".
             for (int i = 0; i < 600 && view.live_texture_count() == 0; ++i) {
                 view.update(0.05, vp, ren);
-                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+                view.render(ren, vp, fixtures::dark_palette(), fm);
             }
             CHECK(view.queued_count() <= 16);
             CHECK(view.live_texture_count() > 0);
             CHECK(view.live_texture_count() <= 660); // <= 1 upload per frame
 
             view.jump_to_page(500);
-            view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            view.render(ren, vp, fixtures::dark_palette(), fm);
             CHECK(view.queued_count() <= 16);
-            for (int i = 0; i < 250; ++i) {
+            pump(250, [&](int) {
                 view.update(0.05, vp, ren);
-                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
-            }
+                view.render(ren, vp, fixtures::dark_palette(), fm);
+            });
             for (int i = 0; i < 600 && view.has_pending_pages(); ++i) {
                 view.update(0.05, vp, ren);
-                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+                view.render(ren, vp, fixtures::dark_palette(), fm);
             }
             CHECK(view.queued_count() <= 16);
             CHECK(!view.has_pending_pages()); // window fully decoded after settling
@@ -225,7 +225,6 @@ void test_strip_reader_anchored_zoom() {
         fs::remove(prog_file, ec);
     }
 
-    std::printf("[PASS] test_strip_reader_anchored_zoom\n");
 }
 
 
@@ -327,7 +326,6 @@ void test_i18n_and_foldable_sections() {
     gv.toggle_section_collapsed(first_hdr);
     CHECK(!gv.is_section_collapsed(first_hdr));
 
-    std::printf("[PASS] test_i18n_and_foldable_sections\n");
 }
 
 
@@ -453,7 +451,6 @@ void test_delete_restore_thumb_and_lightbox_sync() {
     }
 
     fs::remove_all(tmp_root, ec);
-    std::printf("[PASS] test_delete_restore_thumb_and_lightbox_sync\n");
 }
 
 
@@ -469,7 +466,7 @@ void test_strip_resize_and_root_dropdown_ctx() {
     {
         fixtures::TestFonts tf;
         FontManager& fm = tf.fonts;
-        const auto& theme = theme_palette(ThemeMode::DarkOcean);
+        const auto& theme = fixtures::dark_palette();
 
         // 1. Horizontal strip reader stays anchored on the exact same page across
         //    windowed -> fullscreen -> windowed resize (both LTR and Manga RTL)
@@ -610,7 +607,6 @@ void test_strip_resize_and_root_dropdown_ctx() {
         fs::remove(depth_ini, ec);
     }
 
-    std::printf("[PASS] test_strip_resize_and_root_dropdown_ctx\n");
 }
 
 
@@ -746,6 +742,5 @@ void test_file_manager_mode_and_marquee_select() {
         }
     }
 
-    std::printf("[PASS] test_file_manager_mode_and_marquee_select\n");
 }
 
