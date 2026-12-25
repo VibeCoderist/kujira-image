@@ -77,6 +77,84 @@ private:
     };
 
     void wire_callbacks();
+
+    // Callback wiring, split by area; every lambda is a thin one-line delegate.
+    void wire_root_callbacks(TopBarCallbacks& cb);
+    void wire_gallery_callbacks(TopBarCallbacks& cb);
+    void wire_import_callbacks(TopBarCallbacks& cb);
+    void wire_lightbox_callbacks(TopBarCallbacks& cb);
+    void wire_reader_callbacks(TopBarCallbacks& cb);
+    void wire_view_callbacks();
+
+    // Root management
+    void select_root(int root_idx);
+    void remove_root(int root_idx);
+    void pin_temp_root(int root_idx);
+    void set_root_scan_depth(int root_idx, int depth);
+    void add_folder_via_picker();
+
+    // Gallery chrome actions
+    void toggle_sort_mode();
+    void toggle_sort_direction();
+    void cycle_folder_display_mode();
+    void select_language(const std::string& code);
+    void set_gallery_thumb_size(int px);
+    void toggle_theme();
+    void toggle_frameless_tiles();
+    void toggle_remember_light_level();
+    void open_strip_reader_from_button();
+    void clear_gallery_filter();
+    void set_gallery_filter_kind(GalleryFilterKind kind);
+    void register_default_app();
+
+    // Import session actions
+    void open_device_import(const platform::MediaDevice& dev);
+    void open_folder_import();
+    void choose_import_destination();
+    void toggle_import_subfolders();
+    void set_import_naming(ImportNaming naming);
+
+    // Lightbox & everyday actions
+    void toggle_favorite_current();
+    void toggle_slideshow();
+    void cycle_slideshow_speed();
+    void copy_current_image();
+    void print_current_image();
+    void save_email_copy_of_current();
+    void set_current_as_wallpaper();
+    void reveal_current_in_folder();
+    void toggle_edit_mode();
+    void apply_auto_enhance();
+    void undo_edit();
+    void redo_edit();
+    void toggle_compare_original();
+    void toggle_crop_mode();
+    void cycle_crop_aspect();
+    void reset_edits();
+    void save_edited_copy();
+
+    // Reader & window actions
+    void set_reader_zoom(float z);
+    void adjust_reader_dimmer(int delta);
+    void toggle_reader_direction();
+    void toggle_manga_rtl();
+    void toggle_reverse_scroll();
+    void toggle_reverse_zoom();
+    void cycle_touch_momentum();
+    void cycle_reader_margin();
+    void minimize_window();
+
+    // Actions originated by the views (gallery / reader / lightbox callbacks)
+    void gallery_tile_size_changed(int px);
+    void gallery_toggle_favorite(size_t index, const GalleryItem& item);
+    void gallery_quick_select(size_t index, bool shift_range);
+    void ensure_gallery_select_mode();
+    void handle_gallery_context_action(size_t index, const GalleryItem& item,
+                                       GalleryContextAction act);
+    void reader_zoom_changed(float z);
+    void reader_dimmer_changed(int alpha);
+    void sync_lightbox_topbar();
+    void handle_lightbox_context_action(LightboxContextAction act);
     void reload_gallery(bool reset_scroll, double restore_scroll_y = -1.0);
     void invalidate_scan_cache();
     void queue_background_thumbnails();
