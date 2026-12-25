@@ -83,4 +83,26 @@ in the commit.
 
 ## Execution
 
-_(appended as batches land)_
+| Step | Commit | Content | Guard result |
+|---|---|---|---|
+| 0 | `be36913` | `render_checksum` gallery context-menu scene (scene 4; 19 scenes total) | deterministic; baseline `/tmp/rc_base.txt` captured |
+| 1 | `3e09f7b` | 7 palette slots (`danger_fg`, `danger_hover`, `danger_row_bg`, `danger_row_text`, `danger_row_text_hover`, `remove_hover`, `selection_fill`); LightboxView / GalleryViewRender / TopBarRender rewired; all 3 `dark_theme` derivations deleted | **19/19 checksums identical**; 0 warnings; 23/23 tests; smoke 124 |
+| 2 | `809358a` | Named constants: Button danger/active, FrameStatsHud text + throttled amber, GalleryView heart | **19/19 identical**; 0 warnings; 23/23; smoke 124 |
+| 3 | (this commit) | Docs: `ARCHITECTURE.md` theme + render_checksum lines; this table | — |
+
+### Lessons
+
+- **The semantic boolean dissolved.** The instinct was to add `ThemePalette::is_dark()` to replace
+  `theme.bg.r < 128`; once every consumer read a precomputed palette value, no consumer of the
+  boolean remained, so no field was needed. Precompute the values and the conditional disappears.
+- **Palette-vs-constant rule** (applied consistently): theme-dependent → `ThemePalette` slot defined
+  once per palette in `Theme.cpp`; theme-independent → file-scope `constexpr` at the single use site.
+  The danger family went to the palette even where both palettes share today's values, because that
+  is the family most likely to diverge later.
+- **One documented pixel change**: `TopBarRender.cpp:313` root-label hover unified from
+  `Color{240,110,110,255}` to the shared `remove_hover` `Color{235,100,100,255}` (5-unit shift). No
+  tool scene exercises that hover state, so no hash moved; recorded here deliberately.
+- **`selection_fill` bought two things**: the theme ternary *and* the per-selected-card
+  `accent.with_alpha(...)` recomputation — the precomputed palette Color is both correct and cheaper.
+- Guard coverage note: hover-only states (remove-X hover, danger-row hover fill) are not exercised by
+  any checksum scene; they were verified by value-identity of the slot assignments and by the tests.

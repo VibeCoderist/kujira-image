@@ -77,7 +77,7 @@ main.cpp
 - **`Exif.hpp/.cpp`**: Zero-dependency JPEG APP1/EXIF parser reading only the first 16 KB of a file to extract `DateTimeOriginal`, orientation, camera make/model, focal length, aperture, shutter speed, and ISO.
 
 ### `src/ui/` — Custom UI Chrome & Rendering
-- **`Theme.hpp/.cpp`**: `DarkOcean` and `LightSeaMist` palettes plus rounded-rect, circle, and aspect-fit/cover drawing primitives (`ui_draw`).
+- **`Theme.hpp/.cpp`**: `DarkOcean` and `LightSeaMist` palettes. Semantic state colors (the danger family, `remove_hover`, `selection_fill`) are defined once per palette here and read directly by render code — no per-frame dark/light re-derivation in views. Plus rounded-rect, circle, and aspect-fit/cover drawing primitives (`ui_draw`).
 - **`FontManager.hpp/.cpp`**: `SDL_ttf` glyph/string texture cache with UTF-8 codepoint-safe binary-search ellipsization (`draw_text_ellipsized`) and RGBA32 surface normalization (ensures clean rendering under Wine/Direct3D). Per-draw alpha is applied via `SDL_SetTextureAlphaMod`, so fading text (toasts) never re-renders glyphs per alpha step.
 - **`FrameStatsHud.hpp/.cpp`**: Collapsible `--frame-stats` on-screen HUD — per-frame accumulators, a 0.25 s display snapshot, a 1 s stderr dump, and hover/minimize interaction. Zero cost when disabled.
 - **`VectorIcons.hpp/.cpp`**: Procedural vector icon renderer (brand whale fluke, swimming whale loader, navigation/editing icons, and frameless window Min/Max/Restore/Close glyphs).
@@ -115,7 +115,7 @@ main.cpp
 ## 4. Tests & Packaging
 
 - **`tests/`**: Self-contained unit test suite (23 test groups) — driver `test_main.cpp`, group files `test_index.cpp` / `test_media.cpp` / `test_views.cpp`, shared plumbing `test_support.hpp` (CHECK macro, helpers), and `test_fixtures.cpp` generating synthetic JPEGs (with EXIF), WebP folders, and `.cbz` archives in the OS temp directory so `ctest` passes on any clean checkout (Linux native and Windows PE64 under `wine64`); CI additionally runs the same suite under ASan/UBSan (Debug build, halt-on-error).
-- **`tools/render_checksum.cpp`**: Pixel-checksum harness for render refactors — 18 deterministic scenes across gallery (4), TopBar (8) and Lightbox (6), selectable with `--view`. Run from the repo root under `SDL_VIDEODRIVER=dummy` and diff the printed hashes before/after a render carve (restore the old source, rebuild, compare). Hashes are machine- and font-dependent, so they are comparisons, not goldens; the rebuild reproduces the J3/J4/H1-era baselines exactly.
+- **`tools/render_checksum.cpp`**: Pixel-checksum harness for render refactors — 19 deterministic scenes across gallery (5, incl. a right-click context menu), TopBar (8) and Lightbox (6), selectable with `--view`. Run from the repo root under `SDL_VIDEODRIVER=dummy` and diff the printed hashes before/after a render carve (restore the old source, rebuild, compare). Hashes are machine- and font-dependent, so they are comparisons, not goldens; the rebuild reproduces the J3/J4/H1-era baselines exactly.
 - **`packaging/`**:
   - `fetch-win64-deps.sh`: Downloads, SHA-256 verifies, strips, and prepares the official `libsdl-org` MinGW-w64 libraries and DLLs into `third_party/win64-deps/prefix/`.
   - `package-linux.sh`: Stages portable Linux `.tar.gz` and `.zip` archives.
