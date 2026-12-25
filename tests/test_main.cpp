@@ -45,6 +45,7 @@ void test_delete_restore_thumb_and_lightbox_sync();
 void test_strip_resize_and_root_dropdown_ctx();
 void test_file_manager_mode_and_marquee_select();
 void test_keyboard_dispatch();
+void test_fluke_mask();
 
 namespace {
 
@@ -79,6 +80,7 @@ const TestGroup k_groups[] = {
     {"test_file_manager_mode_and_marquee_select", test_file_manager_mode_and_marquee_select},
     {"test_keyboard_dispatch", test_keyboard_dispatch},
     {"test_scan_cache_key", test_scan_cache_key},
+    {"test_fluke_mask", test_fluke_mask},
 };
 
 } // namespace

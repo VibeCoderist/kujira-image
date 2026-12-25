@@ -777,3 +777,17 @@ void test_keyboard_dispatch() {
     CHECK(app.handle_keyboard_event(e, vp, redraw));
 }
 
+void test_fluke_mask() {
+    const std::vector<float>& m1 = vector_icons::fluke_coverage_mask(26);
+    CHECK(m1.size() == 26u * 26u);
+    // Cached per size: a second call returns the same object, built once.
+    const std::vector<float>& m2 = vector_icons::fluke_coverage_mask(26);
+    CHECK(m2.data() == m1.data());
+    for (const float v : m1) CHECK(v >= 0.0f && v <= 1.0f);
+    // Coverage concentrates on the fluke body, not the corners.
+    CHECK(m1[13 * 26 + 13] > 0.0f);
+    CHECK(m1[0] < 0.01f);
+    const std::vector<float>& m64 = vector_icons::fluke_coverage_mask(64);
+    CHECK(m64.size() == 64u * 64u);
+}
+

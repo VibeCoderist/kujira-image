@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <utility>
+#include <vector>
 
 namespace kujira::vector_icons {
 
@@ -58,19 +61,14 @@ void draw_whale_fluke(SDL_Renderer* r, const Rect& box, Color color) {
     const int oy = box.y + (box.h - s) / 2;
     if (s <= 4) return;
 
+    // Supersampled coverage is cached per size (fluke_coverage_mask below);
+    // this loop only scales it by the requested tint.
+    const std::vector<float>& cov_mask = fluke_coverage_mask(s);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    // 2x2 supersampled rasterization for smooth silhouette at any icon size
     for (int py = 0; py < s; ++py) {
+        const float* row = cov_mask.data() + static_cast<size_t>(py) * static_cast<size_t>(s);
         for (int px = 0; px < s; ++px) {
-            float cov = 0.0f;
-            for (int sy = 0; sy < 2; ++sy) {
-                for (int sx = 0; sx < 2; ++sx) {
-                    float nx = ((px + (sx + 0.5f) * 0.5f) / static_cast<float>(s)) * 2.0f - 1.0f;
-                    float ny = ((py + (sy + 0.5f) * 0.5f) / static_cast<float>(s)) * 2.0f - 1.0f;
-                    cov += whale_fluke_coverage(nx, ny);
-                }
-            }
-            cov *= 0.25f;
+            const float cov = row[px];
             if (cov > 0.01f) {
                 uint8_t a = static_cast<uint8_t>(std::clamp(cov * color.a, 0.0f, 255.0f));
                 SDL_SetRenderDrawColor(r, color.r, color.g, color.b, a);
@@ -81,6 +79,31 @@ void draw_whale_fluke(SDL_Renderer* r, const Rect& box, Color color) {
 }
 
 } // namespace
+
+// Supersampled fluke coverage (0..1 per pixel), cached per canvas size.
+// Coverage is color-independent, so one mask serves every tint; float values
+// keep the draw loop bit-identical to the original inline rasterization.
+const std::vector<float>& fluke_coverage_mask(int size) {
+    static std::map<int, std::vector<float>> kMasks;
+    auto it = kMasks.find(size);
+    if (it != kMasks.end()) return it->second;
+
+    std::vector<float> mask(static_cast<size_t>(size) * static_cast<size_t>(size), 0.0f);
+    for (int py = 0; py < size; ++py) {
+        for (int px = 0; px < size; ++px) {
+            float cov = 0.0f;
+            for (int sy = 0; sy < 2; ++sy) {
+                for (int sx = 0; sx < 2; ++sx) {
+                    float nx = ((px + (sx + 0.5f) * 0.5f) / static_cast<float>(size)) * 2.0f - 1.0f;
+                    float ny = ((py + (sy + 0.5f) * 0.5f) / static_cast<float>(size)) * 2.0f - 1.0f;
+                    cov += whale_fluke_coverage(nx, ny);
+                }
+            }
+            mask[static_cast<size_t>(py) * static_cast<size_t>(size) + px] = cov * 0.25f;
+        }
+    }
+    return kMasks.emplace(size, std::move(mask)).first->second;
+}
 
 void draw(SDL_Renderer* r, IconKind kind, const Rect& box, Color color) {
     if (!r || kind == IconKind::None) return;

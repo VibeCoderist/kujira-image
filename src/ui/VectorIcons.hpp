@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 
 #include <SDL2/SDL.h>
+#include <vector>
 
 namespace kujira {
 
@@ -47,6 +48,11 @@ namespace vector_icons {
 
 // Draws a crisp procedural icon centered inside `box`.
 void draw(SDL_Renderer* r, IconKind kind, const Rect& box, Color color);
+
+// Supersampled fluke coverage (0..1 per pixel, size×size), cached per canvas
+// size. Color-independent, so one mask serves every tint; exposed so tests can
+// pin it. The draw loop consumes it directly.
+const std::vector<float>& fluke_coverage_mask(int size);
 
 // Generates a 64x64 RGBA32 whale-fluke surface suitable for SDL_SetWindowIcon.
 SurfacePtr create_whale_window_icon(int size = 64);
