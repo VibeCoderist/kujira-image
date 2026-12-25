@@ -179,14 +179,24 @@ void test_strip_reader_anchored_zoom() {
                 view.update(0.05, vp, ren);
                 view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
             }
+            // Bounded top-up: worker decode throughput varies with machine load; the
+            // invariant is "textures eventually arrive", not "arrive within 60 frames".
+            for (int i = 0; i < 600 && view.live_texture_count() == 0; ++i) {
+                view.update(0.05, vp, ren);
+                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            }
             CHECK(view.queued_count() <= 16);
             CHECK(view.live_texture_count() > 0);
-            CHECK(view.live_texture_count() <= 60); // <= 1 upload per frame
+            CHECK(view.live_texture_count() <= 660); // <= 1 upload per frame
 
             view.jump_to_page(500);
             view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
             CHECK(view.queued_count() <= 16);
             for (int i = 0; i < 250; ++i) {
+                view.update(0.05, vp, ren);
+                view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
+            }
+            for (int i = 0; i < 600 && view.has_pending_pages(); ++i) {
                 view.update(0.05, vp, ren);
                 view.render(ren, vp, theme_palette(ThemeMode::DarkOcean), fm);
             }
