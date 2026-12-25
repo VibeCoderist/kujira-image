@@ -186,8 +186,7 @@ fs::path find_ui_font_path() {
              fs::directory_iterator(fonts_dir, fs::directory_options::skip_permission_denied, ec)) {
             std::error_code eec;
             if (!entry.is_regular_file(eec)) continue;
-            std::string ext = path_to_utf8(entry.path().extension());
-            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            std::string ext = lower_extension(entry.path());
             if (ext == ".ttf" || ext == ".otf") {
                 return entry.path();
             }

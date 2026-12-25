@@ -1,5 +1,6 @@
 #include "platform/Platform.hpp"
 #include "core/I18n.hpp"
+#include "core/Strings.hpp"
 #include "core/Types.hpp"
 #include "portable-file-dialogs.h"
 
@@ -50,18 +51,6 @@ fs::path real_home_dir() {
     return home_dir();
 }
 
-std::string trim(const std::string& s) {
-    size_t start = 0;
-    while (start < s.size() && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) {
-        ++start;
-    }
-    size_t end = s.size();
-    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n')) {
-        --end;
-    }
-    return s.substr(start, end - start);
-}
-
 std::optional<fs::path> read_xdg_pictures_dir() {
     if (const char* pic = std::getenv("XDG_PICTURES_DIR"); pic && *pic) {
         return fs::path(pic);
@@ -77,7 +66,7 @@ std::optional<fs::path> read_xdg_pictures_dir() {
     std::string line;
     const std::string key = "XDG_PICTURES_DIR=";
     while (std::getline(in, line)) {
-        line = trim(line);
+        line = trim_whitespace(line);
         if (line.rfind(key, 0) == 0) {
             std::string val = line.substr(key.size());
             if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
@@ -112,7 +101,7 @@ PipeResult run_pipe_command_status(const std::string& cmd) {
     if (status != -1 && WIFEXITED(status)) {
         res.exit_code = WEXITSTATUS(status);
     }
-    res.output = trim(res.output);
+    res.output = trim_whitespace(res.output);
     return res;
 }
 
@@ -1136,13 +1125,6 @@ struct GioVolumeInfo {
     bool mounted = false;
 };
 
-std::string to_lower_ascii(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return s;
-}
-
 bool is_camera_gio_uri(const std::string& uri) {
     return uri.rfind("mtp://", 0) == 0 || uri.rfind("gphoto2://", 0) == 0 ||
            uri.rfind("afc://", 0) == 0;
@@ -1195,7 +1177,7 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
     while (std::getline(iss, line)) {
         size_t indent = 0;
         while (indent < line.size() && (line[indent] == ' ' || line[indent] == '\t')) ++indent;
-        std::string t = trim(line);
+        std::string t = trim_whitespace(line);
         if (t.empty()) continue;
 
         // Top-level Drive(, Volume(, or standalone Mount( (indent <= vol_indent) ends the current Volume!
@@ -1215,7 +1197,7 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
             continue;
         }
         if (t.rfind("Type:", 0) == 0) {
-            std::string tl = to_lower_ascii(t);
+            std::string tl = ascii_lower(t);
             if (tl.find("mtp") != std::string::npos || tl.find("gphoto2") != std::string::npos ||
                 tl.find("afc") != std::string::npos) {
                 type_is_camera = true;
@@ -1224,7 +1206,7 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
         }
         const std::string ar_prefix = "activation_root=";
         if (t.rfind(ar_prefix, 0) == 0) {
-            std::string uri = trim(t.substr(ar_prefix.size()));
+            std::string uri = trim_whitespace(t.substr(ar_prefix.size()));
             if (is_camera_gio_uri(uri)) {
                 cur.activation_root = std::move(uri);
             }
@@ -1232,7 +1214,7 @@ std::vector<GioVolumeInfo> query_gio_camera_volumes() {
         }
         const std::string ud_prefix = "unix-device:";
         if (t.rfind(ud_prefix, 0) == 0) {
-            std::string dev = trim(t.substr(ud_prefix.size()));
+            std::string dev = trim_whitespace(t.substr(ud_prefix.size()));
             if (dev.size() >= 2 && dev.front() == '\'' && dev.back() == '\'') {
                 dev = dev.substr(1, dev.size() - 2);
             }
@@ -1250,7 +1232,7 @@ std::string read_sysfs_small_file(const fs::path& p) {
     if (!in) return {};
     std::string line;
     std::getline(in, line);
-    return trim(line);
+    return trim_whitespace(line);
 }
 
 struct UsbCameraDevice {
@@ -1318,8 +1300,8 @@ std::vector<UsbCameraDevice> query_sysfs_usb_cameras(
         }
         if (bus <= 0 || bus > 999 || dev <= 0 || dev > 999) continue;
 
-        std::string vendor = to_lower_ascii(read_sysfs_small_file(entry.path() / "idVendor"));
-        std::string pid = to_lower_ascii(read_sysfs_small_file(entry.path() / "idProduct"));
+        std::string vendor = ascii_lower(read_sysfs_small_file(entry.path() / "idVendor"));
+        std::string pid = ascii_lower(read_sysfs_small_file(entry.path() / "idProduct"));
         std::string product = read_sysfs_small_file(entry.path() / "product");
         const bool mobile_vendor = is_known_mobile_vendor(vendor);
 
@@ -1335,12 +1317,12 @@ std::vector<UsbCameraDevice> query_sysfs_usb_cameras(
             std::string sname = sub.path().filename().string();
             if (sname.rfind(dname + ":", 0) != 0) continue;
 
-            std::string cls = to_lower_ascii(read_sysfs_small_file(sub.path() / "bInterfaceClass"));
+            std::string cls = ascii_lower(read_sysfs_small_file(sub.path() / "bInterfaceClass"));
             std::string subcls =
-                to_lower_ascii(read_sysfs_small_file(sub.path() / "bInterfaceSubClass"));
+                ascii_lower(read_sysfs_small_file(sub.path() / "bInterfaceSubClass"));
             std::string proto =
-                to_lower_ascii(read_sysfs_small_file(sub.path() / "bInterfaceProtocol"));
-            std::string ifname = to_lower_ascii(read_sysfs_small_file(sub.path() / "interface"));
+                ascii_lower(read_sysfs_small_file(sub.path() / "bInterfaceProtocol"));
+            std::string ifname = ascii_lower(read_sysfs_small_file(sub.path() / "interface"));
 
             if (!if_summary.empty()) if_summary += ", ";
             if_summary += cls + "/" + subcls + "/" + proto;
@@ -1941,7 +1923,7 @@ bool set_desktop_wallpaper(const fs::path& path) {
             std::string prop;
             bool any_set = false;
             while (std::getline(iss, prop)) {
-                prop = trim(prop);
+                prop = trim_whitespace(prop);
                 const std::string suffix = "/last-image";
                 if (prop.size() >= suffix.size() &&
                     prop.compare(prop.size() - suffix.size(), suffix.size(), suffix) == 0) {

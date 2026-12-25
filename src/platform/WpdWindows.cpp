@@ -1,5 +1,6 @@
 #include "platform/Platform.hpp"
 #include "core/NaturalSort.hpp"
+#include "core/Strings.hpp"
 #include "core/Types.hpp"
 #include "core/Version.hpp"
 
@@ -247,13 +248,6 @@ std::string wide_to_utf8_wpd(const wchar_t* w) {
     return out;
 }
 
-std::string lower_ascii(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return s;
-}
-
 struct ScopedCom {
     bool inited = false;
     ScopedCom() {
@@ -471,7 +465,7 @@ std::vector<MediaDevice> detect_wpd_devices() {
                 std::string dev_id = wide_to_utf8_wpd(pnp_ids[i]);
 
                 // Skip regular drive-letter mass-storage volumes (already detected cleanly by drive loop)
-                std::string low_id = lower_ascii(dev_id);
+                std::string low_id = ascii_lower(dev_id);
                 bool looks_like_volume = (low_id.find("storage#volume") != std::string::npos);
 
                 if (!looks_like_volume) {
@@ -536,11 +530,11 @@ std::vector<WpdObjectInfo> enumerate_wpd_camera_images(
         auto lvl1 = list_wpd_children(content, props, st.id.c_str(), cancel_flag);
         for (const auto& f1 : lvl1) {
             if (!f1.is_folder) continue;
-            if (lower_ascii(f1.name) == "dcim") {
+            if (ascii_lower(f1.name) == "dcim") {
                 auto lvl2 = list_wpd_children(content, props, f1.id.c_str(), cancel_flag);
                 bool found_cam = false;
                 for (const auto& f2 : lvl2) {
-                    if (f2.is_folder && lower_ascii(f2.name) == "camera") {
+                    if (f2.is_folder && ascii_lower(f2.name) == "camera") {
                         camera_roots.push_back(FolderNode{f2.id, f2.name, 0});
                         found_cam = true;
                         break;
@@ -586,7 +580,7 @@ std::vector<WpdObjectInfo> enumerate_wpd_camera_images(
         std::vector<WpdChildMeta> imgs;
         for (auto& ch : children) {
             if (ch.is_folder) {
-                if (cur.depth < 2 && lower_ascii(ch.name) != "thumbnails") {
+                if (cur.depth < 2 && ascii_lower(ch.name) != "thumbnails") {
                     subdirs.push_back(FolderNode{std::move(ch.id), std::move(ch.name), cur.depth + 1});
                 }
             } else if (is_supported_media_name(ch.name)) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cctype>
 #include <filesystem>
 #include <string>
 
@@ -30,6 +31,15 @@ inline std::string path_stem_utf8(const std::filesystem::path& p) {
 inline std::filesystem::path utf8_to_path(const std::string& s) {
     std::u8string u8(reinterpret_cast<const char8_t*>(s.data()), s.size());
     return std::filesystem::path(u8);
+}
+
+// Extension of `p`, UTF-8 and ASCII-lowercased (".JPG" -> ".jpg"), for extension comparisons.
+inline std::string lower_extension(const std::filesystem::path& p) {
+    std::string ext = path_to_utf8(p.extension());
+    for (char& c : ext) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return ext;
 }
 
 } // namespace kujira

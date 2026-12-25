@@ -1879,7 +1879,7 @@ void GalleryView::render(SDL_Renderer* r,
 
                     bool is_zip = false;
                     if (item.kind == ItemKind::Archive) {
-                        const std::string ext = ascii_lower(path_to_utf8(item.path.extension()));
+                        const std::string ext = lower_extension(item.path);
                         is_zip = (ext == ".zip");
                     }
                     IconKind badge_icon = (item.kind == ItemKind::Archive && !is_zip)

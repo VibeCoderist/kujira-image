@@ -35,7 +35,7 @@ SurfacePtr create_rgba32(int w, int h) {
 }
 
 bool looks_like_jpeg(const std::filesystem::path& p) {
-    const std::string ext = ascii_lower(p.extension().string());
+    const std::string ext = lower_extension(p);
     return ext == ".jpg" || ext == ".jpeg";
 }
 
@@ -411,7 +411,7 @@ std::filesystem::path make_edited_copy_path(const std::filesystem::path& origina
     fs::path parent = original.parent_path();
     std::string stem = path_stem_utf8(original);
     std::string ext = path_to_utf8(original.extension());
-    const std::string ext_lower = ascii_lower(ext);
+    const std::string ext_lower = lower_extension(original);
     if (ext_lower != ".jpg" && ext_lower != ".jpeg" && ext_lower != ".png") {
         ext = ".png";
     }
@@ -427,7 +427,7 @@ std::filesystem::path make_edited_copy_path(const std::filesystem::path& origina
 
 bool save_surface(SDL_Surface* surf, const std::filesystem::path& out_path, int jpg_quality) {
     if (!surf || out_path.empty()) return false;
-    const std::string ext = ascii_lower(path_to_utf8(out_path.extension()));
+    const std::string ext = lower_extension(out_path);
     const std::string utf8_out = path_to_utf8(out_path);
 
     if (ext == ".jpg" || ext == ".jpeg") {

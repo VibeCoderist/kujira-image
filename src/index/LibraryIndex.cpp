@@ -238,10 +238,7 @@ GalleryItem make_image_item(const fs::path& p,
     item.favorite = favorite;
 
     if (read_exif_date) {
-        std::string ext = path_to_utf8(p.extension());
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
+        std::string ext = lower_extension(p);
         if (ext == ".jpg" || ext == ".jpeg") {
             int64_t dt = ExifDateCache::instance().lookup_or_read(p, item.mtime, item.file_size);
             if (dt > 0) item.date_taken = dt;
