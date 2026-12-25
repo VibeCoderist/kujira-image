@@ -136,6 +136,9 @@ set(KUJIRA_CORE_SOURCES
     src/ui/TopBarEvents.cpp
     src/ui/TopBarRender.cpp
     src/views/GalleryView.cpp
+    src/views/GalleryViewLayout.cpp
+    src/views/GalleryViewEvents.cpp
+    src/views/GalleryViewRender.cpp
     src/views/LightboxView.cpp
     src/views/StripReaderView.cpp
     src/app/App.cpp
