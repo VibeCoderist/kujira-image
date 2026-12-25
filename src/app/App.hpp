@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/AsyncJob.hpp"
+#include "core/PeriodicGate.hpp"
 #include "core/Favorites.hpp"
 #include "core/FramePacer.hpp"
 #include "core/ReadingProgress.hpp"
@@ -281,9 +282,9 @@ private:
     double slideshow_idle_sec_ = 0.0;
     bool slideshow_chrome_hidden_ = false;
     bool fs_topbar_visible_ = false;
-    double fs_topbar_hide_timer_ = 0.0;
+    PeriodicGate fs_topbar_reveal_;
     bool settings_dirty_ = false;
-    double settings_save_delay_ = 0.0;
+    PeriodicGate settings_save_;
 
     FontManager fonts_;
     std::unique_ptr<ThumbCache> thumbs_;
@@ -378,7 +379,7 @@ private:
     };
 
     double app_time_sec_ = 0.0;
-    double device_poll_timer_ = 0.0;
+    PeriodicGate device_poll_;
     std::vector<platform::MediaDevice> detected_devices_;
     std::shared_ptr<DevicePollJob> active_device_poll_;
     std::shared_ptr<GalleryScanJob> active_gallery_scan_;
@@ -389,7 +390,7 @@ private:
     std::filesystem::path import_source_dir_;
     std::string import_wpd_device_id_;
     bool import_source_is_device_ = false;
-    double import_empty_recheck_timer_ = 0.0;
+    PeriodicGate import_recheck_;
     std::filesystem::path import_dest_dir_;
     std::shared_ptr<ScanJob> active_scan_;
 
@@ -397,7 +398,7 @@ private:
     std::shared_ptr<ImportJob> active_import_;
 
     std::string toast_text_;
-    double toast_timer_ = 0.0;
+    PeriodicGate toast_;
     bool running_ = false;
 
     // Declared LAST so background scan/poll workers always join cleanly on shutdown.

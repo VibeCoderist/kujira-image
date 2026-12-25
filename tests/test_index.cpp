@@ -6,6 +6,7 @@
 #include "core/FramePacer.hpp"
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
+#include "core/PeriodicGate.hpp"
 #include "core/ReadingProgress.hpp"
 #include "core/ScanCache.hpp"
 #include "core/Settings.hpp"
@@ -1027,6 +1028,32 @@ void test_adaptive_frame_pacer() {
     p120.observe_frame(0.018, 0.008, 0.018, true, false);
     p120.observe_frame(0.018, 0.008, 0.018, true, false);
     CHECK(std::abs(p120.target_fps() - 110.0) < 0.1);
+
+    // PeriodicGate: countdown ticks, crossing frame, idle-until-armed, count-up.
+    {
+        PeriodicGate g;
+        g.arm(1.0);
+        CHECK(!g.tick_down(0.5));
+        CHECK(std::abs(g.remaining - 0.5) < 1e-9);
+        CHECK(g.tick_down(0.6)); // fires on the frame crossing zero
+        CHECK(g.remaining == 0.0);
+        CHECK(!g.tick_down(0.5)); // idle until re-armed
+        g.arm(0.2);
+        CHECK(g.tick_down(0.2));
+        g.clear();
+        CHECK(g.remaining == 0.0 && g.elapsed == 0.0);
+
+        PeriodicGate up;
+        CHECK(!up.tick_up(1.0, 2.0));
+        CHECK(std::abs(up.elapsed - 1.0) < 1e-9);
+        CHECK(up.tick_up(1.5, 2.0)); // fires and zeroes
+        CHECK(up.elapsed == 0.0);
+        up.advance(2.5);
+        CHECK(up.reached(2.0));
+        CHECK(!up.reached(3.0));
+        up.seed(3.0);
+        CHECK(up.reached(2.5));
+    }
 
     std::printf("[PASS] test_adaptive_frame_pacer\n");
 }

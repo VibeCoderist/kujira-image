@@ -227,7 +227,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
 
     // Trigger initial async camera / SD device check (never blocks startup)
     // Trigger immediate startup baseline poll so pre-connected devices are recorded right at launch
-    device_poll_timer_ = 2.5;
+    device_poll_.seed(2.5);
     poll_devices_if_due(0.0);
 
     reload_gallery(true);
@@ -270,7 +270,7 @@ void App::toggle_fullscreen() {
     topbar_.set_fullscreen(is_fullscreen_);
     slideshow_idle_sec_ = 0.0;
     fs_topbar_visible_ = false;
-    fs_topbar_hide_timer_ = 0.0;
+    fs_topbar_reveal_.clear();
     topbar_.clear_hover();
     if (!is_fullscreen_) {
         set_cursor_visible(true);
@@ -387,7 +387,7 @@ SDL_HitTestResult SDLCALL App::window_hit_test(SDL_Window* win,
 
 void App::mark_settings_dirty() {
     settings_dirty_ = true;
-    settings_save_delay_ = 0.4;
+    settings_save_.arm(0.4);
 }
 
 void App::persist_settings() const {
@@ -400,17 +400,17 @@ void App::persist_favorites() const {
 
 void App::flush_settings_if_due(double dt, bool force) {
     if (!settings_dirty_) return;
-    settings_save_delay_ -= dt;
-    if (force || settings_save_delay_ <= 0.0) {
+    settings_save_.tick_down(dt);
+    if (force || settings_save_.remaining <= 0.0) {
         persist_settings();
         settings_dirty_ = false;
-        settings_save_delay_ = 0.0;
+        settings_save_.clear();
     }
 }
 
 void App::show_toast(std::string message, double duration_sec) {
     toast_text_ = std::move(message);
-    toast_timer_ = duration_sec;
+    toast_.arm(duration_sec);
 }
 
 void App::update_cursor(bool hand) {
@@ -465,7 +465,7 @@ int App::run() {
             gallery_scan_active && (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14);
         const bool copy_active = import_active();
 
-        const bool toast_fading = (toast_timer_ > 0.0 && toast_timer_ <= 0.75);
+        const bool toast_fading = (toast_.remaining > 0.0 && toast_.remaining <= 0.75);
         bool animating = scan_active || gallery_whale_visible || copy_active || toast_fading;
         if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
             animating = animating || gallery_.is_animating();
@@ -484,7 +484,7 @@ int App::run() {
                           gallery_scan_active ||
                           (active_prethumb_ != nullptr) ||
                           (active_update_check_ != nullptr) ||
-                          (toast_timer_ > 0.0) ||
+                          (toast_.remaining > 0.0) ||
                           gallery_settling ||
                           (is_fullscreen_ && fs_topbar_visible_ && !is_topbar_pinned_in_fullscreen()) ||
                           (view_state_ == ViewState::Lightbox &&
@@ -653,20 +653,16 @@ int App::run() {
         // 0.30s after cursor moves away (unless pinned by a dropdown, search bar, edit studio, or drag).
         if (is_fullscreen_ && fs_topbar_visible_) {
             if (is_topbar_pinned_in_fullscreen()) {
-                fs_topbar_hide_timer_ = 0.0;
+                fs_topbar_reveal_.clear();
             } else {
                 int mx = 0, my = 0;
                 uint32_t mbtn = SDL_GetMouseState(&mx, &my);
                 if (my <= topbar_.total_height() + 18 || (mbtn & SDL_BUTTON_LMASK) != 0) {
-                    fs_topbar_hide_timer_ = 0.0;
-                } else {
-                    fs_topbar_hide_timer_ += std::clamp(raw_dt, 0.0, 0.5);
-                    if (fs_topbar_hide_timer_ >= 0.30) {
-                        fs_topbar_visible_ = false;
-                        fs_topbar_hide_timer_ = 0.0;
-                        topbar_.clear_hover();
-                        needs_redraw = true;
-                    }
+                    fs_topbar_reveal_.clear();
+                } else if (fs_topbar_reveal_.tick_up(std::clamp(raw_dt, 0.0, 0.5), 0.30)) {
+                    fs_topbar_visible_ = false;
+                    topbar_.clear_hover();
+                    needs_redraw = true;
                 }
             }
         }
@@ -674,11 +670,11 @@ int App::run() {
         // Flush debounced slider/zoom settings writes after brief idle
         flush_settings_if_due(std::clamp(raw_dt, 0.0, 0.5), false);
 
-        if (toast_timer_ > 0.0) {
-            const double prev_toast = toast_timer_;
-            toast_timer_ = std::max(0.0, toast_timer_ - std::clamp(raw_dt, 0.0, 0.5));
+        if (toast_.remaining > 0.0) {
+            const double prev_toast = toast_.remaining;
+            toast_.tick_down(std::clamp(raw_dt, 0.0, 0.5));
             // Only force redraws while fading out (<= 0.75s) or on final disappearance
-            if (toast_timer_ <= 0.75 || prev_toast <= 0.75) {
+            if (toast_.remaining <= 0.75 || prev_toast <= 0.75) {
                 needs_redraw = true;
             }
         }
@@ -845,13 +841,13 @@ int App::run() {
                              14, theme.text_on_accent);
         }
 
-        if (toast_timer_ > 0.0 && !toast_text_.empty()) {
+        if (toast_.remaining > 0.0 && !toast_text_.empty()) {
             int tw = 0, th = 0;
             fonts_.measure(toast_text_, 14, tw, th);
             int pw = tw + 28;
             int ph = th + 14;
             Rect pill{(win_w - pw) / 2, win_h - ph - 22, pw, ph};
-            uint8_t alpha = static_cast<uint8_t>(std::clamp(toast_timer_ * 1.5, 0.0, 1.0) * 230.0);
+            uint8_t alpha = static_cast<uint8_t>(std::clamp(toast_.remaining * 1.5, 0.0, 1.0) * 230.0);
             ui_draw::fill_rounded_rect(renderer_, pill, 9, theme.badge_bg.with_alpha(alpha));
             ui_draw::draw_rounded_rect(renderer_, pill, 9, theme.accent.with_alpha(alpha));
             fonts_.draw_text(renderer_, toast_text_, pill.x + 14, pill.y + 7, 14,
@@ -879,7 +875,7 @@ int App::run() {
              gallery_.is_animating()) ||
             (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
             (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
-        const bool toast_still_fading = (toast_timer_ > 0.0 && toast_timer_ <= 0.75);
+        const bool toast_still_fading = (toast_.remaining > 0.0 && toast_.remaining <= 0.75);
         bool still_animating = scan_active || gallery_whale_visible || copy_active ||
                                toast_still_fading || view_still_anim;
 
@@ -1026,9 +1022,7 @@ void App::collect_async_results(double raw_dt, bool& needs_redraw) {
         if (view_state_ == ViewState::Import && import_source_is_device_ &&
             gallery_.items().empty() && !active_scan_ && !import_active() &&
             !import_source_dir_.empty()) {
-            import_empty_recheck_timer_ += std::clamp(raw_dt, 0.001, 0.5);
-            if (import_empty_recheck_timer_ >= 2.0) {
-                import_empty_recheck_timer_ = 0.0;
+            if (import_recheck_.tick_up(std::clamp(raw_dt, 0.001, 0.5), 2.0)) {
                 std::error_code ec;
                 auto it = fs::directory_iterator(
                     import_source_dir_, fs::directory_options::skip_permission_denied, ec);

@@ -82,7 +82,7 @@ void App::open_import_session(const std::string& source_name,
     import_source_dir_ = source_dir;
     import_wpd_device_id_ = wpd_device_id;
     import_source_is_device_ = is_device;
-    import_empty_recheck_timer_ = 0.0;
+    import_recheck_.clear();
     import_dest_dir_ = default_import_dest();
 
     view_state_ = ViewState::Import;
@@ -241,14 +241,14 @@ bool App::poll_devices_if_due(double dt) {
         }
     }
 
-    device_poll_timer_ += dt;
-    if (device_poll_timer_ < 2.5 || active_device_poll_) return changed;
+    device_poll_.advance(dt);
+    if (!device_poll_.reached(2.5) || active_device_poll_) return changed;
     if ((active_scan_ && active_scan_->running.load(std::memory_order_acquire)) ||
         import_active()) {
         return changed;
     }
 
-    device_poll_timer_ = 0.0;
+    device_poll_.clear();
     auto job = std::make_shared<DevicePollJob>();
     active_device_poll_ = job;
     bg_pool_.enqueue(10, 0, [job]() {

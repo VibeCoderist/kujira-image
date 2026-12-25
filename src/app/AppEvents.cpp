@@ -186,9 +186,9 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
             if (is_fullscreen_ && e.type == SDL_MOUSEMOTION) {
                 if (e.motion.y <= 14) {
                     fs_topbar_visible_ = true;
-                    fs_topbar_hide_timer_ = 0.0;
+                    fs_topbar_reveal_.clear();
                 } else if (fs_topbar_visible_ && e.motion.y <= topbar_.total_height() + 18) {
-                    fs_topbar_hide_timer_ = 0.0;
+                    fs_topbar_reveal_.clear();
                 }
             }
             if (e.type == SDL_DROPFILE) {
@@ -223,7 +223,7 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
                     topbar_.clear_hover();
                     if (is_fullscreen_ && !is_topbar_pinned_in_fullscreen()) {
                         fs_topbar_visible_ = false;
-                        fs_topbar_hide_timer_ = 0.0;
+                        fs_topbar_reveal_.clear();
                     }
                     if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                         gallery_.cancel_autoscroll();
