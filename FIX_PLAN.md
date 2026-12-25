@@ -9,8 +9,9 @@ phase; add/extend tests wherever a behavior changes.
 
 **Status (execution):** Phases 0–4 complete, build and tests green after every step.
 Done: 0.1–0.2, 1.1–1.9, 2.1–2.5, 3.1–3.5, 4.1–4.5 (4.3 optional TopBar split deferred).
-Phase 5 verified on Linux gcc; the Windows MinGW `/W4` build remains as a documented
-follow-up.
+Phase 5 complete on Linux: gcc `-Wall -Wextra -Wpedantic` + ctest, smoke runs, docs sync,
+and a CI job running the suite under ASan/UBSan. The Windows MinGW `/W4` build check
+remains as the only documented follow-up (no MinGW toolchain here).
 
 **Guiding principles**
 

@@ -27,6 +27,35 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  linux-sanitizers:
+    name: Linux ASan/UBSan (Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ \
+            libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+      # Debug keeps the log warning-free (the -O2 inliner trips a GCC 13 phantom
+      # -Wmaybe-uninitialized inside <std_function.h> at RelWithDebInfo).
+      - name: Configure
+        run: >-
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+        env:
+          # SDL_image keeps tiny internal loader bookkeeping alive past exit()
+          # (verified: 185 bytes across IMG_Load frames). The job's focus is heap
+          # errors and UB, not auditing third-party leaks.
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+
   windows:
     name: Windows (MinGW-w64 UCRT64)
     runs-on: windows-latest
