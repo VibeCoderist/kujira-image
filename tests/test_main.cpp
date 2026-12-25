@@ -25,6 +25,8 @@
 
 #include "test_fixtures.hpp"
 
+#include "miniz.h"
+
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
 #include <SDL2/SDL_ttf.h>
@@ -54,6 +56,37 @@ int g_failures = 0;
             ++g_failures;                                                                       \
         }                                                                                       \
     } while (0)
+
+// Writes a zip/cbz with arbitrary (name, bytes) entries — used for edge-case archives.
+bool write_zip_with_entries(
+    const fs::path& out_path,
+    const std::vector<std::pair<std::string, std::vector<uint8_t>>>& entries) {
+    mz_zip_archive zip{};
+    if (!mz_zip_writer_init_heap(&zip, 0, 0)) return false;
+    bool ok = true;
+    for (const auto& [name, bytes] : entries) {
+        ok = mz_zip_writer_add_mem(&zip, name.c_str(), bytes.data(), bytes.size(),
+                                   MZ_BEST_SPEED) == MZ_TRUE;
+        if (!ok) break;
+    }
+    void* buffer = nullptr;
+    size_t size = 0;
+    if (ok) ok = mz_zip_writer_finalize_heap_archive(&zip, &buffer, &size) == MZ_TRUE;
+    if (ok && buffer && size > 0) {
+        std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(buffer), static_cast<std::streamsize>(size));
+        ok = out.good();
+    }
+    if (buffer) mz_free(buffer);
+    mz_zip_writer_end(&zip);
+    return ok;
+}
+
+// 4x4 animated GIF (3 frames, 100 ms each) generated with Pillow, embedded as base64.
+const char* kAnimGifBase64 =
+    "R0lGODlhBAAEAIEAAP///wAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh"
+    "+QQBCgABACwAAAAABAAEAIEAAAAAAAAAAAAAAAAICQABCBxIsCCAgAAh+QQBCgACACwAAAAABAAEAIH///8AAAAAAAAAAAA"
+    "ICQABCBxIsCCAgAA7";
 
 void test_natural_sort() {
     std::vector<std::string> names = {"10.webp", "2.webp", "1.webp", "20.webp", "3.webp", "11.webp"};
@@ -330,6 +363,42 @@ void test_exif_dates_and_favorites() {
     else unsetenv("XDG_DATA_HOME");
     fs::remove_all(fake_xdg, ec);
 #endif
+
+    // ExifDateCache flush is debounced: repeated scans within the interval rewrite the
+    // cache file at most once; a forced flush (app shutdown) always persists pending data.
+    {
+        std::error_code tec;
+        fs::path fdir = fs::temp_directory_path() / "kujira_exif_flush_test";
+        fs::remove_all(fdir, tec);
+        fs::create_directories(fdir, tec);
+        auto write_fake_jpg = [](const fs::path& dst, int tag) {
+            std::vector<uint8_t> jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04,
+                                        0x4A, 0x46, 0x49, 0x46, 0x00};
+            jpg.push_back(static_cast<uint8_t>(tag));
+            std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(jpg.data()),
+                      static_cast<std::streamsize>(jpg.size()));
+        };
+
+        unsigned c_base = LibraryIndex::exif_date_cache_flush_count();
+        write_fake_jpg(fdir / "a.jpg", 1);
+        LibraryIndex::scan_directory(fdir, SortMode::Date);
+        unsigned c1 = LibraryIndex::exif_date_cache_flush_count();
+        CHECK(c1 >= c_base + 1); // the scan's own (first, un-debounced) flush wrote
+
+        LibraryIndex::flush_exif_dates(false); // nothing dirty -> no-op
+        CHECK(LibraryIndex::exif_date_cache_flush_count() == c1);
+
+        write_fake_jpg(fdir / "b.jpg", 2);
+        LibraryIndex::scan_directory(fdir, SortMode::Date); // dirty, but debounced
+        CHECK(LibraryIndex::exif_date_cache_flush_count() == c1);
+        LibraryIndex::flush_exif_dates(false); // still within the interval
+        CHECK(LibraryIndex::exif_date_cache_flush_count() == c1);
+
+        LibraryIndex::flush_exif_dates(true); // forced: shutdown persists everything
+        CHECK(LibraryIndex::exif_date_cache_flush_count() == c1 + 1);
+        fs::remove_all(fdir, tec);
+    }
 
     std::printf("[PASS] test_exif_dates_and_favorites\n");
 }
@@ -745,6 +814,18 @@ void test_i18n_and_foldable_sections() {
     GalleryView gv;
     gv.set_use_item_sections(true);
     gv.set_items(expanded, true);
+    CHECK(gv.has_displayable_images());
+
+    // A card-only view (archive previews are archive members) has no displayable images
+    GalleryItem archive_card_only;
+    archive_card_only.kind = ItemKind::Directory;
+    MediaKey ar_key;
+    ar_key.file_path = "/x/1.cbz";
+    ar_key.archive_entry = "1/1.jpeg";
+    archive_card_only.previews.push_back(ar_key);
+    gv.set_items({archive_card_only}, true);
+    CHECK(!gv.has_displayable_images());
+
     CHECK(!gv.is_section_collapsed(first_hdr));
     gv.toggle_section_collapsed(first_hdr);
     CHECK(gv.is_section_collapsed(first_hdr));
@@ -775,6 +856,8 @@ void test_zip_and_library_index() {
     // Check LibraryIndex on pics/
     auto items = LibraryIndex::scan_directory(pics_dir, SortMode::Name);
     CHECK(!items.empty());
+    CHECK(LibraryIndex::estimate_scan_bytes({}) == 0);
+    CHECK(LibraryIndex::estimate_scan_bytes(items) > items.size() * sizeof(GalleryItem));
 
     int img_count = 0, dir_count = 0, cbz_count = 0;
     for (const auto& item : items) {
@@ -894,6 +977,50 @@ void test_zip_and_library_index() {
     CHECK(sig1 != sig2);
     fs::remove_all(mon_dir, ec);
 
+    // Zero-byte and non-image zip entries are skipped at listing time, and
+    // extracting a zero-byte entry fails instead of yielding a blank page.
+    fs::path zedge_dir = fs::temp_directory_path() / "kujira_zip_edge_test";
+    fs::remove_all(zedge_dir, ec);
+    fs::create_directories(zedge_dir, ec);
+    fs::path zedge = zedge_dir / "mixed.cbz";
+    std::vector<uint8_t> page(64, 0x7F);
+    CHECK(write_zip_with_entries(zedge, {
+        {"book/1.jpeg", page},
+        {"book/empty.jpeg", {}},
+        {"readme.txt", std::vector<uint8_t>('x')},
+    }));
+    auto zedge_entries = ZipArchive::list_images(zedge);
+    CHECK(zedge_entries.size() == 1);
+    CHECK(zedge_entries[0].name == "book/1.jpeg");
+    std::vector<uint8_t> extracted;
+    CHECK(ZipArchive::extract_file(zedge, "book/1.jpeg", extracted) && !extracted.empty());
+    CHECK(!ZipArchive::extract_file(zedge, "book/empty.jpeg", extracted));
+
+    // Folder cards must count every archive even after the 8-archive probe budget is
+    // spent on entries with no images (regression: imageless archives used to swallow
+    // the count of later real archives).
+    fs::path ucount_dir = fs::temp_directory_path() / "kujira_undercount_test";
+    fs::remove_all(ucount_dir, ec);
+    fs::create_directories(ucount_dir / "many_archives", ec);
+    for (int i = 0; i < 8; ++i) {
+        CHECK(write_zip_with_entries(
+            ucount_dir / "many_archives" / ("empty_" + std::to_string(i) + ".zip"),
+            {{"readme.txt", std::vector<uint8_t>('x')}}));
+    }
+    for (int i = 0; i < 4; ++i) {
+        CHECK(write_zip_with_entries(
+            ucount_dir / "many_archives" / ("vol_" + std::to_string(i) + ".cbz"),
+            {{"vol/1.jpeg", page}}));
+    }
+    auto ucount_cards = LibraryIndex::scan_directory(ucount_dir, SortMode::Name);
+    CHECK(ucount_cards.size() == 1);
+    if (!ucount_cards.empty()) {
+        CHECK(ucount_cards[0].kind == ItemKind::Directory);
+        CHECK(ucount_cards[0].item_count == 4);
+    }
+    fs::remove_all(ucount_dir, ec);
+    fs::remove_all(zedge_dir, ec);
+
     std::printf("[PASS] test_zip_and_library_index\n");
 }
 
@@ -980,6 +1107,40 @@ void test_exif_and_image_ops() {
     // Downscale preserving 2:1 aspect
     SurfacePtr ds = image_ops::downscale_box(surf.get(), 20);
     CHECK(ds && ds->w == 20 && ds->h == 10);
+
+    // Large-ratio pre-filter path: a vertical gradient 2000x1500 -> 384 must keep row
+    // means on the expected ramp (box averaging of a linear gradient is exact except
+    // for edge rows), proving the integer halving pre-filter does not distort output.
+    {
+        SurfacePtr big(SDL_CreateRGBSurfaceWithFormat(0, 2000, 1500, 32, SDL_PIXELFORMAT_RGBA32));
+        CHECK(big != nullptr);
+        auto* bpx = static_cast<uint8_t*>(big->pixels);
+        for (int y = 0; y < 1500; ++y) {
+            uint8_t* row = bpx + y * big->pitch;
+            const uint8_t v = static_cast<uint8_t>(255 * y / 1499);
+            for (int x = 0; x < 2000; ++x) {
+                row[x * 4 + 0] = v;
+                row[x * 4 + 1] = v;
+                row[x * 4 + 2] = v;
+                row[x * 4 + 3] = 255;
+            }
+        }
+        SurfacePtr bigds = image_ops::downscale_box(big.get(), 384);
+        CHECK(bigds && bigds->w == 384 && bigds->h == 288);
+        if (bigds) {
+            const auto* dp = static_cast<const uint8_t*>(bigds->pixels);
+            bool ok = true;
+            for (int y = 0; y < 288 && ok; ++y) {
+                const double expected = 255.0 * (y + 0.5) / 288.0;
+                uint64_t sum = 0;
+                const uint8_t* row = dp + y * bigds->pitch;
+                for (int x = 0; x < 384; ++x) sum += row[x * 4 + 0];
+                const double mean = static_cast<double>(sum) / 384.0;
+                if (std::abs(mean - expected) > 3.0) ok = false;
+            }
+            CHECK(ok);
+        }
+    }
 
     // Rotate 90 CW swaps dimensions
     SurfacePtr rot = image_ops::rotate_cw(surf.get(), 1);
@@ -1310,6 +1471,24 @@ void test_exif_overflow_and_atomic_saves() {
     CHECK(rp2.load(rp_p));
     CHECK(rp2.get_page("book_alpha") == 12);
 
+    // Eviction at the cap is deterministic FIFO (oldest added first), and updating an
+    // existing book does not re-queue it.
+    ReadingProgress ev;
+    for (int i = 0; i < static_cast<int>(ReadingProgress::kMaxBooks); ++i) {
+        ev.set_page("book_" + std::to_string(i), i + 1);
+    }
+    CHECK(ev.get_page("book_0") == 1);
+    CHECK(ev.get_page("book_499") == 500);
+    ev.set_page("book_new", 5); // over cap: evicts book_0 (oldest added)
+    CHECK(ev.get_page("book_0") == 0);
+    CHECK(ev.get_page("book_1") == 2);
+    CHECK(ev.get_page("book_499") == 500);
+    CHECK(ev.get_page("book_new") == 5);
+    ev.set_page("book_5", 9); // update keeps queue position
+    ev.set_page("book_x", 1); // evicts book_1, not book_5
+    CHECK(ev.get_page("book_1") == 0);
+    CHECK(ev.get_page("book_5") == 9);
+
     fs::remove_all(tmp_dir, ec);
     std::printf("[PASS] test_exif_overflow_and_atomic_saves\n");
 }
@@ -1459,6 +1638,53 @@ void test_delete_restore_thumb_and_lightbox_sync() {
         CHECK(lb.prev_image());
         CHECK(lb.current_media() && lb.current_media()->file_path == img1);
         lb.shutdown();
+    }
+
+    // 3. Animated GIF: a multi-frame file loads through the view as an animation, and
+    //    the frame-count / pixel budget policy keeps large animations bounded.
+    {
+        std::vector<uint8_t> gif_bytes = fixtures::base64_decode(kAnimGifBase64);
+        {
+            std::ofstream out(tmp_root / "anim.gif", std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(gif_bytes.data()),
+                      static_cast<std::streamsize>(gif_bytes.size()));
+            CHECK(out.good());
+        }
+        MediaKey k_anim = make_key(tmp_root / "anim.gif");
+        {
+            SDL_Window* win = SDL_CreateWindow("anim_test", 0, 0, 64, 64, SDL_WINDOW_HIDDEN);
+            SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+            CHECK(win && ren);
+            LightboxView lb;
+            lb.open({k_anim}, 0);
+            for (int w = 0; w < 100 && lb.is_loading(); ++w) {
+                lb.update(0.016, ren);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            lb.update(0.016, ren);
+            CHECK(lb.is_animating());
+            lb.shutdown();
+
+            // EXIF arrives with the async load (no synchronous read on the UI thread).
+            {
+                LightboxView lb2;
+                lb2.open({make_key(fixtures::library().loose_jpg)}, 0);
+                for (int w = 0; w < 100 && lb2.is_loading(); ++w) {
+                    lb2.update(0.016, ren);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                lb2.update(0.016, ren);
+                CHECK(lb2.current_exif().date_taken_epoch > 0);
+                lb2.shutdown();
+            }
+            SDL_DestroyRenderer(ren);
+            SDL_DestroyWindow(win);
+        }
+        // 2000x2000 frames (~16 MB RGBA each) must stop well before the 240-frame cap.
+        CHECK(LightboxView::anim_frames_within_budget(240, 2000ULL * 2000ULL) == 37);
+        CHECK(LightboxView::anim_frames_within_budget(10, 2000ULL * 2000ULL) == 10);
+        CHECK(LightboxView::anim_frames_within_budget(5000, 1000ULL * 1000ULL) == 150);
+        CHECK(LightboxView::anim_frames_within_budget(240, 0) == 240);
     }
 
     fs::remove_all(tmp_root, ec);

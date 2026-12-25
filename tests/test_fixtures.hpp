@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace fixtures {
 
@@ -24,5 +25,8 @@ const Library& library();
 
 // Removes the generated fixture tree. Safe to call more than once.
 void cleanup();
+
+// Decodes standard base64 text (used for embedded synthetic media fixtures).
+std::vector<uint8_t> base64_decode(const std::string& in);
 
 } // namespace fixtures

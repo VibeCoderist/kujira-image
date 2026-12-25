@@ -2,6 +2,7 @@
 #include "core/FramePacer.hpp"
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
+#include "core/Strings.hpp"
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
 #include "index/LibraryIndex.hpp"
@@ -17,11 +18,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <thread>
 
 namespace kujira {
 
 namespace fs = std::filesystem;
+
+// Upper bound (estimated bytes) for the recent-scan cache; oldest entries are evicted
+// first once a new scan would exceed it (see the gallery-scan completion block).
+constexpr std::size_t kScanCacheMaxBytes = 256ULL * 1024ULL * 1024ULL;
 
 App::~App() {
     shutdown();
@@ -284,7 +290,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
         std::fprintf(stderr, "Kujira: Warning: no system UI font found.\n");
     }
 #ifdef _WIN32
-    {
+    if (std::getenv("KUJIRA_DEBUG")) {
         SDL_RendererInfo rinfo{};
         SDL_GetRendererInfo(renderer_, &rinfo);
         std::fprintf(stderr, "Kujira: renderer=%s font_ok=%d font=%s\n",
@@ -1199,6 +1205,8 @@ void App::wire_callbacks() {
 
 void App::invalidate_scan_cache() {
     gallery_scan_cache_.clear();
+    scan_cache_order_.clear();
+    scan_cache_bytes_ = 0;
     LibraryIndex::clear_inspect_cache();
     if (thumbs_) thumbs_->clear_failed();
 }
@@ -1256,6 +1264,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
             gallery_.set_use_item_sections(use_expanded);
             gallery_.set_group_by_date(group_by_date);
             gallery_all_items_ = std::move(cached);
+            rebuild_item_search_caches();
             apply_gallery_filter(reset_scroll, restore_scroll_y);
             sync_topbar();
             return;
@@ -1347,14 +1356,7 @@ void App::sync_topbar() {
                                settings_.reverse_zoom, settings_.touch_momentum);
     topbar_.set_frameless_tiles(settings_.frameless_gallery_tiles);
     topbar_.set_remember_light_level(settings_.remember_light_level);
-    bool has_imgs = false;
-    for (const auto& gi : gallery_.items()) {
-        if (is_media_kind(gi.kind) &&
-            !(!gi.previews.empty() && gi.previews[0].is_archive_member())) {
-            has_imgs = true;
-            break;
-        }
-    }
+    bool has_imgs = gallery_.has_displayable_images();
     topbar_.set_gallery_has_images(has_imgs);
     topbar_.set_file_manager_mode(gallery_.file_manager_mode());
     topbar_.set_slideshow_state(lightbox_.slideshow_active(), settings_.slideshow_interval_sec);
@@ -1401,8 +1403,10 @@ void App::sync_topbar() {
             topbar_.set_title(tr_fmt("menu.import_device", import_source_name_),
                               tr_fmt("import.selected_sub", std::to_string(sel), std::to_string(total)));
             topbar_.set_import_state(sel, default_import_dest(), settings_.import_use_subfolders,
-                                     settings_.import_naming, import_running_.load(),
-                                     import_done_.load(), import_total_.load(), false, app_time_sec_);
+                                     settings_.import_naming, import_active(),
+                                     active_import_ ? active_import_->done.load() : 0,
+                                     active_import_ ? active_import_->total.load() : 0,
+                                     false, app_time_sec_);
         }
     } else if (view_state_ == ViewState::Lightbox) {
         topbar_.set_mode(TopBarMode::Lightbox);
@@ -1434,7 +1438,7 @@ void App::open_import_session(const std::string& source_name,
                               const fs::path& source_dir,
                               const std::string& wpd_device_id,
                               bool is_device) {
-    if (import_running_.load()) return;
+    if (import_active()) return;
     saved_gallery_scroll_ = gallery_.scroll_y();
     import_source_name_ = source_name.empty() ? "Device" : source_name;
     import_source_dir_ = source_dir;
@@ -1531,39 +1535,39 @@ void App::start_async_import_scan() {
 }
 
 void App::start_async_import() {
-    if (import_running_.load()) return;
+    if (import_active()) return;
     int total = gallery_.selected_count();
     if (total <= 0) return;
-
-    if (import_thread_.joinable()) import_thread_.join();
 
     auto items_copy = gallery_.items();
     auto sel_copy = gallery_.selected_flags();
     fs::path dest = default_import_dest();
     ImportNaming naming = settings_.import_use_subfolders ? settings_.import_naming : ImportNaming::Flat;
 
-    import_cancel_.store(false, std::memory_order_release);
-    import_finished_.store(false, std::memory_order_release);
-    import_done_.store(0, std::memory_order_release);
-    import_total_.store(total, std::memory_order_release);
-    import_running_.store(true, std::memory_order_release);
+    auto job = std::make_shared<ImportJob>();
+    job->total.store(total, std::memory_order_release);
+    active_import_ = job;
     sync_topbar();
 
-    import_thread_ = std::thread([this, items_copy = std::move(items_copy),
-                                  sel_copy = std::move(sel_copy), dest, naming]() {
+    bg_pool_.enqueue(95, 0, [this, job, items_copy = std::move(items_copy),
+                             sel_copy = std::move(sel_copy), dest, naming]() {
         ImportResult res = Importer::run_import(
             items_copy, sel_copy, dest, naming,
-            [this](int done, int /*tot*/) {
-                import_done_.store(done, std::memory_order_release);
+            [job](int done, int /*tot*/) {
+                job->done.store(done, std::memory_order_release);
             },
-            &import_cancel_);
+            &job->cancel);
         {
-            std::lock_guard<std::mutex> lock(import_result_mutex_);
-            import_result_ = std::move(res);
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->result = std::move(res);
         }
-        import_running_.store(false, std::memory_order_release);
-        import_finished_.store(true, std::memory_order_release);
+        job->running.store(false, std::memory_order_release);
+        job->finished.store(true, std::memory_order_release);
     });
+}
+
+bool App::import_active() const {
+    return active_import_ && active_import_->running.load(std::memory_order_acquire);
 }
 
 bool App::poll_devices_if_due(double dt) {
@@ -1602,7 +1606,7 @@ bool App::poll_devices_if_due(double dt) {
     device_poll_timer_ += dt;
     if (device_poll_timer_ < 2.5 || active_device_poll_) return changed;
     if ((active_scan_ && active_scan_->running.load(std::memory_order_acquire)) ||
-        import_running_.load()) {
+        import_active()) {
         return changed;
     }
 
@@ -1826,25 +1830,35 @@ void App::toggle_filter_bar(bool open) {
     sync_topbar();
 }
 
+void App::rebuild_item_search_caches() {
+    // Parallel to gallery_all_items_: lowercase name+section key and lowercase month
+    // label, so filtering per keystroke never re-lowercases or re-formats every item.
+    all_item_search_keys_.clear();
+    all_item_month_labels_.clear();
+    all_item_search_keys_.reserve(gallery_all_items_.size());
+    all_item_month_labels_.reserve(gallery_all_items_.size());
+    for (const auto& it : gallery_all_items_) {
+        std::string key = ascii_lower(it.name);
+        key.push_back('\x1');
+        key.append(ascii_lower(it.section_header));
+        all_item_search_keys_.push_back(std::move(key));
+        int64_t ts = it.date_taken > 0 ? it.date_taken : it.mtime;
+        all_item_month_labels_.push_back(ts > 0 ? ascii_lower(format_month_year(ts)) : std::string());
+    }
+}
+
 void App::apply_gallery_filter(bool reset_scroll, double restore_scroll_y) {
     if (filter_query_.empty() && filter_kind_ == GalleryFilterKind::All) {
         gallery_.set_items(gallery_all_items_, reset_scroll);
     } else {
-        std::string needle = filter_query_;
-        std::transform(needle.begin(), needle.end(), needle.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-        auto contains_ci = [&needle](const std::string& hay) {
-            if (hay.empty()) return false;
-            std::string low = hay;
-            std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
-            return low.find(needle) != std::string::npos;
-        };
+        std::string needle = ascii_lower(filter_query_);
+        if (all_item_search_keys_.size() != gallery_all_items_.size()) {
+            rebuild_item_search_caches(); // defensive: keep the caches aligned
+        }
         std::vector<GalleryItem> filtered;
         filtered.reserve(gallery_all_items_.size());
-        for (const auto& it : gallery_all_items_) {
+        for (size_t i = 0; i < gallery_all_items_.size(); ++i) {
+            const auto& it = gallery_all_items_[i];
             if (filter_kind_ == GalleryFilterKind::Photos && it.kind != ItemKind::Image) {
                 continue;
             }
@@ -1859,12 +1873,12 @@ void App::apply_gallery_filter(bool reset_scroll, double restore_scroll_y) {
                 filtered.push_back(it);
                 continue;
             }
-            if (contains_ci(it.name) || contains_ci(it.section_header)) {
+            if (all_item_search_keys_[i].find(needle) != std::string::npos) {
                 filtered.push_back(it);
                 continue;
             }
             int64_t ts = it.date_taken > 0 ? it.date_taken : it.mtime;
-            if (ts > 0 && contains_ci(format_month_year(ts))) {
+            if (ts > 0 && all_item_month_labels_[i].find(needle) != std::string::npos) {
                 filtered.push_back(it);
             }
         }
@@ -1888,7 +1902,6 @@ void App::enter_gallery_select_mode() {
 
 void App::exit_gallery_select_mode() {
     gallery_select_mode_ = false;
-    gallery_select_mode_ = false;
     gallery_.set_selection_mode(false);
     monitor_.set_extra_dir(current_subdir_);
     sync_topbar();
@@ -1903,6 +1916,7 @@ void App::copy_or_move_paths(const std::vector<fs::path>& chosen, bool move_file
     if (!dest) return;
 
     int done_count = 0;
+    int kept_count = 0; // cross-device moves whose source delete failed (copy remains)
     bool fav_changed = false;
     std::error_code ec;
     fs::create_directories(*dest, ec);
@@ -1929,11 +1943,15 @@ void App::copy_or_move_paths(const std::vector<fs::path>& chosen, bool move_file
             if (!ec) {
                 ok = true;
             } else {
+                // Cross-device move: copy then delete the source. Even if the delete
+                // fails, a valid copy exists at the destination, so count it as moved
+                // (the original stays behind instead of being reported as a failure).
                 ec.clear();
                 if (fs::copy_file(src, out, fs::copy_options::none, ec) && !ec) {
-                    ec.clear();
-                    fs::remove(src, ec);
-                    ok = !ec;
+                    ok = true;
+                    std::error_code rem_ec;
+                    fs::remove(src, rem_ec);
+                    if (rem_ec) ++kept_count;
                 }
             }
         } else {
@@ -1965,9 +1983,12 @@ void App::copy_or_move_paths(const std::vector<fs::path>& chosen, bool move_file
             reload_gallery(false, old_y);
         }
     }
-    show_toast(tr_fmt(move_files ? "toast.batch_moved" : "toast.batch_copied",
-                      std::to_string(done_count), path_filename_utf8(*dest)),
-               3.5);
+    std::string move_msg = tr_fmt(move_files ? "toast.batch_moved" : "toast.batch_copied",
+                                  std::to_string(done_count), path_filename_utf8(*dest));
+    if (kept_count > 0) {
+        move_msg += "  (" + std::to_string(kept_count) + " originals kept in place)";
+    }
+    show_toast(move_msg, 3.5);
 }
 
 void App::batch_copy_selected() {
@@ -2228,8 +2249,8 @@ void App::navigate_back() {
             active_scan_->cancel.store(true, std::memory_order_release);
             active_scan_.reset();
         }
-        if (import_running_.load()) {
-            import_cancel_.store(true, std::memory_order_release);
+        if (import_active()) {
+            active_import_->cancel.store(true, std::memory_order_release);
             show_toast(tr("toast.cancelling_import"));
             return;
         }
@@ -2456,19 +2477,10 @@ int App::run() {
     bool needs_redraw = true;
     bool was_animating = false;
 
-    auto display_target_dt = [this]() -> double {
-        SDL_DisplayMode dm{};
-        int disp = window_ ? std::max(0, SDL_GetWindowDisplayIndex(window_)) : 0;
-        if (SDL_GetCurrentDisplayMode(disp, &dm) == 0 &&
-            dm.refresh_rate >= 30 && dm.refresh_rate <= 360) {
-            return 1.0 / static_cast<double>(dm.refresh_rate);
-        }
-        return 1.0 / 60.0;
-    };
-    double target_dt = display_target_dt();
-    double vsync_dt = target_dt;
-    double prev_raw_dt = target_dt;
-    FramePacer pacer(target_dt);
+    timing_.target_dt = display_target_dt();
+    timing_.vsync_dt = timing_.target_dt;
+    double prev_raw_dt = timing_.target_dt;
+    timing_.pacer = FramePacer(timing_.target_dt);
     int fast_present_streak = 0;
     bool vsync_broken = !has_vsync_;
     bool pace_active = false;
@@ -2480,44 +2492,12 @@ int App::run() {
     double steady_dt_ref = 0.0;
     int steady_dt_count = 0;
 
-    // Optional --frame-stats diagnostics & on-screen collapsible HUD (zero cost when disabled)
-    double stats_accum_sec = 0.0;
-    int stats_frames = 0;
-    int stats_drops = 0;
-    double stats_min_dt = 1e9;
-    double stats_max_dt = 0.0;
-    double stats_max_cpu = 0.0;
-    double stats_max_upd = 0.0;
-    double stats_max_rnd = 0.0;
-    double stats_max_present = 0.0;
-
-    double hud_accum_sec = 0.0;
-    int hud_frames = 0;
-    int hud_drops = 0;
-    double hud_min_dt = 1e9;
-    double hud_max_dt = 0.0;
-    double hud_max_cpu = 0.0;
-    double hud_max_upd = 0.0;
-    double hud_max_rnd = 0.0;
-    double hud_max_present = 0.0;
-
-    double disp_fps = 0.0;
-    double disp_avg_dt_ms = target_dt * 1000.0;
-    double disp_min_dt_ms = target_dt * 1000.0;
-    double disp_max_dt_ms = target_dt * 1000.0;
-    double disp_cpu_ms = 0.0;
-    double disp_upd_ms = 0.0;
-    double disp_rnd_ms = 0.0;
-    double disp_present_ms = 0.0;
-    int disp_drops = 0;
-    int disp_cap_fps = static_cast<int>(std::round(pacer.target_fps()));
-    int disp_native_fps = static_cast<int>(std::round(pacer.native_fps()));
     if (frame_stats_) {
         SDL_RendererInfo ri{};
         SDL_GetRendererInfo(renderer_, &ri);
         std::fprintf(stderr,
                      "[frame-stats] renderer=%s has_vsync=%d target_ms=%.3f\n",
-                     ri.name ? ri.name : "?", has_vsync_ ? 1 : 0, target_dt * 1000.0);
+                     ri.name ? ri.name : "?", has_vsync_ ? 1 : 0, timing_.target_dt * 1000.0);
         std::fflush(stderr);
     }
 
@@ -2528,7 +2508,7 @@ int App::run() {
         const bool gallery_scan_active = (view_state_ == ViewState::Gallery && active_gallery_scan_ != nullptr);
         const bool gallery_whale_visible =
             gallery_scan_active && (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14);
-        const bool copy_active = import_running_.load(std::memory_order_acquire);
+        const bool copy_active = import_active();
 
         const bool toast_fading = (toast_timer_ > 0.0 && toast_timer_ <= 0.75);
         bool animating = scan_active || gallery_whale_visible || copy_active || toast_fading;
@@ -2563,16 +2543,16 @@ int App::run() {
         if (!needs_redraw && !animating && !thumbs_ready) {
             throttle_pace_active = false;
             int wait_ms = (thumbs_busy || gallery_settling) ? 10 : (waiting_io ? 50 : 250);
-            if (SDL_WaitEventTimeout(&first_event, wait_ms) != 0) {
+            if (SDL_WaitEventTimeout(&first_event, wait_ms) == 1) {
                 have_first_event = true;
                 needs_redraw = true;
             }
-        } else if (was_animating && animating && pacer.is_throttled() && !vsync_broken) {
+        } else if (was_animating && animating && timing_.pacer.is_throttled() && !vsync_broken) {
             // Adaptive 10-FPS step pacing: advance a continuous fractional deadline
             // (e.g. 20 ms for 50 fps, 25 ms for 40 fps, 33.3 ms for 30 fps) and sleep
             // BEFORE polling input & rendering so input stays snappy while yielding GPU/CPU.
             auto paced_dur = std::chrono::duration_cast<clock::duration>(
-                std::chrono::duration<double>(pacer.paced_dt()));
+                std::chrono::duration<double>(timing_.pacer.paced_dt()));
             auto now = clock::now();
             if (!throttle_pace_active || throttle_deadline < now - paced_dur) {
                 throttle_deadline = last_present_end + paced_dur;
@@ -2598,12 +2578,12 @@ int App::run() {
         double raw_dt = std::chrono::duration<double>(frame_start - prev_time).count();
         prev_time = frame_start;
 
-        // Self-calibrate vsync_dt gently to true display VSync period (only in 1x gear so
+        // Self-calibrate timing_.vsync_dt gently to true display VSync period (only in 1x gear so
         // intentional 2x/3x pacing is never mistaken for a 30 Hz monitor!).
-        if (was_animating && has_vsync_ && !vsync_broken && !pacer.is_throttled() &&
+        if (was_animating && has_vsync_ && !vsync_broken && !timing_.pacer.is_throttled() &&
             raw_dt >= 0.0025 && raw_dt <= 0.04) {
-            if (std::abs(raw_dt - vsync_dt) <= vsync_dt * 0.25) {
-                vsync_dt = 0.98 * vsync_dt + 0.02 * raw_dt;
+            if (std::abs(raw_dt - timing_.vsync_dt) <= timing_.vsync_dt * 0.25) {
+                timing_.vsync_dt = 0.98 * timing_.vsync_dt + 0.02 * raw_dt;
                 steady_dt_count = 0;
             } else {
                 if (steady_dt_count == 0 ||
@@ -2615,8 +2595,8 @@ int App::run() {
                     steady_dt_sum += raw_dt;
                     ++steady_dt_count;
                     if (steady_dt_count >= 8) {
-                        vsync_dt = steady_dt_sum / static_cast<double>(steady_dt_count);
-                        target_dt = vsync_dt;
+                        timing_.vsync_dt = steady_dt_sum / static_cast<double>(steady_dt_count);
+                        timing_.target_dt = timing_.vsync_dt;
                         steady_dt_count = 0;
                     }
                 }
@@ -2624,13 +2604,12 @@ int App::run() {
         }
 
         // Swap-queue-immune VSync dt with adaptive gear pacing
-        const double step_dt = vsync_broken ? target_dt : vsync_dt;
-        pacer.set_base_dt(step_dt);
+        const double step_dt = vsync_broken ? timing_.target_dt : timing_.vsync_dt;
+        timing_.pacer.set_base_dt(step_dt);
         bool missed_beat = false;
-        const double dt = pacer.compute_dt(raw_dt, prev_raw_dt, was_animating, vsync_broken, missed_beat);
+        const double dt = timing_.pacer.compute_dt(raw_dt, prev_raw_dt, was_animating, vsync_broken, missed_beat);
         if (missed_beat && frame_stats_) {
-            ++stats_drops;
-            ++hud_drops;
+            frame_stats_hud_.note_drop();
         }
         prev_raw_dt = raw_dt;
         app_time_sec_ += std::clamp(raw_dt, 0.0, 0.5);
@@ -2648,7 +2627,398 @@ int App::run() {
         const int top_bar_h = is_fullscreen_ ? 0 : topbar_.total_height();
         Rect content_vp{0, top_bar_h, win_w, std::max(1, win_h - top_bar_h)};
 
-        auto process_event = [&](const SDL_Event& e) {
+        if (have_first_event) {
+            process_event(first_event, content_vp, needs_redraw);
+        }
+        SDL_Event e;
+        while (running_ && SDL_PollEvent(&e)) {
+            process_event(e, content_vp, needs_redraw);
+        }
+        if (!running_) break;
+
+        collect_async_results(raw_dt, needs_redraw);
+
+        auto upd_start = clock::now();
+        // Pause background gallery thumbnail GPU uploads during StripReader momentum, and keep
+        // gallery upload budget ultra-tight during gallery coasting so VSync never stalls a frame.
+        const bool strip_coasting =
+            (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+        const bool gallery_coasting =
+            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+             gallery_.is_animating());
+        // Shed GPU thumbnail upload work when downshifted under heavy system load
+        const bool shed_uploads = (timing_.pacer.throttle_level() >= 3 && gallery_coasting);
+        if (thumbs_ && !strip_coasting && !shed_uploads) {
+            double budget_ms = gallery_coasting ? 2.5 : (animating ? 3.5 : 10.0);
+            if (timing_.pacer.is_throttled()) {
+                budget_ms = gallery_coasting ? 0.6 : (animating ? 1.4 : 4.0);
+            }
+            if (thumbs_->pump_uploads(renderer_, budget_ms) > 0) {
+                needs_redraw = true;
+            }
+        }
+
+        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+            if (gallery_.update(dt, content_vp)) needs_redraw = true;
+        } else if (view_state_ == ViewState::Lightbox) {
+            if (lightbox_.update(dt, renderer_)) needs_redraw = true;
+        } else if (view_state_ == ViewState::StripReader) {
+            if (strip_reader_.update(dt, content_vp, renderer_)) {
+                std::string sub = strip_reader_.page_subtitle();
+                if (sub != last_strip_subtitle_) {
+                    last_strip_subtitle_ = sub;
+                    topbar_.set_title(strip_reader_.title(), sub);
+                }
+                needs_redraw = true;
+            }
+        }
+        auto upd_end = clock::now();
+
+        // Fullscreen slideshow auto-hide: fade out TopBar & cursor after 2.5s idle
+        const bool in_fs_slideshow =
+            (view_state_ == ViewState::Lightbox && lightbox_.slideshow_active() && is_fullscreen_);
+        if (in_fs_slideshow && !topbar_.dropdown_open()) {
+            slideshow_idle_sec_ += std::clamp(raw_dt, 0.0, 0.5);
+            if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= 2.5) {
+                slideshow_chrome_hidden_ = true;
+                set_cursor_visible(false);
+                needs_redraw = true;
+            }
+        } else {
+            slideshow_idle_sec_ = 0.0;
+            if (slideshow_chrome_hidden_) {
+                slideshow_chrome_hidden_ = false;
+                set_cursor_visible(true);
+                needs_redraw = true;
+            }
+        }
+        lightbox_.set_chrome_hidden(slideshow_chrome_hidden_);
+
+        // Fullscreen TopBar auto-hide: stays hidden until cursor approaches top edge; hides cleanly
+        // 0.30s after cursor moves away (unless pinned by a dropdown, search bar, edit studio, or drag).
+        if (is_fullscreen_ && fs_topbar_visible_) {
+            if (is_topbar_pinned_in_fullscreen()) {
+                fs_topbar_hide_timer_ = 0.0;
+            } else {
+                int mx = 0, my = 0;
+                uint32_t mbtn = SDL_GetMouseState(&mx, &my);
+                if (my <= topbar_.total_height() + 18 || (mbtn & SDL_BUTTON_LMASK) != 0) {
+                    fs_topbar_hide_timer_ = 0.0;
+                } else {
+                    fs_topbar_hide_timer_ += std::clamp(raw_dt, 0.0, 0.5);
+                    if (fs_topbar_hide_timer_ >= 0.30) {
+                        fs_topbar_visible_ = false;
+                        fs_topbar_hide_timer_ = 0.0;
+                        topbar_.clear_hover();
+                        needs_redraw = true;
+                    }
+                }
+            }
+        }
+
+        // Flush debounced slider/zoom settings writes after brief idle
+        flush_settings_if_due(std::clamp(raw_dt, 0.0, 0.5), false);
+
+        if (toast_timer_ > 0.0) {
+            const double prev_toast = toast_timer_;
+            toast_timer_ = std::max(0.0, toast_timer_ - std::clamp(raw_dt, 0.0, 0.5));
+            // Only force redraws while fading out (<= 0.75s) or on final disappearance
+            if (toast_timer_ <= 0.75 || prev_toast <= 0.75) {
+                needs_redraw = true;
+            }
+        }
+
+        // Skip rendering completely when idle — keeps idle CPU at ~0%!
+        if (!needs_redraw) {
+            timing_.pacer.on_idle(std::clamp(raw_dt, 0.0, 0.5));
+            was_animating = false;
+            pace_active = false;
+            throttle_pace_active = false;
+            fast_present_streak = 0;
+            steady_dt_count = 0;
+            continue;
+        }
+
+        const bool show_top = is_topbar_shown();
+        const int render_top_h = is_fullscreen_ ? 0 : topbar_.total_height();
+        content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
+
+        bool hand = false;
+        if (frame_stats_hud_.hover()) {
+            hand = true;
+        } else if (rename_open_) {
+            hand = (rename_hover_btn_ > 0);
+        } else {
+            hand = show_top && topbar_.wants_hand_cursor();
+            if (!hand) {
+                if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+                    hand = gallery_.wants_hand_cursor();
+                } else if (view_state_ == ViewState::Lightbox) {
+                    hand = lightbox_.wants_hand_cursor();
+                } else if (view_state_ == ViewState::StripReader) {
+                    hand = strip_reader_.wants_hand_cursor();
+                }
+            }
+        }
+        update_cursor(hand);
+
+        auto rnd_start = clock::now();
+        const ThemePalette& theme = theme_palette(settings_.theme);
+        ui_draw::set_color(renderer_, theme.bg);
+        SDL_RenderClear(renderer_);
+
+        if (view_state_ == ViewState::Gallery && active_gallery_scan_ &&
+            (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14)) {
+            int cx = content_vp.x + content_vp.w / 2;
+            int cy = content_vp.y + content_vp.h / 2 - 20;
+            vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
+                                              theme.accent, theme.text_muted);
+        } else if (view_state_ == ViewState::Import && active_scan_ &&
+            active_scan_->running.load(std::memory_order_acquire) &&
+            gallery_.items().size() < 3) {
+            int cx = content_vp.x + content_vp.w / 2;
+            int cy = content_vp.y + content_vp.h / 2 - 20;
+            vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
+                                              theme.accent, theme.text_muted);
+
+            std::string cur_dir;
+            {
+                std::lock_guard<std::mutex> lock(active_scan_->mutex);
+                cur_dir = active_scan_->current_folder;
+            }
+            std::string line1 = tr_fmt("import.scanning_title", import_source_name_);
+            std::string line2 = tr_fmt("import.scanning_found",
+                                       std::to_string(active_scan_->found_count.load()));
+            if (!cur_dir.empty()) line2 += "  -  " + cur_dir;
+
+            int w1 = 0, h1 = 0, w2 = 0, h2 = 0;
+            fonts_.measure(line1, 17, w1, h1);
+            fonts_.measure(line2, 13, w2, h2);
+            fonts_.draw_text(renderer_, line1, cx - w1 / 2, cy + 62, 17, theme.text);
+            fonts_.draw_text(renderer_, line2, cx - w2 / 2, cy + 88, 13, theme.text_muted);
+        } else if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+            gallery_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
+        } else if (view_state_ == ViewState::Lightbox) {
+            lightbox_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
+        } else if (view_state_ == ViewState::StripReader) {
+            strip_reader_.render(renderer_, content_vp, theme, fonts_);
+        }
+
+        if (show_top) {
+            topbar_.layout(win_w, fonts_);
+            if (is_fullscreen_) {
+                const int bar_h = topbar_.total_height();
+                ui_draw::fill_rect(renderer_, Rect{0, bar_h, win_w, 2}, Color{0, 0, 0, 80});
+                ui_draw::fill_rect(renderer_, Rect{0, bar_h + 2, win_w, 2}, Color{0, 0, 0, 42});
+                ui_draw::fill_rect(renderer_, Rect{0, bar_h + 4, win_w, 2}, Color{0, 0, 0, 18});
+            }
+            topbar_.render(renderer_, theme, fonts_);
+        }
+
+        if (rename_open_) {
+            ui_draw::fill_rect(renderer_, Rect{0, 0, win_w, win_h}, Color{5, 11, 18, 155});
+
+            const int mw = std::min(460, std::max(280, win_w - 36));
+            const int mh = 166;
+            rename_modal_rect_ = Rect{(win_w - mw) / 2, (win_h - mh) / 2, mw, mh};
+            ui_draw::fill_rounded_rect(renderer_,
+                                       Rect{rename_modal_rect_.x + 2, rename_modal_rect_.y + 6,
+                                            rename_modal_rect_.w, rename_modal_rect_.h},
+                                       12, Color{0, 0, 0, 95});
+            ui_draw::fill_rounded_rect(renderer_, rename_modal_rect_, 12, theme.topbar_bg);
+            ui_draw::draw_rounded_rect(renderer_, rename_modal_rect_, 12, theme.accent);
+
+            const std::string title = tr("dialog.rename_title", "Rename");
+            fonts_.draw_text(renderer_, title, rename_modal_rect_.x + 20,
+                             rename_modal_rect_.y + 18, 16, theme.text);
+
+            Rect box{rename_modal_rect_.x + 20, rename_modal_rect_.y + 52, mw - 40, 38};
+            ui_draw::fill_rounded_rect(renderer_, box, 8, theme.bg);
+            ui_draw::draw_rounded_rect(renderer_, box, 8, theme.accent);
+
+            int ext_w = 0, ext_h = 0;
+            if (!rename_ext_.empty()) {
+                fonts_.measure(rename_ext_, 14, ext_w, ext_h);
+            }
+            const int text_avail = std::max(40, box.w - 24 - (ext_w > 0 ? ext_w + 8 : 0));
+            std::string shown_stem = rename_stem_;
+            int sw = 0, sh = 0;
+            fonts_.measure(shown_stem, 14, sw, sh);
+            while (sw > text_avail && shown_stem.size() > 1) {
+                size_t cut = 1;
+                while (cut < shown_stem.size() &&
+                       (static_cast<unsigned char>(shown_stem[cut]) & 0xC0) == 0x80) {
+                    ++cut;
+                }
+                shown_stem.erase(0, cut);
+                fonts_.measure(shown_stem, 14, sw, sh);
+            }
+            const int ty = box.y + (box.h - 16) / 2;
+            fonts_.draw_text(renderer_, shown_stem, box.x + 12, ty, 14, theme.text);
+            ui_draw::fill_rect(renderer_, Rect{box.x + 12 + sw + 1, box.y + 8, 2, box.h - 16},
+                               theme.accent);
+            if (!rename_ext_.empty()) {
+                fonts_.draw_text(renderer_, rename_ext_, box.x + box.w - ext_w - 10, ty, 14,
+                                 theme.text_muted);
+            }
+
+            const std::string ok_lbl = tr("dialog.rename_ok", "Rename");
+            const std::string cancel_lbl = tr("dialog.cancel", "Cancel");
+            int ow = 0, oh = 0, cw = 0, ch = 0;
+            fonts_.measure(ok_lbl, 14, ow, oh);
+            fonts_.measure(cancel_lbl, 14, cw, ch);
+            const int btn_h = 34;
+            const int ok_w = std::max(88, ow + 28);
+            const int cancel_w = std::max(84, cw + 28);
+            const int btn_y = rename_modal_rect_.y + mh - btn_h - 18;
+            rename_ok_rect_ = Rect{rename_modal_rect_.x + mw - 20 - ok_w, btn_y, ok_w, btn_h};
+            rename_cancel_rect_ = Rect{rename_ok_rect_.x - 10 - cancel_w, btn_y, cancel_w, btn_h};
+
+            ui_draw::fill_rounded_rect(renderer_, rename_cancel_rect_, 8,
+                                       rename_hover_btn_ == 1 ? theme.button_hover : theme.button_bg);
+            ui_draw::draw_rounded_rect(renderer_, rename_cancel_rect_, 8, theme.topbar_border);
+            fonts_.draw_text(renderer_, cancel_lbl,
+                             rename_cancel_rect_.x + (rename_cancel_rect_.w - cw) / 2,
+                             rename_cancel_rect_.y + (rename_cancel_rect_.h - ch) / 2,
+                             14, theme.text);
+
+            ui_draw::fill_rounded_rect(renderer_, rename_ok_rect_, 8,
+                                       rename_hover_btn_ == 2 ? theme.accent_hover : theme.accent);
+            fonts_.draw_text(renderer_, ok_lbl,
+                             rename_ok_rect_.x + (rename_ok_rect_.w - ow) / 2,
+                             rename_ok_rect_.y + (rename_ok_rect_.h - oh) / 2,
+                             14, theme.text_on_accent);
+        }
+
+        if (toast_timer_ > 0.0 && !toast_text_.empty()) {
+            int tw = 0, th = 0;
+            fonts_.measure(toast_text_, 14, tw, th);
+            int pw = tw + 28;
+            int ph = th + 14;
+            Rect pill{(win_w - pw) / 2, win_h - ph - 22, pw, ph};
+            uint8_t alpha = static_cast<uint8_t>(std::clamp(toast_timer_ * 1.5, 0.0, 1.0) * 230.0);
+            ui_draw::fill_rounded_rect(renderer_, pill, 9, theme.badge_bg.with_alpha(alpha));
+            ui_draw::draw_rounded_rect(renderer_, pill, 9, theme.accent.with_alpha(alpha));
+            fonts_.draw_text(renderer_, toast_text_, pill.x + 14, pill.y + 7, 14,
+                             theme.badge_text.with_alpha(alpha));
+        }
+
+        frame_stats_hud_.render(renderer_, theme, fonts_, win_w, win_h);
+
+        if (!is_maximized_ && !is_fullscreen_) {
+            ui_draw::set_color(renderer_, theme.topbar_border);
+            SDL_Rect border{0, 0, win_w, win_h};
+            SDL_RenderDrawRect(renderer_, &border);
+        }
+
+        auto present_start = clock::now();
+        SDL_RenderPresent(renderer_);
+        auto present_end = clock::now();
+        last_present_end = present_end;
+        needs_redraw = false;
+
+        // Track whether we're actively animating going into the NEXT frame (using post-update state
+        // ONLY — never stale top-of-frame `animating`, so idle waits after a flick never look like drops!)
+        const bool view_still_anim =
+            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+             gallery_.is_animating()) ||
+            (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
+            (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
+        const bool toast_still_fading = (toast_timer_ > 0.0 && toast_timer_ <= 0.75);
+        bool still_animating = scan_active || gallery_whale_visible || copy_active ||
+                               toast_still_fading || view_still_anim;
+
+        const double cpu_sec = std::chrono::duration<double>(present_start - frame_start).count();
+        const double upd_sec = std::chrono::duration<double>(upd_end - upd_start).count();
+        const double rnd_sec = std::chrono::duration<double>(present_start - rnd_start).count();
+        const double present_sec = std::chrono::duration<double>(present_end - present_start).count();
+        const double frame_sec = std::chrono::duration<double>(present_end - frame_start).count();
+
+        if (was_animating) {
+            timing_.pacer.observe_frame(raw_dt, cpu_sec, frame_sec, missed_beat, vsync_broken);
+        }
+
+        if (frame_stats_) {
+            if (was_animating) {
+                frame_stats_hud_.observe(raw_dt, cpu_sec, upd_sec, rnd_sec, present_sec,
+                                         step_dt, vsync_broken,
+                                         timing_.pacer.target_fps(),
+                                         timing_.pacer.native_fps());
+            } else {
+                frame_stats_hud_.refresh_caps(timing_.pacer.target_fps(),
+                                              timing_.pacer.native_fps());
+            }
+        }
+
+        was_animating = still_animating;
+
+        if (still_animating) {
+            // Only fall back to software pacing if VSync is genuinely absent/non-blocking
+            // (8 consecutive frames completing in < 2.5ms, impossible on <= 360Hz hardware VSync).
+            // Never sleep after a working VSync present, which causes missed VSync beats!
+            if (has_vsync_) {
+                if (frame_sec < 0.0025) {
+                    ++fast_present_streak;
+                    if (fast_present_streak >= 8) {
+                        vsync_broken = true;
+                    }
+                } else {
+                    fast_present_streak = 0;
+                    if (vsync_broken && present_sec >= timing_.target_dt * 0.55) {
+                        vsync_broken = false;
+                        pace_active = false;
+                    }
+                }
+            }
+
+            if (vsync_broken) {
+                auto target_dur = std::chrono::duration_cast<clock::duration>(
+                    std::chrono::duration<double>(timing_.pacer.paced_dt()));
+                if (!pace_active || pace_deadline < present_end - target_dur) {
+                    pace_deadline = frame_start + target_dur;
+                    pace_active = true;
+                } else {
+                    pace_deadline += target_dur;
+                }
+                auto now = clock::now();
+                if (pace_deadline > now) {
+                    constexpr auto kSpinMargin = std::chrono::microseconds(1500);
+                    if (pace_deadline - now > kSpinMargin) {
+                        std::this_thread::sleep_until(pace_deadline - kSpinMargin);
+                    }
+                    while (clock::now() < pace_deadline) {
+                        std::this_thread::yield();
+                    }
+                }
+            } else {
+                pace_active = false;
+            }
+        } else {
+            fast_present_streak = 0;
+            pace_active = false;
+            steady_dt_count = 0;
+        }
+    }
+
+    settings_.window_maximized = is_maximized_;
+    save_current_reading_progress();
+    set_cursor_visible(true);
+    flush_settings_if_due(0.0, true);
+    settings_.save(Settings::default_file_path());
+    return 0;
+}
+
+double App::display_target_dt() const {
+        SDL_DisplayMode dm{};
+        int disp = window_ ? std::max(0, SDL_GetWindowDisplayIndex(window_)) : 0;
+        if (SDL_GetCurrentDisplayMode(disp, &dm) == 0 &&
+            dm.refresh_rate >= 30 && dm.refresh_rate <= 360) {
+            return 1.0 / static_cast<double>(dm.refresh_rate);
+        }
+        return 1.0 / 60.0;
+}
+
+void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             needs_redraw = true;
             if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_KEYDOWN) {
                 slideshow_idle_sec_ = 0.0;
@@ -2710,16 +3080,16 @@ int App::run() {
                 }
                 if (e.window.event == SDL_WINDOWEVENT_MOVED ||
                     e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
-                    target_dt = display_target_dt();
-                    vsync_dt = target_dt;
-                    pacer.set_base_dt(target_dt);
-                    pacer.reset();
+                    timing_.target_dt = display_target_dt();
+                    timing_.vsync_dt = timing_.target_dt;
+                    timing_.pacer.set_base_dt(timing_.target_dt);
+                    timing_.pacer.reset();
                     return;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
-                    target_dt = display_target_dt();
-                    vsync_dt = target_dt;
-                    pacer.set_base_dt(target_dt);
+                    timing_.target_dt = display_target_dt();
+                    timing_.vsync_dt = timing_.target_dt;
+                    timing_.pacer.set_base_dt(timing_.target_dt);
                     if (!is_fullscreen_ && !is_maximized_) {
                         normal_win_w_ = e.window.data1;
                         normal_win_h_ = e.window.data2;
@@ -2793,18 +3163,7 @@ int App::run() {
             }
 
             // Collapsible on-screen --frame-stats HUD box (click to minimize / expand)
-            if (frame_stats_ && frame_stats_rect_.w > 0 && frame_stats_rect_.h > 0) {
-                if (e.type == SDL_MOUSEMOTION) {
-                    frame_stats_hover_ = frame_stats_rect_.contains(e.motion.x, e.motion.y);
-                } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
-                           frame_stats_rect_.contains(e.button.x, e.button.y)) {
-                    frame_stats_minimized_ = !frame_stats_minimized_;
-                    return;
-                } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
-                           frame_stats_rect_.contains(e.button.x, e.button.y)) {
-                    return;
-                }
-            }
+            if (frame_stats_hud_.handle_event(e)) return;
 
             // Mouse side buttons (X1 = Back / Prev, X2 = Next in Lightbox)
             if (e.type == SDL_MOUSEBUTTONDOWN) {
@@ -3126,17 +3485,9 @@ int App::run() {
             } else if (view_state_ == ViewState::StripReader) {
                 strip_reader_.handle_event(e, content_vp);
             }
-        };
+}
 
-        if (have_first_event) {
-            process_event(first_event);
-        }
-        SDL_Event e;
-        while (running_ && SDL_PollEvent(&e)) {
-            process_event(e);
-        }
-        if (!running_) break;
-
+void App::collect_async_results(double raw_dt, bool& needs_redraw) {
         // Poll connected cameras / SD cards periodically (non-blocking)
         if (poll_devices_if_due(std::clamp(raw_dt, 0.001, 0.5))) {
             needs_redraw = true;
@@ -3187,7 +3538,7 @@ int App::run() {
         // If an auto-mounted phone initially appeared empty (locked / charging-only), watch for
         // storage folders to appear once the user taps "Allow File Transfer" and rescan automatically.
         if (view_state_ == ViewState::Import && import_source_is_device_ &&
-            gallery_.items().empty() && !active_scan_ && !import_running_.load() &&
+            gallery_.items().empty() && !active_scan_ && !import_active() &&
             !import_source_dir_.empty()) {
             import_empty_recheck_timer_ += std::clamp(raw_dt, 0.001, 0.5);
             if (import_empty_recheck_timer_ >= 2.0) {
@@ -3204,16 +3555,16 @@ int App::run() {
         }
 
         // Update async import progress & handle completion
-        if (view_state_ == ViewState::Import && import_running_.load()) {
+        if (view_state_ == ViewState::Import && import_active()) {
             sync_topbar();
             needs_redraw = true;
         }
-        if (import_finished_.exchange(false, std::memory_order_acq_rel)) {
-            if (import_thread_.joinable()) import_thread_.join();
+        if (active_import_ && active_import_->finished.load(std::memory_order_acquire)) {
+            auto done_import = std::move(active_import_);
             ImportResult res;
             {
-                std::lock_guard<std::mutex> lock(import_result_mutex_);
-                res = import_result_;
+                std::lock_guard<std::mutex> lock(done_import->mutex);
+                res = std::move(done_import->result);
             }
             monitor_.trigger_now();
             invalidate_scan_cache();
@@ -3242,10 +3593,30 @@ int App::run() {
                 scanned = std::move(done_job->items);
             }
             if (!done_job->cache_key.empty()) {
-                if (gallery_scan_cache_.size() >= 16) {
-                    gallery_scan_cache_.clear();
+                // Bound the scan cache by estimated bytes, evicting oldest entries first,
+                // so very large libraries cannot grow it without limit.
+                auto old_it = gallery_scan_cache_.find(done_job->cache_key);
+                if (old_it != gallery_scan_cache_.end()) {
+                    scan_cache_bytes_ -= LibraryIndex::estimate_scan_bytes(old_it->second);
+                    gallery_scan_cache_.erase(old_it);
+                    auto oit = std::find(scan_cache_order_.begin(), scan_cache_order_.end(),
+                                         done_job->cache_key);
+                    if (oit != scan_cache_order_.end()) scan_cache_order_.erase(oit);
+                }
+                std::size_t entry_bytes = LibraryIndex::estimate_scan_bytes(scanned);
+                while (scan_cache_bytes_ + entry_bytes > kScanCacheMaxBytes &&
+                       !scan_cache_order_.empty()) {
+                    const std::string& oldest = scan_cache_order_.front();
+                    auto eit = gallery_scan_cache_.find(oldest);
+                    if (eit != gallery_scan_cache_.end()) {
+                        scan_cache_bytes_ -= LibraryIndex::estimate_scan_bytes(eit->second);
+                        gallery_scan_cache_.erase(eit);
+                    }
+                    scan_cache_order_.pop_front();
                 }
                 gallery_scan_cache_[done_job->cache_key] = scanned;
+                scan_cache_bytes_ += entry_bytes;
+                scan_cache_order_.push_back(done_job->cache_key);
             }
             for (auto& it : scanned) {
                 if (is_media_kind(it.kind)) {
@@ -3256,6 +3627,7 @@ int App::run() {
                 gallery_.set_use_item_sections(done_job->use_expanded);
                 gallery_.set_group_by_date(done_job->group_by_date);
                 gallery_all_items_ = std::move(scanned);
+                rebuild_item_search_caches();
                 apply_gallery_filter(done_job->reset_scroll, done_job->restore_scroll_y);
                 needs_redraw = true;
             } else if (view_state_ == ViewState::Lightbox) {
@@ -3264,6 +3636,7 @@ int App::run() {
                 gallery_.set_use_item_sections(done_job->use_expanded);
                 gallery_.set_group_by_date(done_job->group_by_date);
                 gallery_all_items_ = std::move(scanned);
+                rebuild_item_search_caches();
                 apply_gallery_filter(false, saved_gallery_scroll_);
 
                 const MediaKey* cur_mk = lightbox_.current_media();
@@ -3327,511 +3700,6 @@ int App::run() {
             queue_background_thumbnails();
             needs_redraw = true;
         }
-
-        auto upd_start = clock::now();
-        // Pause background gallery thumbnail GPU uploads during StripReader momentum, and keep
-        // gallery upload budget ultra-tight during gallery coasting so VSync never stalls a frame.
-        const bool strip_coasting =
-            (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
-        const bool gallery_coasting =
-            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
-             gallery_.is_animating());
-        // Shed GPU thumbnail upload work when downshifted under heavy system load
-        const bool shed_uploads = (pacer.throttle_level() >= 3 && gallery_coasting);
-        if (thumbs_ && !strip_coasting && !shed_uploads) {
-            double budget_ms = gallery_coasting ? 2.5 : (animating ? 3.5 : 10.0);
-            if (pacer.is_throttled()) {
-                budget_ms = gallery_coasting ? 0.6 : (animating ? 1.4 : 4.0);
-            }
-            if (thumbs_->pump_uploads(renderer_, budget_ms) > 0) {
-                needs_redraw = true;
-            }
-        }
-
-        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-            if (gallery_.update(dt, content_vp)) needs_redraw = true;
-        } else if (view_state_ == ViewState::Lightbox) {
-            if (lightbox_.update(dt, renderer_)) needs_redraw = true;
-        } else if (view_state_ == ViewState::StripReader) {
-            if (strip_reader_.update(dt, content_vp, renderer_)) {
-                std::string sub = strip_reader_.page_subtitle();
-                if (sub != last_strip_subtitle_) {
-                    last_strip_subtitle_ = sub;
-                    topbar_.set_title(strip_reader_.title(), sub);
-                }
-                needs_redraw = true;
-            }
-        }
-        auto upd_end = clock::now();
-
-        // Fullscreen slideshow auto-hide: fade out TopBar & cursor after 2.5s idle
-        const bool in_fs_slideshow =
-            (view_state_ == ViewState::Lightbox && lightbox_.slideshow_active() && is_fullscreen_);
-        if (in_fs_slideshow && !topbar_.dropdown_open()) {
-            slideshow_idle_sec_ += std::clamp(raw_dt, 0.0, 0.5);
-            if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= 2.5) {
-                slideshow_chrome_hidden_ = true;
-                set_cursor_visible(false);
-                needs_redraw = true;
-            }
-        } else {
-            slideshow_idle_sec_ = 0.0;
-            if (slideshow_chrome_hidden_) {
-                slideshow_chrome_hidden_ = false;
-                set_cursor_visible(true);
-                needs_redraw = true;
-            }
-        }
-        lightbox_.set_chrome_hidden(slideshow_chrome_hidden_);
-
-        // Fullscreen TopBar auto-hide: stays hidden until cursor approaches top edge; hides cleanly
-        // 0.30s after cursor moves away (unless pinned by a dropdown, search bar, edit studio, or drag).
-        if (is_fullscreen_ && fs_topbar_visible_) {
-            if (is_topbar_pinned_in_fullscreen()) {
-                fs_topbar_hide_timer_ = 0.0;
-            } else {
-                int mx = 0, my = 0;
-                uint32_t mbtn = SDL_GetMouseState(&mx, &my);
-                if (my <= topbar_.total_height() + 18 || (mbtn & SDL_BUTTON_LMASK) != 0) {
-                    fs_topbar_hide_timer_ = 0.0;
-                } else {
-                    fs_topbar_hide_timer_ += std::clamp(raw_dt, 0.0, 0.5);
-                    if (fs_topbar_hide_timer_ >= 0.30) {
-                        fs_topbar_visible_ = false;
-                        fs_topbar_hide_timer_ = 0.0;
-                        topbar_.clear_hover();
-                        needs_redraw = true;
-                    }
-                }
-            }
-        }
-
-        // Flush debounced slider/zoom settings writes after brief idle
-        flush_settings_if_due(std::clamp(raw_dt, 0.0, 0.5), false);
-
-        if (toast_timer_ > 0.0) {
-            const double prev_toast = toast_timer_;
-            toast_timer_ = std::max(0.0, toast_timer_ - std::clamp(raw_dt, 0.0, 0.5));
-            // Only force redraws while fading out (<= 0.75s) or on final disappearance
-            if (toast_timer_ <= 0.75 || prev_toast <= 0.75) {
-                needs_redraw = true;
-            }
-        }
-
-        // Skip rendering completely when idle — keeps idle CPU at ~0%!
-        if (!needs_redraw) {
-            pacer.on_idle(std::clamp(raw_dt, 0.0, 0.5));
-            was_animating = false;
-            pace_active = false;
-            throttle_pace_active = false;
-            fast_present_streak = 0;
-            steady_dt_count = 0;
-            continue;
-        }
-
-        const bool show_top = is_topbar_shown();
-        const int render_top_h = is_fullscreen_ ? 0 : topbar_.total_height();
-        content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
-
-        bool hand = false;
-        if (frame_stats_ && frame_stats_hover_) {
-            hand = true;
-        } else if (rename_open_) {
-            hand = (rename_hover_btn_ > 0);
-        } else {
-            hand = show_top && topbar_.wants_hand_cursor();
-            if (!hand) {
-                if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-                    hand = gallery_.wants_hand_cursor();
-                } else if (view_state_ == ViewState::Lightbox) {
-                    hand = lightbox_.wants_hand_cursor();
-                } else if (view_state_ == ViewState::StripReader) {
-                    hand = strip_reader_.wants_hand_cursor();
-                }
-            }
-        }
-        update_cursor(hand);
-
-        auto rnd_start = clock::now();
-        const ThemePalette& theme = theme_palette(settings_.theme);
-        ui_draw::set_color(renderer_, theme.bg);
-        SDL_RenderClear(renderer_);
-
-        if (view_state_ == ViewState::Gallery && active_gallery_scan_ &&
-            (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14)) {
-            int cx = content_vp.x + content_vp.w / 2;
-            int cy = content_vp.y + content_vp.h / 2 - 20;
-            vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
-                                              theme.accent, theme.text_muted);
-        } else if (view_state_ == ViewState::Import && active_scan_ &&
-            active_scan_->running.load(std::memory_order_acquire) &&
-            gallery_.items().size() < 3) {
-            int cx = content_vp.x + content_vp.w / 2;
-            int cy = content_vp.y + content_vp.h / 2 - 20;
-            vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
-                                              theme.accent, theme.text_muted);
-
-            std::string cur_dir;
-            {
-                std::lock_guard<std::mutex> lock(active_scan_->mutex);
-                cur_dir = active_scan_->current_folder;
-            }
-            std::string line1 = tr_fmt("import.scanning_title", import_source_name_);
-            std::string line2 = tr_fmt("import.scanning_found",
-                                       std::to_string(active_scan_->found_count.load()));
-            if (!cur_dir.empty()) line2 += "  -  " + cur_dir;
-
-            int w1 = 0, h1 = 0, w2 = 0, h2 = 0;
-            fonts_.measure(line1, 17, w1, h1);
-            fonts_.measure(line2, 13, w2, h2);
-            fonts_.draw_text(renderer_, line1, cx - w1 / 2, cy + 62, 17, theme.text);
-            fonts_.draw_text(renderer_, line2, cx - w2 / 2, cy + 88, 13, theme.text_muted);
-        } else if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-            gallery_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
-        } else if (view_state_ == ViewState::Lightbox) {
-            lightbox_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
-        } else if (view_state_ == ViewState::StripReader) {
-            strip_reader_.render(renderer_, content_vp, theme, fonts_);
-        }
-
-        if (show_top) {
-            topbar_.layout(win_w, fonts_);
-            if (is_fullscreen_) {
-                const int bar_h = topbar_.total_height();
-                ui_draw::fill_rect(renderer_, Rect{0, bar_h, win_w, 2}, Color{0, 0, 0, 80});
-                ui_draw::fill_rect(renderer_, Rect{0, bar_h + 2, win_w, 2}, Color{0, 0, 0, 42});
-                ui_draw::fill_rect(renderer_, Rect{0, bar_h + 4, win_w, 2}, Color{0, 0, 0, 18});
-            }
-            topbar_.render(renderer_, theme, fonts_);
-        }
-
-        if (rename_open_) {
-            ui_draw::fill_rect(renderer_, Rect{0, 0, win_w, win_h}, Color{5, 11, 18, 155});
-
-            const int mw = std::min(460, std::max(280, win_w - 36));
-            const int mh = 166;
-            rename_modal_rect_ = Rect{(win_w - mw) / 2, (win_h - mh) / 2, mw, mh};
-            ui_draw::fill_rounded_rect(renderer_,
-                                       Rect{rename_modal_rect_.x + 2, rename_modal_rect_.y + 6,
-                                            rename_modal_rect_.w, rename_modal_rect_.h},
-                                       12, Color{0, 0, 0, 95});
-            ui_draw::fill_rounded_rect(renderer_, rename_modal_rect_, 12, theme.topbar_bg);
-            ui_draw::draw_rounded_rect(renderer_, rename_modal_rect_, 12, theme.accent);
-
-            const std::string title = tr("dialog.rename_title", "Rename");
-            fonts_.draw_text(renderer_, title, rename_modal_rect_.x + 20,
-                             rename_modal_rect_.y + 18, 16, theme.text);
-
-            Rect box{rename_modal_rect_.x + 20, rename_modal_rect_.y + 52, mw - 40, 38};
-            ui_draw::fill_rounded_rect(renderer_, box, 8, theme.bg);
-            ui_draw::draw_rounded_rect(renderer_, box, 8, theme.accent);
-
-            int ext_w = 0, ext_h = 0;
-            if (!rename_ext_.empty()) {
-                fonts_.measure(rename_ext_, 14, ext_w, ext_h);
-            }
-            const int text_avail = std::max(40, box.w - 24 - (ext_w > 0 ? ext_w + 8 : 0));
-            std::string shown_stem = rename_stem_;
-            int sw = 0, sh = 0;
-            fonts_.measure(shown_stem, 14, sw, sh);
-            while (sw > text_avail && shown_stem.size() > 1) {
-                size_t cut = 1;
-                while (cut < shown_stem.size() &&
-                       (static_cast<unsigned char>(shown_stem[cut]) & 0xC0) == 0x80) {
-                    ++cut;
-                }
-                shown_stem.erase(0, cut);
-                fonts_.measure(shown_stem, 14, sw, sh);
-            }
-            const int ty = box.y + (box.h - 16) / 2;
-            fonts_.draw_text(renderer_, shown_stem, box.x + 12, ty, 14, theme.text);
-            ui_draw::fill_rect(renderer_, Rect{box.x + 12 + sw + 1, box.y + 8, 2, box.h - 16},
-                               theme.accent);
-            if (!rename_ext_.empty()) {
-                fonts_.draw_text(renderer_, rename_ext_, box.x + box.w - ext_w - 10, ty, 14,
-                                 theme.text_muted);
-            }
-
-            const std::string ok_lbl = tr("dialog.rename_ok", "Rename");
-            const std::string cancel_lbl = tr("dialog.cancel", "Cancel");
-            int ow = 0, oh = 0, cw = 0, ch = 0;
-            fonts_.measure(ok_lbl, 14, ow, oh);
-            fonts_.measure(cancel_lbl, 14, cw, ch);
-            const int btn_h = 34;
-            const int ok_w = std::max(88, ow + 28);
-            const int cancel_w = std::max(84, cw + 28);
-            const int btn_y = rename_modal_rect_.y + mh - btn_h - 18;
-            rename_ok_rect_ = Rect{rename_modal_rect_.x + mw - 20 - ok_w, btn_y, ok_w, btn_h};
-            rename_cancel_rect_ = Rect{rename_ok_rect_.x - 10 - cancel_w, btn_y, cancel_w, btn_h};
-
-            ui_draw::fill_rounded_rect(renderer_, rename_cancel_rect_, 8,
-                                       rename_hover_btn_ == 1 ? theme.button_hover : theme.button_bg);
-            ui_draw::draw_rounded_rect(renderer_, rename_cancel_rect_, 8, theme.topbar_border);
-            fonts_.draw_text(renderer_, cancel_lbl,
-                             rename_cancel_rect_.x + (rename_cancel_rect_.w - cw) / 2,
-                             rename_cancel_rect_.y + (rename_cancel_rect_.h - ch) / 2,
-                             14, theme.text);
-
-            ui_draw::fill_rounded_rect(renderer_, rename_ok_rect_, 8,
-                                       rename_hover_btn_ == 2 ? theme.accent_hover : theme.accent);
-            fonts_.draw_text(renderer_, ok_lbl,
-                             rename_ok_rect_.x + (rename_ok_rect_.w - ow) / 2,
-                             rename_ok_rect_.y + (rename_ok_rect_.h - oh) / 2,
-                             14, theme.text_on_accent);
-        }
-
-        if (toast_timer_ > 0.0 && !toast_text_.empty()) {
-            int tw = 0, th = 0;
-            fonts_.measure(toast_text_, 14, tw, th);
-            int pw = tw + 28;
-            int ph = th + 14;
-            Rect pill{(win_w - pw) / 2, win_h - ph - 22, pw, ph};
-            uint8_t alpha = static_cast<uint8_t>(std::clamp(toast_timer_ * 1.5, 0.0, 1.0) * 230.0);
-            ui_draw::fill_rounded_rect(renderer_, pill, 9, theme.badge_bg.with_alpha(alpha));
-            ui_draw::draw_rounded_rect(renderer_, pill, 9, theme.accent.with_alpha(alpha));
-            fonts_.draw_text(renderer_, toast_text_, pill.x + 14, pill.y + 7, 14,
-                             theme.badge_text.with_alpha(alpha));
-        }
-
-        // Collapsible on-screen --frame-stats HUD box (bottom-right, click to shrink/expand)
-        if (frame_stats_) {
-            const bool throttled = (disp_cap_fps < disp_native_fps);
-            const Color bg_col = Color{8, 16, 26, frame_stats_hover_ ? uint8_t{232} : uint8_t{206}};
-            const Color border_col = frame_stats_hover_
-                                         ? theme.accent
-                                         : (throttled ? Color{240, 185, 80, 210} : theme.topbar_border);
-            const Color text_main{235, 244, 252, 245};
-            const Color text_dim{164, 188, 208, 235};
-            const Color fps_col = throttled ? Color{255, 200, 92, 255} : theme.accent;
-
-            if (frame_stats_minimized_) {
-                char mini[64];
-                if (disp_fps > 0.5) {
-                    if (throttled) {
-                        std::snprintf(mini, sizeof(mini), "%.0f/%d fps  [+]", disp_fps, disp_cap_fps);
-                    } else {
-                        std::snprintf(mini, sizeof(mini), "%.0f fps  [+]", disp_fps);
-                    }
-                } else {
-                    std::snprintf(mini, sizeof(mini), "Stats (%d)  [+]", disp_cap_fps);
-                }
-                int tw = 0, th = 0;
-                fonts_.measure(mini, 12, tw, th);
-                const int pw = tw + 18;
-                const int ph = 26;
-                frame_stats_rect_ = Rect{std::max(10, win_w - pw - 18), std::max(10, win_h - ph - 14), pw, ph};
-                ui_draw::fill_rounded_rect(renderer_, frame_stats_rect_, 7, bg_col);
-                ui_draw::draw_rounded_rect(renderer_, frame_stats_rect_, 7, border_col);
-                fonts_.draw_text(renderer_, mini,
-                                 frame_stats_rect_.x + 9,
-                                 frame_stats_rect_.y + (ph - th) / 2,
-                                 12, fps_col);
-            } else {
-                const int bw = 252;
-                const int bh = 104;
-                frame_stats_rect_ = Rect{std::max(10, win_w - bw - 18), std::max(10, win_h - bh - 14), bw, bh};
-                ui_draw::fill_rounded_rect(renderer_, frame_stats_rect_, 9, bg_col);
-                ui_draw::draw_rounded_rect(renderer_, frame_stats_rect_, 9, border_col);
-
-                const int lx = frame_stats_rect_.x + 11;
-                int ly = frame_stats_rect_.y + 8;
-                fonts_.draw_text(renderer_, "Frame Stats", lx, ly, 12, text_main);
-                int mw = 0, mh = 0;
-                fonts_.measure("[-]", 12, mw, mh);
-                fonts_.draw_text(renderer_, "[-]",
-                                 frame_stats_rect_.x + frame_stats_rect_.w - mw - 10, ly, 12,
-                                 frame_stats_hover_ ? theme.accent : text_dim);
-                ly += 19;
-
-                char line1[96], line2[96], line3[96], line4[96];
-                if (disp_fps > 0.5) {
-                    std::snprintf(line1, sizeof(line1), "FPS: %.1f  (cap %d / %d)",
-                                  disp_fps, disp_cap_fps, disp_native_fps);
-                } else {
-                    std::snprintf(line1, sizeof(line1), "FPS: idle  (cap %d / %d)",
-                                  disp_cap_fps, disp_native_fps);
-                }
-                std::snprintf(line2, sizeof(line2), "Frame: %.1f ms  (%.1f - %.1f)",
-                              disp_avg_dt_ms, disp_min_dt_ms, disp_max_dt_ms);
-                std::snprintf(line3, sizeof(line3), "CPU: %.2f ms  (upd %.2f / rnd %.2f)",
-                              disp_cpu_ms, disp_upd_ms, disp_rnd_ms);
-                std::snprintf(line4, sizeof(line4), "Present: %.1f ms   Drops: %d",
-                              disp_present_ms, disp_drops);
-
-                fonts_.draw_text(renderer_, line1, lx, ly, 12, fps_col);      ly += 18;
-                fonts_.draw_text(renderer_, line2, lx, ly, 12, text_main);    ly += 18;
-                fonts_.draw_text(renderer_, line3, lx, ly, 12, text_dim);     ly += 18;
-                fonts_.draw_text(renderer_, line4, lx, ly, 12, text_dim);
-            }
-        } else {
-            frame_stats_rect_ = Rect{};
-            frame_stats_hover_ = false;
-        }
-
-        if (!is_maximized_ && !is_fullscreen_) {
-            ui_draw::set_color(renderer_, theme.topbar_border);
-            SDL_Rect border{0, 0, win_w, win_h};
-            SDL_RenderDrawRect(renderer_, &border);
-        }
-
-        auto present_start = clock::now();
-        SDL_RenderPresent(renderer_);
-        auto present_end = clock::now();
-        last_present_end = present_end;
-        needs_redraw = false;
-
-        // Track whether we're actively animating going into the NEXT frame (using post-update state
-        // ONLY — never stale top-of-frame `animating`, so idle waits after a flick never look like drops!)
-        const bool view_still_anim =
-            ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
-             gallery_.is_animating()) ||
-            (view_state_ == ViewState::Lightbox && lightbox_.is_animating()) ||
-            (view_state_ == ViewState::StripReader && strip_reader_.is_animating());
-        const bool toast_still_fading = (toast_timer_ > 0.0 && toast_timer_ <= 0.75);
-        bool still_animating = scan_active || gallery_whale_visible || copy_active ||
-                               toast_still_fading || view_still_anim;
-
-        const double cpu_sec = std::chrono::duration<double>(present_start - frame_start).count();
-        const double upd_sec = std::chrono::duration<double>(upd_end - upd_start).count();
-        const double rnd_sec = std::chrono::duration<double>(present_start - rnd_start).count();
-        const double present_sec = std::chrono::duration<double>(present_end - present_start).count();
-        const double frame_sec = std::chrono::duration<double>(present_end - frame_start).count();
-
-        if (was_animating) {
-            pacer.observe_frame(raw_dt, cpu_sec, frame_sec, missed_beat, vsync_broken);
-        }
-
-        if (frame_stats_ && was_animating) {
-            stats_accum_sec += raw_dt;
-            ++stats_frames;
-            stats_min_dt = std::min(stats_min_dt, raw_dt);
-            stats_max_dt = std::max(stats_max_dt, raw_dt);
-            stats_max_cpu = std::max(stats_max_cpu, cpu_sec);
-            stats_max_upd = std::max(stats_max_upd, upd_sec);
-            stats_max_rnd = std::max(stats_max_rnd, rnd_sec);
-            stats_max_present = std::max(stats_max_present, present_sec);
-
-            hud_accum_sec += raw_dt;
-            ++hud_frames;
-            hud_min_dt = std::min(hud_min_dt, raw_dt);
-            hud_max_dt = std::max(hud_max_dt, raw_dt);
-            hud_max_cpu = std::max(hud_max_cpu, cpu_sec);
-            hud_max_upd = std::max(hud_max_upd, upd_sec);
-            hud_max_rnd = std::max(hud_max_rnd, rnd_sec);
-            hud_max_present = std::max(hud_max_present, present_sec);
-            disp_cap_fps = static_cast<int>(std::round(pacer.target_fps()));
-            disp_native_fps = static_cast<int>(std::round(pacer.native_fps()));
-
-            if (hud_accum_sec >= 0.25) {
-                disp_fps = static_cast<double>(hud_frames) / hud_accum_sec;
-                disp_avg_dt_ms = (hud_accum_sec / std::max(1, hud_frames)) * 1000.0;
-                disp_min_dt_ms = hud_min_dt * 1000.0;
-                disp_max_dt_ms = hud_max_dt * 1000.0;
-                disp_cpu_ms = hud_max_cpu * 1000.0;
-                disp_upd_ms = hud_max_upd * 1000.0;
-                disp_rnd_ms = hud_max_rnd * 1000.0;
-                disp_present_ms = hud_max_present * 1000.0;
-                disp_drops = hud_drops;
-                hud_accum_sec = 0.0;
-                hud_frames = 0;
-                hud_drops = 0;
-                hud_min_dt = 1e9;
-                hud_max_dt = 0.0;
-                hud_max_cpu = 0.0;
-                hud_max_upd = 0.0;
-                hud_max_rnd = 0.0;
-                hud_max_present = 0.0;
-            }
-
-            if (stats_accum_sec >= 1.0) {
-                std::fprintf(stderr,
-                             "[frame-stats] fps=%.1f cap=%d/%d vsync=%.2fms raw_dt=[%.2f/%.2f/%.2f]ms "
-                             "max_cpu=%.2fms(upd=%.2f,rnd=%.2f) max_present=%.2fms paced=%d drops=%d\n",
-                             static_cast<double>(stats_frames) / stats_accum_sec,
-                             static_cast<int>(std::round(pacer.target_fps())),
-                             static_cast<int>(std::round(pacer.native_fps())),
-                             step_dt * 1000.0,
-                             stats_min_dt * 1000.0,
-                             (stats_accum_sec / std::max(1, stats_frames)) * 1000.0,
-                             stats_max_dt * 1000.0,
-                             stats_max_cpu * 1000.0,
-                             stats_max_upd * 1000.0,
-                             stats_max_rnd * 1000.0,
-                             stats_max_present * 1000.0,
-                             vsync_broken ? 1 : 0,
-                             stats_drops);
-                std::fflush(stderr);
-                stats_accum_sec = 0.0;
-                stats_frames = 0;
-                stats_drops = 0;
-                stats_min_dt = 1e9;
-                stats_max_dt = 0.0;
-                stats_max_cpu = 0.0;
-                stats_max_upd = 0.0;
-                stats_max_rnd = 0.0;
-                stats_max_present = 0.0;
-            }
-        } else if (frame_stats_) {
-            disp_cap_fps = static_cast<int>(std::round(pacer.target_fps()));
-            disp_native_fps = static_cast<int>(std::round(pacer.native_fps()));
-        }
-
-        was_animating = still_animating;
-
-        if (still_animating) {
-            // Only fall back to software pacing if VSync is genuinely absent/non-blocking
-            // (8 consecutive frames completing in < 2.5ms, impossible on <= 360Hz hardware VSync).
-            // Never sleep after a working VSync present, which causes missed VSync beats!
-            if (has_vsync_) {
-                if (frame_sec < 0.0025) {
-                    ++fast_present_streak;
-                    if (fast_present_streak >= 8) {
-                        vsync_broken = true;
-                    }
-                } else {
-                    fast_present_streak = 0;
-                    if (vsync_broken && present_sec >= target_dt * 0.55) {
-                        vsync_broken = false;
-                        pace_active = false;
-                    }
-                }
-            }
-
-            if (vsync_broken) {
-                auto target_dur = std::chrono::duration_cast<clock::duration>(
-                    std::chrono::duration<double>(pacer.paced_dt()));
-                if (!pace_active || pace_deadline < present_end - target_dur) {
-                    pace_deadline = frame_start + target_dur;
-                    pace_active = true;
-                } else {
-                    pace_deadline += target_dur;
-                }
-                auto now = clock::now();
-                if (pace_deadline > now) {
-                    constexpr auto kSpinMargin = std::chrono::microseconds(1500);
-                    if (pace_deadline - now > kSpinMargin) {
-                        std::this_thread::sleep_until(pace_deadline - kSpinMargin);
-                    }
-                    while (clock::now() < pace_deadline) {
-                        std::this_thread::yield();
-                    }
-                }
-            } else {
-                pace_active = false;
-            }
-        } else {
-            fast_present_streak = 0;
-            pace_active = false;
-            steady_dt_count = 0;
-        }
-    }
-
-    settings_.window_maximized = is_maximized_;
-    save_current_reading_progress();
-    set_cursor_visible(true);
-    flush_settings_if_due(0.0, true);
-    settings_.save(Settings::default_file_path());
-    return 0;
 }
 
 void App::shutdown() {
@@ -3849,10 +3717,10 @@ void App::shutdown() {
     }
     active_device_poll_.reset();
     active_update_check_.reset();
-    import_cancel_.store(true, std::memory_order_release);
-    if (import_thread_.joinable()) import_thread_.join();
+    if (active_import_) active_import_->cancel.store(true, std::memory_order_release);
     bg_pool_.shutdown();
     monitor_.stop();
+    LibraryIndex::flush_exif_dates(true); // persist pending EXIF cache before the app exits
     lightbox_.shutdown();
     strip_reader_.shutdown();
     if (thumbs_) {

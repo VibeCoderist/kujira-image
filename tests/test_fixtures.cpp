@@ -25,33 +25,6 @@ const char* kWebpBase64 =
     "9JVL4bmlKvIAc4IHqxyOfSIuHkvRljalcI10eGbq7BQuVJOQ2xC4fD630JNwZzuOycamhGaE1J5c"
     "muQIif8nI8UreaQO+Au5egiaAmtAAAAA==";
 
-std::vector<uint8_t> base64_decode(const std::string& in) {
-    auto value = [](char c) -> int {
-        if (c >= 'A' && c <= 'Z') return c - 'A';
-        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-        if (c >= '0' && c <= '9') return c - '0' + 52;
-        if (c == '+') return 62;
-        if (c == '/') return 63;
-        return -1;
-    };
-    std::vector<uint8_t> out;
-    out.reserve(in.size() * 3 / 4);
-    int accum = 0;
-    int bits = 0;
-    for (char c : in) {
-        if (c == '=') break;
-        int v = value(c);
-        if (v < 0) continue;
-        accum = (accum << 6) | v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            out.push_back(static_cast<uint8_t>((accum >> bits) & 0xFF));
-        }
-    }
-    return out;
-}
-
 void write_bytes(const fs::path& path, const std::vector<uint8_t>& bytes) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()),
@@ -255,6 +228,33 @@ const Library& library() {
 void cleanup() {
     std::error_code ec;
     fs::remove_all(fs::temp_directory_path() / "kujira_test_media", ec);
+}
+
+std::vector<uint8_t> base64_decode(const std::string& in) {
+    auto value = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+    std::vector<uint8_t> out;
+    out.reserve(in.size() * 3 / 4);
+    int accum = 0;
+    int bits = 0;
+    for (char c : in) {
+        if (c == '=') break;
+        int v = value(c);
+        if (v < 0) continue;
+        accum = (accum << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(static_cast<uint8_t>((accum >> bits) & 0xFF));
+        }
+    }
+    return out;
 }
 
 } // namespace fixtures

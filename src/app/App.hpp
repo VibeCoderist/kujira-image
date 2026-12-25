@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Favorites.hpp"
+#include "core/FramePacer.hpp"
 #include "core/ReadingProgress.hpp"
 #include "core/Settings.hpp"
 #include "core/ThreadPool.hpp"
@@ -11,6 +12,7 @@
 #include "media/ThumbCache.hpp"
 #include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/FrameStatsHud.hpp"
 #include "ui/TopBar.hpp"
 #include "views/GalleryView.hpp"
 #include "views/LightboxView.hpp"
@@ -24,7 +26,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -42,11 +43,27 @@ public:
     // import_test_source: optional folder to immediately open in Camera Import mode.
     bool init(const std::vector<std::filesystem::path>& cli_paths,
               const std::filesystem::path& import_test_source = {});
-    void set_frame_stats(bool enabled) noexcept { frame_stats_ = enabled; }
+    void set_frame_stats(bool enabled) noexcept {
+        frame_stats_ = enabled;
+        frame_stats_hud_.set_enabled(enabled);
+    }
     int run();
     void shutdown();
 
 private:
+    // Per-frame display timing shared between the run loop and event handling.
+    struct RunTiming {
+        double target_dt = 1.0 / 60.0;
+        double vsync_dt = 1.0 / 60.0;
+        FramePacer pacer{1.0 / 60.0};
+    };
+
+    // Run-loop helpers (split out of App::run() for readability).
+    double display_target_dt() const;
+    bool import_active() const;
+    void process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    void collect_async_results(double raw_dt, bool& needs_redraw);
+
     enum class ViewState {
         Gallery,
         Import,
@@ -72,6 +89,7 @@ private:
     void open_sibling_chapter(int delta);
     void toggle_filter_bar(bool open);
     void apply_gallery_filter(bool reset_scroll, double restore_scroll_y = -1.0);
+    void rebuild_item_search_caches();
     void enter_gallery_select_mode();
     void exit_gallery_select_mode();
     void toggle_file_manager_mode();
@@ -151,9 +169,8 @@ private:
     bool is_maximized_ = false;
     bool has_vsync_ = false;
     bool frame_stats_ = false;
-    bool frame_stats_minimized_ = false;
-    bool frame_stats_hover_ = false;
-    Rect frame_stats_rect_{};
+    FrameStatsHud frame_stats_hud_{1.0 / 60.0};
+    RunTiming timing_;
     std::string last_strip_subtitle_;
     bool use_manual_drag_ = false; // X11: handle TopBar drag + double-click maximize in-app
     bool win_drag_pending_ = false;
@@ -195,6 +212,8 @@ private:
 
     // Gallery live filter & batch-select state
     std::vector<GalleryItem> gallery_all_items_;
+    std::vector<std::string> all_item_search_keys_;  // lower(name \x1 section), parallel to gallery_all_items_
+    std::vector<std::string> all_item_month_labels_; // lower month label per item ("" when undated)
     bool filter_open_ = false;
     std::string filter_query_;
     GalleryFilterKind filter_kind_ = GalleryFilterKind::All;
@@ -249,7 +268,19 @@ private:
         std::vector<GalleryItem> items;
     };
 
+    struct ImportJob {
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> running{true};
+        std::atomic<bool> finished{false};
+        std::atomic<int> done{0};
+        std::atomic<int> total{0};
+        std::mutex mutex;
+        ImportResult result{};
+    };
+
     std::unordered_map<std::string, std::vector<GalleryItem>> gallery_scan_cache_;
+    std::deque<std::string> scan_cache_order_; // insertion order, for oldest-first eviction
+    std::size_t scan_cache_bytes_ = 0;         // estimated payload of cached scans
 
     struct PrethumbJob {
         std::atomic<bool> cancel{false};
@@ -280,15 +311,8 @@ private:
     std::filesystem::path import_dest_dir_;
     std::shared_ptr<ScanJob> active_scan_;
 
-    // Async file copy import
-    std::atomic<bool> import_running_{false};
-    std::atomic<bool> import_cancel_{false};
-    std::atomic<bool> import_finished_{false};
-    std::atomic<int> import_done_{0};
-    std::atomic<int> import_total_{0};
-    std::mutex import_result_mutex_;
-    ImportResult import_result_{};
-    std::thread import_thread_;
+    // Async file copy import (shared_ptr job — same pattern as every other async job)
+    std::shared_ptr<ImportJob> active_import_;
 
     std::string toast_text_;
     double toast_timer_ = 0.0;
