@@ -62,6 +62,13 @@ private:
     double display_target_dt() const;
     bool import_active() const;
     void process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+
+    // Event-handler domains (dispatched by process_event in order; true = consumed).
+    bool handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    bool handle_rename_dialog_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    bool handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    bool handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    bool handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
     void collect_async_results(double raw_dt, bool& needs_redraw);
 
     enum class ViewState {

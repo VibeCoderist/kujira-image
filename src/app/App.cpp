@@ -3145,6 +3145,56 @@ double App::display_target_dt() const {
 
 void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             needs_redraw = true;
+            if (handle_system_events(e, content_vp, needs_redraw)) return;
+            if (handle_rename_dialog_event(e, content_vp, needs_redraw)) return;
+
+            // Collapsible on-screen --frame-stats HUD box (click to minimize / expand)
+            if (frame_stats_hud_.handle_event(e)) return;
+
+            if (handle_global_click_event(e, content_vp, needs_redraw)) return;
+            if (handle_keyboard_event(e, content_vp, needs_redraw)) return;
+
+            // Firefox-style middle-click autoscroll: clicking anywhere or pressing Esc exits cleanly,
+            // and moving the cursor anywhere (including over TopBar) steers autoscroll smoothly.
+            const bool gallery_auto =
+                ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
+                 gallery_.is_autoscrolling());
+            const bool strip_auto =
+                (view_state_ == ViewState::StripReader && strip_reader_.is_autoscrolling());
+            if (gallery_auto || strip_auto) {
+                if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN ||
+                    (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
+                    gallery_.cancel_autoscroll();
+                    strip_reader_.cancel_autoscroll();
+                    return;
+                }
+                if (e.type == SDL_MOUSEMOTION) {
+                    if (gallery_auto) gallery_.handle_event(e, content_vp);
+                    if (strip_auto) strip_reader_.handle_event(e, content_vp);
+                    return;
+                }
+            }
+
+            if (handle_pointer_drag_event(e, content_vp, needs_redraw)) return;
+
+            if (is_topbar_shown() && topbar_.handle_event(e)) {
+                if (e.type == SDL_MOUSEBUTTONDOWN) {
+                    if (view_state_ == ViewState::Lightbox) lightbox_.close_context_menu();
+                    if (view_state_ == ViewState::Gallery) gallery_.close_context_menu();
+                }
+                return;
+            }
+
+            if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+                gallery_.handle_event(e, content_vp);
+            } else if (view_state_ == ViewState::Lightbox) {
+                lightbox_.handle_event(e, content_vp);
+            } else if (view_state_ == ViewState::StripReader) {
+                strip_reader_.handle_event(e, content_vp);
+            }
+}
+
+bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_KEYDOWN) {
                 slideshow_idle_sec_ = 0.0;
                 if (slideshow_chrome_hidden_) {
@@ -3166,11 +3216,11 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     SDL_free(e.drop.file);
                     open_dropped_path(dropped);
                 }
-                return;
+                return true;
             }
             if (e.type == SDL_QUIT) {
                 running_ = false;
-                return;
+                return true;
             }
             if (e.type == SDL_WINDOWEVENT) {
                 if (e.window.event == SDL_WINDOWEVENT_MAXIMIZED) {
@@ -3178,14 +3228,14 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     settings_.window_maximized = true;
                     mark_settings_dirty();
                     topbar_.set_maximized(true);
-                    return;
+                    return true;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_RESTORED) {
                     is_maximized_ = false;
                     settings_.window_maximized = false;
                     mark_settings_dirty();
                     topbar_.set_maximized(false);
-                    return;
+                    return true;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
                     e.window.event == SDL_WINDOWEVENT_LEAVE) {
@@ -3201,7 +3251,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                         win_drag_pending_ = false;
                         win_dragging_ = false;
                     }
-                    return;
+                    return true;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_MOVED ||
                     e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
@@ -3209,7 +3259,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     timing_.vsync_dt = timing_.target_dt;
                     timing_.pacer.set_base_dt(timing_.target_dt);
                     timing_.pacer.reset();
-                    return;
+                    return true;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
                     timing_.target_dt = display_target_dt();
@@ -3225,10 +3275,13 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     int tbh = is_fullscreen_ ? 0 : topbar_.total_height();
                     content_vp = Rect{0, tbh, e.window.data1,
                                       std::max(1, e.window.data2 - tbh)};
-                    return;
+                    return true;
                 }
             }
+    return false;
+}
 
+bool App::handle_rename_dialog_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             // Inline Rename modal intercepts all keyboard/text/mouse input while open
             if (rename_open_) {
                 if (e.type == SDL_TEXTINPUT) {
@@ -3239,16 +3292,16 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                             rename_stem_.push_back(*p);
                         }
                     }
-                    return;
+                    return true;
                 }
                 if (e.type == SDL_KEYDOWN) {
                     if (e.key.keysym.sym == SDLK_ESCAPE) {
                         close_rename_dialog();
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) {
                         commit_rename_dialog();
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_BACKSPACE) {
                         if (!rename_stem_.empty()) {
@@ -3258,9 +3311,9 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                             }
                             if (!rename_stem_.empty()) rename_stem_.pop_back();
                         }
-                        return;
+                        return true;
                     }
-                    return;
+                    return true;
                 }
                 if (e.type == SDL_MOUSEMOTION) {
                     if (rename_ok_rect_.contains(e.motion.x, e.motion.y)) {
@@ -3270,7 +3323,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     } else {
                         rename_hover_btn_ = 0;
                     }
-                    return;
+                    return true;
                 }
                 if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
                     if (rename_ok_rect_.contains(e.button.x, e.button.y)) {
@@ -3279,17 +3332,17 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                                !rename_modal_rect_.contains(e.button.x, e.button.y)) {
                         close_rename_dialog();
                     }
-                    return;
+                    return true;
                 }
                 if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP ||
                     e.type == SDL_MOUSEWHEEL) {
-                    return;
+                    return true;
                 }
             }
+    return false;
+}
 
-            // Collapsible on-screen --frame-stats HUD box (click to minimize / expand)
-            if (frame_stats_hud_.handle_event(e)) return;
-
+bool App::handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             // Mouse side buttons (X1 = Back / Prev, X2 = Next in Lightbox)
             if (e.type == SDL_MOUSEBUTTONDOWN) {
                 if (e.button.button == SDL_BUTTON_X1) {
@@ -3300,39 +3353,42 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                                gallery_select_mode_ || !nav_stack_.empty()) {
                         navigate_back();
                     }
-                    return;
+                    return true;
                 }
                 if (e.button.button == SDL_BUTTON_X2) {
                     if (view_state_ == ViewState::Lightbox) {
                         lightbox_.next_image();
                     }
-                    return;
+                    return true;
                 }
             }
 
             // Route keyboard input to folder right-click context menu (numeric scan depth 0..10)
             if (is_topbar_shown() && topbar_.has_root_context_menu() &&
                 (e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT)) {
-                if (topbar_.handle_event(e)) return;
+                if (topbar_.handle_event(e)) return true;
             }
+    return false;
+}
 
+bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             if (e.type == SDL_TEXTINPUT && view_state_ == ViewState::Gallery && filter_open_) {
                 if (e.text.text[0] != '\0') {
                     filter_query_.append(e.text.text);
                     apply_gallery_filter(true);
                 }
-                return;
+                return true;
             }
             if (e.type == SDL_KEYDOWN) {
                 const bool ctrl = (e.key.keysym.mod & KMOD_CTRL) != 0;
                 if (view_state_ == ViewState::Gallery && ctrl && e.key.keysym.sym == SDLK_f) {
                     toggle_filter_bar(!filter_open_);
-                    return;
+                    return true;
                 }
                 if (view_state_ == ViewState::Gallery && filter_open_) {
                     if (e.key.keysym.sym == SDLK_ESCAPE) {
                         toggle_filter_bar(false);
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_BACKSPACE) {
                         if (!filter_query_.empty()) {
@@ -3344,28 +3400,28 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                             if (!filter_query_.empty()) filter_query_.pop_back();
                             apply_gallery_filter(true);
                         }
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) {
-                        return;
+                        return true;
                     }
                     // Consume unmodified letter keys while typing in filter bar (so F/S don't trigger shortcuts)
                     if (!ctrl && e.key.keysym.sym >= SDLK_SPACE && e.key.keysym.sym <= SDLK_z) {
-                        return;
+                        return true;
                     }
                 }
                 if (e.key.keysym.sym == SDLK_f || e.key.keysym.sym == SDLK_F11) {
                     toggle_fullscreen();
-                    return;
+                    return true;
                 }
                 if (view_state_ == ViewState::StripReader && !ctrl) {
                     if (e.key.keysym.sym == SDLK_LEFTBRACKET) {
                         open_sibling_chapter(-1);
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_RIGHTBRACKET) {
                         open_sibling_chapter(1);
-                        return;
+                        return true;
                     }
                 }
                 if (e.key.keysym.sym == SDLK_t && ctrl) {
@@ -3374,7 +3430,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                                           : ThemeMode::DarkOcean;
                     topbar_.set_theme_mode(settings_.theme);
                     persist_settings();
-                    return;
+                    return true;
                 }
                 if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_BACKSPACE) {
                     if (view_state_ == ViewState::Gallery && gallery_.has_context_menu() &&
@@ -3391,13 +3447,13 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     } else if (is_fullscreen_) {
                         toggle_fullscreen();
                     }
-                    return;
+                    return true;
                 }
                 if (view_state_ == ViewState::Gallery && ctrl && e.key.keysym.sym == SDLK_a &&
                     gallery_select_mode_) {
                     gallery_.select_all();
                     sync_topbar();
-                    return;
+                    return true;
                 }
                 if (view_state_ == ViewState::Gallery && !filter_open_ &&
                     e.key.keysym.sym == SDLK_F2) {
@@ -3423,7 +3479,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                             open_rename_dialog(it.path);
                         }
                     }
-                    return;
+                    return true;
                 }
                 if (view_state_ == ViewState::Gallery && !filter_open_ &&
                     e.key.keysym.sym == SDLK_DELETE) {
@@ -3454,11 +3510,11 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                             }
                         }
                     }
-                    return;
+                    return true;
                 }
                 if (view_state_ == ViewState::Gallery && e.key.keysym.sym == SDLK_s && !ctrl) {
                     start_slideshow_from_gallery();
-                    return;
+                    return true;
                 }
                 if (view_state_ == ViewState::Lightbox) {
                     if (e.key.keysym.sym == SDLK_e && !ctrl) {
@@ -3466,22 +3522,22 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                         lightbox_.set_edit_mode(next);
                         topbar_.set_edit_open(next);
                         topbar_.sync_edit_params(lightbox_.edit_params());
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_r && !ctrl) {
                         lightbox_.rotate_cw();
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_i && !ctrl) {
                         lightbox_.toggle_info();
                         topbar_.set_info_active(lightbox_.info_open());
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_s && !ctrl && !lightbox_.edit_mode()) {
                         bool next = !lightbox_.slideshow_active();
                         lightbox_.set_slideshow(next, static_cast<double>(settings_.slideshow_interval_sec));
                         sync_topbar();
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_h && !ctrl) {
                         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
@@ -3491,11 +3547,11 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                             lightbox_.set_favorite_active(fav);
                             show_toast(fav ? tr("toast.fav_added") : tr("toast.fav_removed"), 1.8);
                         }
-                        return;
+                        return true;
                     }
                     if (e.key.keysym.sym == SDLK_DELETE && !lightbox_.edit_mode()) {
                         trash_current_lightbox_image();
-                        return;
+                        return true;
                     }
                     if (ctrl && e.key.keysym.sym == SDLK_c) {
                         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
@@ -3503,39 +3559,21 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                             show_toast(ok ? tr("toast.clipboard_copied")
                                           : tr("toast.clipboard_unavailable"));
                         }
-                        return;
+                        return true;
                     }
                     if (ctrl && e.key.keysym.sym == SDLK_p) {
                         if (const MediaKey* mk = lightbox_.current_media(); mk && !mk->is_archive_member()) {
                             platform::print_image(mk->file_path);
                             show_toast(tr("toast.sent_print"));
                         }
-                        return;
+                        return true;
                     }
                 }
             }
+    return false;
+}
 
-            // Firefox-style middle-click autoscroll: clicking anywhere or pressing Esc exits cleanly,
-            // and moving the cursor anywhere (including over TopBar) steers autoscroll smoothly.
-            const bool gallery_auto =
-                ((view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) &&
-                 gallery_.is_autoscrolling());
-            const bool strip_auto =
-                (view_state_ == ViewState::StripReader && strip_reader_.is_autoscrolling());
-            if (gallery_auto || strip_auto) {
-                if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN ||
-                    (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
-                    gallery_.cancel_autoscroll();
-                    strip_reader_.cancel_autoscroll();
-                    return;
-                }
-                if (e.type == SDL_MOUSEMOTION) {
-                    if (gallery_auto) gallery_.handle_event(e, content_vp);
-                    if (strip_auto) strip_reader_.handle_event(e, content_vp);
-                    return;
-                }
-            }
-
+bool App::handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             // In-app TopBar window drag & double-click maximize/restore (X11 + Windows/Wine)
             if (use_manual_drag_ && !is_fullscreen_ && is_topbar_shown()) {
                 if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
@@ -3554,7 +3592,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                         win_drag_pending_ = false;
                         win_dragging_ = false;
                         toggle_maximize();
-                        return;
+                        return true;
                     }
                     topbar_last_click_ms_ = now_ms;
                     topbar_last_click_gx_ = gx;
@@ -3562,14 +3600,14 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
 
                     // When maximized, single clicks never unmaximize or drag — always require double-click!
                     if (is_maximized_) {
-                        return;
+                        return true;
                     }
                     win_drag_pending_ = true;
                     win_dragging_ = false;
                     win_drag_start_gx_ = gx;
                     win_drag_start_gy_ = gy;
                     SDL_GetWindowPosition(window_, &win_drag_orig_x_, &win_drag_orig_y_);
-                    return;
+                    return true;
                 }
                 if (e.type == SDL_MOUSEMOTION && (win_drag_pending_ || win_dragging_)) {
                     int gx = 0, gy = 0;
@@ -3583,7 +3621,7 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     }
                     if (win_dragging_) {
                         SDL_SetWindowPosition(window_, win_drag_orig_x_ + dx, win_drag_orig_y_ + dy);
-                        return;
+                        return true;
                     }
                 }
                 if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
@@ -3591,26 +3629,12 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
                     win_drag_pending_ = false;
                     win_dragging_ = false;
-                    return;
+                    return true;
                 }
             }
-
-            if (is_topbar_shown() && topbar_.handle_event(e)) {
-                if (e.type == SDL_MOUSEBUTTONDOWN) {
-                    if (view_state_ == ViewState::Lightbox) lightbox_.close_context_menu();
-                    if (view_state_ == ViewState::Gallery) gallery_.close_context_menu();
-                }
-                return;
-            }
-
-            if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-                gallery_.handle_event(e, content_vp);
-            } else if (view_state_ == ViewState::Lightbox) {
-                lightbox_.handle_event(e, content_vp);
-            } else if (view_state_ == ViewState::StripReader) {
-                strip_reader_.handle_event(e, content_vp);
-            }
+    return false;
 }
+
 
 void App::collect_async_results(double raw_dt, bool& needs_redraw) {
         // Poll connected cameras / SD cards periodically (non-blocking)
