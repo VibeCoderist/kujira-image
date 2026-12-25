@@ -6,6 +6,7 @@
 #include "core/Settings.hpp"
 #include "core/ThreadPool.hpp"
 #include "core/Types.hpp"
+#include "core/ScanCache.hpp"
 #include "index/DirectoryMonitor.hpp"
 #include "index/Importer.hpp"
 #include "index/LibraryIndex.hpp"
@@ -372,9 +373,7 @@ private:
         ImportResult result{};
     };
 
-    std::unordered_map<std::string, std::vector<GalleryItem>> gallery_scan_cache_;
-    std::deque<std::string> scan_cache_order_; // insertion order, for oldest-first eviction
-    std::size_t scan_cache_bytes_ = 0;         // estimated payload of cached scans
+    ScanCache scan_cache_; // byte-budgeted LRU of recent gallery scans
 
     struct PrethumbJob {
         std::atomic<bool> cancel{false};

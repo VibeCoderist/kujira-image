@@ -7,6 +7,7 @@
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
 #include "core/ReadingProgress.hpp"
+#include "core/ScanCache.hpp"
 #include "core/Settings.hpp"
 #include "core/Types.hpp"
 #include "core/Utf8.hpp"
@@ -165,6 +166,29 @@ void test_zip_and_library_index() {
     CHECK(!items.empty());
     CHECK(LibraryIndex::estimate_scan_bytes({}) == 0);
     CHECK(LibraryIndex::estimate_scan_bytes(items) > items.size() * sizeof(GalleryItem));
+
+    // ScanCache: oldest-first eviction, replace-in-place, invalidate.
+    {
+        GalleryItem one_item; one_item.name = "x";
+        std::vector<GalleryItem> one{one_item};
+        const std::size_t per = LibraryIndex::estimate_scan_bytes(one);
+        ScanCache cache(per * 2); // budget for exactly two entries
+        std::vector<GalleryItem> out;
+        cache.put("a", one);
+        cache.put("b", one);
+        CHECK(cache.get("a", out));
+        cache.put("c", one); // over budget: evicts oldest ("a")
+        CHECK(!cache.get("a", out));
+        CHECK(cache.get("b", out));
+        CHECK(cache.get("c", out));
+        CHECK(cache.entry_count() == 2);
+        cache.put("b", std::vector<GalleryItem>()); // replace-in-place
+        CHECK(cache.entry_count() == 2);
+        CHECK(cache.byte_count() == per);
+        cache.invalidate();
+        CHECK(cache.empty());
+        CHECK(cache.byte_count() == 0);
+    }
 
     int img_count = 0, dir_count = 0, cbz_count = 0;
     for (const auto& item : items) {

@@ -1,6 +1,7 @@
 #include "index/LibraryIndex.hpp"
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
+#include "core/ScanCache.hpp"
 #include "core/Utf8.hpp"
 #include "index/ZipArchive.hpp"
 #include "media/Exif.hpp"
@@ -1054,12 +1055,7 @@ void LibraryIndex::clear_inspect_cache() {
 }
 
 std::size_t LibraryIndex::estimate_scan_bytes(const std::vector<GalleryItem>& items) {
-    // Approximate: item struct plus slack for inline strings, plus per-preview payload.
-    std::size_t bytes = items.size() * (sizeof(GalleryItem) + 256);
-    for (const auto& item : items) {
-        bytes += item.previews.size() * 256;
-    }
-    return bytes;
+    return estimate_scan_payload(items);
 }
 
 void LibraryIndex::flush_exif_dates(bool force) {

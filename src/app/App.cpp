@@ -25,10 +25,6 @@ namespace kujira {
 
 namespace fs = std::filesystem;
 
-// Upper bound (estimated bytes) for the recent-scan cache; oldest entries are evicted
-// first once a new scan would exceed it (see the gallery-scan completion block).
-constexpr std::size_t kScanCacheMaxBytes = 256ULL * 1024ULL * 1024ULL;
-
 App::~App() {
     shutdown();
 }
@@ -1321,9 +1317,7 @@ void App::handle_lightbox_context_action(LightboxContextAction act) {
 }
 
 void App::invalidate_scan_cache() {
-    gallery_scan_cache_.clear();
-    scan_cache_order_.clear();
-    scan_cache_bytes_ = 0;
+    scan_cache_.invalidate();
     LibraryIndex::clear_inspect_cache();
     if (thumbs_) thumbs_->clear_failed();
 }
@@ -1370,9 +1364,8 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
                 cache_key += "R:" + path_generic_utf8(r.path) + "@" + std::to_string(r.max_depth) + "|";
             }
         }
-        auto it = gallery_scan_cache_.find(cache_key);
-        if (it != gallery_scan_cache_.end()) {
-            std::vector<GalleryItem> cached = it->second;
+        std::vector<GalleryItem> cached;
+        if (scan_cache_.get(cache_key, cached)) {
             for (auto& gi : cached) {
                 if (is_media_kind(gi.kind)) {
                     gi.favorite = favorites_.is_favorite(gi.path);
@@ -3743,30 +3736,8 @@ void App::collect_async_results(double raw_dt, bool& needs_redraw) {
                 scanned = std::move(done_job->items);
             }
             if (!done_job->cache_key.empty()) {
-                // Bound the scan cache by estimated bytes, evicting oldest entries first,
-                // so very large libraries cannot grow it without limit.
-                auto old_it = gallery_scan_cache_.find(done_job->cache_key);
-                if (old_it != gallery_scan_cache_.end()) {
-                    scan_cache_bytes_ -= LibraryIndex::estimate_scan_bytes(old_it->second);
-                    gallery_scan_cache_.erase(old_it);
-                    auto oit = std::find(scan_cache_order_.begin(), scan_cache_order_.end(),
-                                         done_job->cache_key);
-                    if (oit != scan_cache_order_.end()) scan_cache_order_.erase(oit);
-                }
-                std::size_t entry_bytes = LibraryIndex::estimate_scan_bytes(scanned);
-                while (scan_cache_bytes_ + entry_bytes > kScanCacheMaxBytes &&
-                       !scan_cache_order_.empty()) {
-                    const std::string& oldest = scan_cache_order_.front();
-                    auto eit = gallery_scan_cache_.find(oldest);
-                    if (eit != gallery_scan_cache_.end()) {
-                        scan_cache_bytes_ -= LibraryIndex::estimate_scan_bytes(eit->second);
-                        gallery_scan_cache_.erase(eit);
-                    }
-                    scan_cache_order_.pop_front();
-                }
-                gallery_scan_cache_[done_job->cache_key] = scanned;
-                scan_cache_bytes_ += entry_bytes;
-                scan_cache_order_.push_back(done_job->cache_key);
+                // Bound the scan cache by estimated bytes (LRU eviction inside ScanCache).
+                scan_cache_.put(done_job->cache_key, scanned);
             }
             for (auto& it : scanned) {
                 if (is_media_kind(it.kind)) {
