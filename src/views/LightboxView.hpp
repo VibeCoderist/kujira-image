@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AsyncJob.hpp"
 #include "core/ThreadPool.hpp"
 #include "core/Types.hpp"
 #include "media/Exif.hpp"
@@ -237,10 +238,7 @@ private:
     bool slideshow_timer_armed_ = false;
 
     // Async loader job (non-blocking: rapid navigation never stalls on .join())
-    struct LoadJob {
-        std::atomic<bool> cancelled{false};
-        std::atomic<bool> ready{false};
-        std::mutex mutex;
+    struct LoadJob : AsyncJob {
         SurfacePtr surface;
         std::vector<SurfacePtr> anim_frames;
         std::vector<int> anim_delays_ms;

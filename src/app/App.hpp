@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AsyncJob.hpp"
 #include "core/Favorites.hpp"
 #include "core/FramePacer.hpp"
 #include "core/ReadingProgress.hpp"
@@ -337,58 +338,42 @@ private:
     size_t strip_chapter_index_ = 0;
 
     // Camera detection & async scan / import state (detached shared_ptr jobs: zero UI .join() stalls)
-    struct DevicePollJob {
-        std::atomic<bool> finished{false};
-        std::mutex mutex;
+    struct DevicePollJob : AsyncJob {
         std::vector<platform::MediaDevice> devices;
     };
 
-    struct ScanJob {
-        std::atomic<bool> cancel{false};
+    struct ScanJob : AsyncJob {
         std::atomic<bool> running{true};
-        std::atomic<bool> finished{false};
         std::atomic<int> found_count{0};
-        std::mutex mutex;
         std::string current_folder;
         std::deque<std::vector<GalleryItem>> batches;
         std::vector<GalleryItem> results;
     };
 
-    struct GalleryScanJob {
-        std::atomic<bool> cancel{false};
-        std::atomic<bool> finished{false};
+    struct GalleryScanJob : AsyncJob {
         bool reset_scroll = true;
         double restore_scroll_y = -1.0;
         double start_time_sec = 0.0;
         bool use_expanded = false;
         bool group_by_date = false;
         std::string cache_key;
-        std::mutex mutex;
         std::vector<GalleryItem> items;
     };
 
-    struct ImportJob {
-        std::atomic<bool> cancel{false};
+    struct ImportJob : AsyncJob {
         std::atomic<bool> running{true};
-        std::atomic<bool> finished{false};
         std::atomic<int> done{0};
         std::atomic<int> total{0};
-        std::mutex mutex;
         ImportResult result{};
     };
 
     ScanCache scan_cache_; // byte-budgeted LRU of recent gallery scans
 
-    struct PrethumbJob {
-        std::atomic<bool> cancel{false};
-        std::atomic<bool> finished{false};
-        std::mutex mutex;
+    struct PrethumbJob : AsyncJob {
         std::vector<MediaKey> keys;
     };
 
-    struct UpdateCheckJob {
-        std::atomic<bool> finished{false};
-        std::mutex mutex;
+    struct UpdateCheckJob : AsyncJob {
         std::optional<std::string> latest_tag;
     };
 

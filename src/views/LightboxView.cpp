@@ -49,7 +49,7 @@ LightboxView::~LightboxView() {
 
 void LightboxView::shutdown() {
     if (active_load_) {
-        active_load_->cancelled.store(true, std::memory_order_release);
+        active_load_->cancel.store(true, std::memory_order_release);
     }
     loader_pool_.shutdown();
     close();
@@ -57,7 +57,7 @@ void LightboxView::shutdown() {
 
 void LightboxView::close() {
     if (active_load_) {
-        active_load_->cancelled.store(true, std::memory_order_release);
+        active_load_->cancel.store(true, std::memory_order_release);
         active_load_.reset();
     }
     loader_pool_.clear_view_jobs();
@@ -263,7 +263,7 @@ void LightboxView::start_async_load(bool keep_crossfade) {
     preview_base_.reset();
 
     if (active_load_) {
-        active_load_->cancelled.store(true, std::memory_order_release);
+        active_load_->cancel.store(true, std::memory_order_release);
     }
     auto job = std::make_shared<LoadJob>();
     active_load_ = job;
@@ -271,7 +271,7 @@ void LightboxView::start_async_load(bool keep_crossfade) {
     const uint64_t gen = loader_pool_.clear_view_jobs();
     MediaKey key_copy = *mk;
     loader_pool_.enqueue(100, gen, [job, key_copy = std::move(key_copy)]() {
-        if (job->cancelled.load(std::memory_order_acquire)) return;
+        if (job->cancel.load(std::memory_order_acquire)) return;
 
         std::vector<SurfacePtr> anim_frames;
         std::vector<int> anim_delays;
@@ -314,7 +314,7 @@ void LightboxView::start_async_load(bool keep_crossfade) {
                     anim_frames.reserve(static_cast<size_t>(max_frames));
                     anim_delays.reserve(static_cast<size_t>(max_frames));
                     for (int i = 0; i < max_frames; ++i) {
-                        if (job->cancelled.load(std::memory_order_acquire)) break;
+                        if (job->cancel.load(std::memory_order_acquire)) break;
                         SurfacePtr rgba = image_ops::to_rgba32(anim->frames[i]);
                         if (!rgba) continue;
                         const uint64_t frame_pixels = static_cast<uint64_t>(rgba->w) *
@@ -336,10 +336,10 @@ void LightboxView::start_async_load(bool keep_crossfade) {
         }
 #endif
 
-        if (!loaded && !job->cancelled.load(std::memory_order_acquire)) {
+        if (!loaded && !job->cancel.load(std::memory_order_acquire)) {
             loaded = image_ops::load_media_surface(key_copy);
         }
-        if (job->cancelled.load(std::memory_order_acquire)) return;
+        if (job->cancel.load(std::memory_order_acquire)) return;
         ExifInfo exif;
         if (!key_copy.is_archive_member()) {
             exif = read_jpeg_exif(key_copy.file_path);
@@ -351,7 +351,7 @@ void LightboxView::start_async_load(bool keep_crossfade) {
             job->anim_delays_ms = std::move(anim_delays);
             job->exif = std::move(exif);
         }
-        job->ready.store(true, std::memory_order_release);
+        job->finished.store(true, std::memory_order_release);
     });
 }
 
@@ -664,7 +664,7 @@ bool LightboxView::update(double dt_seconds, SDL_Renderer* r) {
     std::vector<int> arrived_delays;
     ExifInfo arrived_exif;
     bool exif_arrived = false;
-    if (active_load_ && active_load_->ready.exchange(false, std::memory_order_acq_rel)) {
+    if (active_load_ && active_load_->finished.exchange(false, std::memory_order_acq_rel)) {
         std::lock_guard<std::mutex> lock(active_load_->mutex);
         arrived = std::move(active_load_->surface);
         arrived_anim = std::move(active_load_->anim_frames);
