@@ -6,6 +6,13 @@
 
 namespace kujira {
 
+namespace {
+// Fixed danger/active accents for the button widget — theme-independent by design.
+constexpr Color kDangerButtonBg{206, 62, 70, 255};
+constexpr Color kDangerButtonFg{255, 248, 248, 255};
+constexpr Color kActiveButtonFg{245, 250, 255, 255};
+} // namespace
+
 Button::Button(std::string label, IconKind icon, ClickCallback on_click)
     : label_(std::move(label)), icon_(icon), on_click_(std::move(on_click)) {}
 
@@ -66,11 +73,11 @@ void Button::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
         bg = hovered_ ? theme.accent_hover : theme.accent;
         fg = theme.text_on_accent;
     } else if (danger_hover_ && hovered_) {
-        bg = Color{206, 62, 70, 255};
-        fg = Color{255, 248, 248, 255};
+        bg = kDangerButtonBg;
+        fg = kDangerButtonFg;
     } else if (active_) {
         bg = hovered_ ? theme.accent_hover : theme.button_active;
-        fg = Color{245, 250, 255, 255};
+        fg = kActiveButtonFg;
     } else if (hovered_) {
         bg = theme.button_hover;
     }

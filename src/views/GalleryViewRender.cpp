@@ -16,6 +16,11 @@
 #include <unordered_map>
 
 namespace kujira {
+
+namespace {
+// Favorite-heart tint on tile badges (theme-independent).
+constexpr Color kFavoriteHeart{236, 98, 122, 255};
+} // namespace
 std::string format_short_ymd(int64_t epoch) {
     std::tm tm_val{};
     if (!epoch_to_local_tm(epoch, tm_val)) return {};
@@ -446,8 +451,8 @@ void GalleryView::draw_card(SDL_Renderer* r, const Rect& viewport, const GridLay
                             r, hbox, 7,
                             item.favorite ? theme.badge_bg : theme.badge_bg.with_alpha(150));
                         Color hc = item.favorite
-                            ? Color{236, 98, 122, 255}
-                            : ((is_hover && hover_heart_) ? Color{236, 98, 122, 255}
+                            ? kFavoriteHeart
+                            : ((is_hover && hover_heart_) ? kFavoriteHeart
                                                           : theme.badge_text);
                         vector_icons::draw(r, item.favorite ? IconKind::HeartFilled : IconKind::Heart,
                                            Rect{hbox.x + 5, hbox.y + 5, 16, 16}, hc);

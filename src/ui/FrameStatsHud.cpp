@@ -6,6 +6,14 @@
 
 namespace kujira {
 
+namespace {
+// HUD chrome is dark-styled regardless of the active palette.
+constexpr Color kHudTextMain{235, 244, 252, 245};
+constexpr Color kHudTextDim{164, 188, 208, 235};
+constexpr Color kHudThrottledBorder{240, 185, 80, 210};
+constexpr Color kHudThrottledFps{255, 200, 92, 255};
+} // namespace
+
 FrameStatsHud::FrameStatsHud(double initial_target_dt) noexcept {
     const double ms = initial_target_dt * 1000.0;
     disp_avg_dt_ms_ = ms;
@@ -117,10 +125,10 @@ void FrameStatsHud::render(SDL_Renderer* renderer, const ThemePalette& theme,
     const Color bg_col = Color{8, 16, 26, hovered_ ? uint8_t{232} : uint8_t{206}};
     const Color border_col = hovered_
                                  ? theme.accent
-                                 : (throttled ? Color{240, 185, 80, 210} : theme.topbar_border);
-    const Color text_main{235, 244, 252, 245};
-    const Color text_dim{164, 188, 208, 235};
-    const Color fps_col = throttled ? Color{255, 200, 92, 255} : theme.accent;
+                                 : (throttled ? kHudThrottledBorder : theme.topbar_border);
+    const Color text_main = kHudTextMain;
+    const Color text_dim = kHudTextDim;
+    const Color fps_col = throttled ? kHudThrottledFps : theme.accent;
 
     if (minimized_) {
         char mini[64];
