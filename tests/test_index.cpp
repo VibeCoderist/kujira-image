@@ -16,6 +16,7 @@
 #include "index/DirectoryMonitor.hpp"
 #include "index/Importer.hpp"
 #include "index/LibraryIndex.hpp"
+#include "index/ScanCacheKey.hpp"
 #include "index/ZipArchive.hpp"
 #include "media/Exif.hpp"
 #include "media/ImageOps.hpp"
@@ -1077,5 +1078,52 @@ void test_adaptive_frame_pacer() {
         CHECK(up.reached(2.5));
     }
 
+}
+
+
+void test_scan_cache_key() {
+    const fs::path root_a = fs::temp_directory_path() / "kujira_key_a";
+    const fs::path root_b = fs::temp_directory_path() / "kujira_key_b";
+
+    ScanRequest req;
+    req.scan_roots = {ScanRoot{root_a, 1}};
+
+    // Card + name + ascending: mode prefix, sort flags, root list.
+    ScanCacheKey k = ScanCacheKey::from(req);
+    CHECK(k.cacheable());
+    CHECK(k.value.rfind("C|N|A|", 0) == 0);
+    CHECK(k.value.find("R:" + path_generic_utf8(root_a) + "@1|") != std::string::npos);
+
+    // Sort/reversed flags flip the key.
+    ScanRequest rev = req;
+    rev.sort_mode = SortMode::Date;
+    rev.sort_reversed = true;
+    ScanCacheKey k2 = ScanCacheKey::from(rev);
+    CHECK(k2.value.rfind("C|D|R|", 0) == 0);
+    CHECK(k2.value != k.value);
+
+    // Mode prefixes for Line and Flat.
+    ScanRequest line = req;
+    line.folder_mode = FolderDisplayMode::Line;
+    CHECK(ScanCacheKey::from(line).value.rfind("E|", 0) == 0);
+    ScanRequest flat = req;
+    flat.folder_mode = FolderDisplayMode::Flat;
+    CHECK(ScanCacheKey::from(flat).value.rfind("F|", 0) == 0);
+
+    // Subdirectory form replaces the root list.
+    ScanRequest sub = req;
+    sub.subdir = root_b / "inner";
+    sub.sub_depth = 3;
+    ScanCacheKey k3 = ScanCacheKey::from(sub);
+    CHECK(k3.value.find("S:" + path_generic_utf8(sub.subdir) + "@3") != std::string::npos);
+    CHECK(k3.value.find("R:") == std::string::npos);
+
+    // Favorites bypass the cache entirely.
+    ScanRequest fav = req;
+    fav.is_favorites = true;
+    CHECK(!ScanCacheKey::from(fav).cacheable());
+
+    // Determinism: identical requests produce identical keys.
+    CHECK(ScanCacheKey::from(req).value == k.value);
 }
 

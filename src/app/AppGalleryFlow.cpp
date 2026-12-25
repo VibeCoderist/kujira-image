@@ -6,6 +6,7 @@
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
 #include "index/LibraryIndex.hpp"
+#include "index/ScanCacheKey.hpp"
 #include "media/Exif.hpp"
 #include "platform/Platform.hpp"
 #include "ui/Theme.hpp"
@@ -525,20 +526,10 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     scan_request.sub_depth = sub_depth;
 
     // Cache recent scans so toggling Card <-> Line <-> Flat, Name <-> Date, or going Back is instant!
-    std::string cache_key;
-    if (!is_favorites) {
-        cache_key = LibraryIndex::scan_cache_prefix(scan_request);
-        cache_key += (scan_request.sort_mode == SortMode::Date ? "D|" : "N|");
-        cache_key += (scan_request.sort_reversed ? "R|" : "A|");
-        if (!subdir.empty()) {
-            cache_key += "S:" + path_generic_utf8(subdir) + "@" + std::to_string(sub_depth);
-        } else {
-            for (const auto& r : scan_request.scan_roots) {
-                cache_key += "R:" + path_generic_utf8(r.path) + "@" + std::to_string(r.max_depth) + "|";
-            }
-        }
+    const ScanCacheKey cache_key = ScanCacheKey::from(scan_request);
+    if (cache_key.cacheable()) {
         std::vector<GalleryItem> cached;
-        if (scan_cache_.get(cache_key, cached)) {
+        if (scan_cache_.get(cache_key.value, cached)) {
             for (auto& gi : cached) {
                 if (is_media_kind(gi.kind)) {
                     gi.favorite = favorites_.is_favorite(gi.path);
@@ -560,7 +551,7 @@ void App::reload_gallery(bool reset_scroll, double restore_scroll_y) {
     job->start_time_sec = app_time_sec_;
     job->use_expanded = use_expanded;
     job->group_by_date = group_by_date;
-    job->cache_key = std::move(cache_key);
+    job->cache_key = cache_key.value;
     active_gallery_scan_ = job;
     sync_topbar();
 

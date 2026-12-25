@@ -28,6 +28,7 @@ void test_expanded_date_interleaving();
 void test_flat_folder_scan();
 void test_sort_reverse_and_semver();
 void test_adaptive_frame_pacer();
+void test_scan_cache_key();
 
 // tests/test_media.cpp
 void test_exif_and_image_ops();
@@ -77,6 +78,7 @@ const TestGroup k_groups[] = {
     {"test_strip_resize_and_root_dropdown_ctx", test_strip_resize_and_root_dropdown_ctx},
     {"test_file_manager_mode_and_marquee_select", test_file_manager_mode_and_marquee_select},
     {"test_keyboard_dispatch", test_keyboard_dispatch},
+    {"test_scan_cache_key", test_scan_cache_key},
 };
 
 } // namespace
