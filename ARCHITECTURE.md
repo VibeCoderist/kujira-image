@@ -90,6 +90,7 @@ main.cpp
 - **`PlatformLinux.cpp`**: XDG user dirs/Trash, `xdg-open`, `wl-copy`/`xclip`, GVFS MTP/PTP mounts, `gsettings`/`plasma-apply-wallpaperimage`, `.desktop` registration, and a desktop-aware folder picker:
   - On **Xfce** (detected via `XDG_CURRENT_DESKTOP`/`DESKTOP_SESSION` or running `xfwm4`): opens the native GTK 3 `GtkFileChooserDialog` centered with a standard `xfwm4` titlebar (`python3-gi` with a direct `ctypes` `libgtk-3.so.0` fallback).
   - On other desktops: uses vendored `portable-file-dialogs.h` (`zenity`/`kdialog`/`matedialog`/`qarma`), falling back to `yad` → GTK 3 → `tkinter`.
+- **`PlatformLinuxDevices.cpp`**: The camera/SD device subsystem — `lsblk` probing, GIO camera-volume queries, sysfs USB PTP detection, GVFS automount pruning and `detect_camera_devices()`. Helpers shared with `PlatformLinux.cpp` (pipe-runner, shell quoting, DCIM detection, debug atomics) live in `src/platform/PlatformLinuxInternal.hpp` as inline anonymous-namespace definitions.
 - **`PlatformWindows.cpp` & `WpdWindows.cpp`**: Win32 `IFileOpenDialog`, Recycle Bin (`SHFileOperationW`), `CF_DIB` clipboard, `ShellExecuteW`, HKCU Open With / Default Apps registration (no UAC/admin needed), `SystemParametersInfoW` wallpaper, and native **Windows Portable Devices (WPD)** COM interfaces for MTP/PTP cameras (with a registry pre-check on `CLSID_PortableDeviceManager` so Wine/stripped Windows without WPD never log COM errors).
 
 ---

@@ -199,7 +199,17 @@ bucketed all 125 method definitions by name and moved them verbatim, in original
 
 Both splits verified the same way as the TopBar split: exact-anchor dry runs (no unbucketed
 methods, no top-level residue), clean rebuild with `-Wall -Wextra -Wpedantic` → 0 warnings,
-21/21 tests, dummy-video smoke run. **Every source file in the project is now ≤ ~1,300 lines.**
+21/21 tests, dummy-video smoke run.
+
+**`PlatformLinux.cpp` (2,027) → two files** (`5be47db`): the camera/SD device subsystem
+(`lsblk` + GIO volumes + sysfs USB + GVFS automount + `detect_camera_devices`, lines 1016–1882 —
+verified to have zero identifier use outside the region) moved to `PlatformLinuxDevices.cpp`
+(892 lines); the seven helpers it shares with the rest (`run_pipe_command*`, `shell_quote`,
+`home_dir`, `dir_has_any_media`, `find_standard_camera_dir`, the two debug atomics) were promoted
+to `src/platform/PlatformLinuxInternal.hpp` as inline anonymous-namespace definitions, exactly the
+`TopBarInternal.hpp` pattern. `PlatformLinux.cpp` is now 1,079 lines.
+
+**Every source file in the project is now ≤ ~1,300 lines.**
 
 **Post-B2 state:** every public event handler ≤ ~50 lines of dispatch; the largest remaining
 functions are `GalleryView::render` (658), `App::run` (537) and `App::collect_async_results` (214) —
