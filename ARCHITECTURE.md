@@ -107,6 +107,7 @@ main.cpp
 2. **Non-Blocking Detached Async Jobs**: Folder scans (`GalleryScanJob`), device polling (`DevicePollJob`), background pre-thumbnail discovery (`PrethumbJob`), camera scans (`ScanJob`), and file-copy imports (`ImportJob`) all use `std::shared_ptr<Job>` with `std::atomic<bool> cancel` flags so switching views or closing the app never stalls the UI waiting on `.join()`.
 3. **Warning-Free Cross-Platform Builds**: Both Linux (`-Wall -Wextra -Wpedantic`) and Windows MinGW-w64 / MSVC (`/W4`) builds are kept at **0 compiler and linker warnings**. Third-party headers (`third_party/miniz`, `third_party/pfd`) are isolated as system includes or compiled with suppressed warnings.
 4. **Value-Copy on Chapter/Navigation Transitions**: Callbacks that replace owned collections (such as `App::open_archive_as_strip` clearing `strip_chapters_`) take or copy paths by value to prevent reference invalidation.
+5. **One Pool-Sizing Policy, Two Scheduling Domains**: every pool takes its worker count from `ThreadPool::recommended_workers()` (half the logical cores, clamped to [2, 6]) — `App`'s background pool and `ThumbCache`'s decode pool alike. The two pools share no backpressure: a heavy import can starve thumbnail decoding and vice versa; the frame-loop upload pump (`ThumbCache::pump_uploads`, time-budgeted) is the only cross-domain coupling.
 
 ---
 

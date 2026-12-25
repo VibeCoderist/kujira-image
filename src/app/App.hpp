@@ -419,7 +419,9 @@ private:
     bool running_ = false;
 
     // Declared LAST so background scan/poll workers always join cleanly on shutdown.
-    ThreadPool bg_pool_{3};
+    // Worker count follows ThreadPool::recommended_workers() (hardware-derived) —
+    // the same policy ThumbCache's decode pool uses.
+    ThreadPool bg_pool_;
 };
 
 } // namespace kujira

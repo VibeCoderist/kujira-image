@@ -8,6 +8,7 @@
 #include "core/NaturalSort.hpp"
 #include "core/ReadingProgress.hpp"
 #include "core/Settings.hpp"
+#include "core/ThreadPool.hpp"
 #include "core/Types.hpp"
 #include "core/Utf8.hpp"
 #include "index/DirectoryMonitor.hpp"
@@ -233,6 +234,11 @@ void test_exif_and_image_ops() {
 
 
 void test_thumb_cache_and_lru() {
+    // Pool-sizing policy: hardware-derived, clamped [2, 6], deterministic.
+    CHECK(ThreadPool::recommended_workers() >= 2);
+    CHECK(ThreadPool::recommended_workers() <= 6);
+    CHECK(ThreadPool::recommended_workers() == ThreadPool::recommended_workers());
+
     fs::path cache_dir = fs::temp_directory_path() / "kujira_test_cache";
     std::error_code ec;
     fs::remove_all(cache_dir, ec);

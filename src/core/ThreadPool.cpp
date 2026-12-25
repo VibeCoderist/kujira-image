@@ -4,10 +4,14 @@
 
 namespace kujira {
 
+size_t ThreadPool::recommended_workers() noexcept {
+    const unsigned hc = std::thread::hardware_concurrency();
+    return std::clamp<size_t>(hc > 1 ? hc / 2 : 2, 2, 6);
+}
+
 ThreadPool::ThreadPool(size_t worker_count) {
     if (worker_count == 0) {
-        const unsigned hc = std::thread::hardware_concurrency();
-        worker_count = std::clamp<size_t>(hc > 1 ? hc / 2 : 2, 2, 6);
+        worker_count = recommended_workers();
     }
     workers_.reserve(worker_count);
     for (size_t i = 0; i < worker_count; ++i) {

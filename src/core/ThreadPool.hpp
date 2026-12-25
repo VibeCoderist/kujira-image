@@ -15,6 +15,11 @@ namespace kujira {
 class ThreadPool {
 public:
     explicit ThreadPool(size_t worker_count = 0);
+
+    // Hardware-derived worker-count policy shared by every pool in the app
+    // (App's background pool, ThumbCache's decode pool): half the logical
+    // cores, clamped to [2, 6]. Pools constructed with 0 use it.
+    static size_t recommended_workers() noexcept;
     ~ThreadPool();
 
     ThreadPool(const ThreadPool&) = delete;
