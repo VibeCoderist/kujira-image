@@ -7,10 +7,21 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace kujira {
+
+// Generic SDL surface ownership alias. Lives in core so UI and media share one
+// definition without the UI layer depending on the media layer.
+struct SurfaceDeleter {
+    void operator()(SDL_Surface* s) const noexcept {
+        if (s) SDL_FreeSurface(s);
+    }
+};
+
+using SurfacePtr = std::unique_ptr<SDL_Surface, SurfaceDeleter>;
 
 struct Color {
     uint8_t r = 0;
@@ -104,6 +115,21 @@ enum class PhotoPreset {
     SoftFilm = 5,
     Count = 6,
 };
+
+// Human-readable name for each one-click look preset. Vocabulary shared by the
+// photo engine and the chrome that labels it, so neither depends on the other.
+inline const char* preset_name(PhotoPreset preset) noexcept {
+    switch (preset) {
+        case PhotoPreset::Natural:    return "Natural";
+        case PhotoPreset::Vivid:      return "Vivid";
+        case PhotoPreset::OceanCool:  return "Ocean Cool";
+        case PhotoPreset::GoldenWarm: return "Golden";
+        case PhotoPreset::BWClassic:  return "B&W";
+        case PhotoPreset::SoftFilm:   return "Soft Film";
+        case PhotoPreset::Count:      return "Natural";
+    }
+    return "Natural";
+}
 
 struct MediaKey {
     std::filesystem::path file_path{};

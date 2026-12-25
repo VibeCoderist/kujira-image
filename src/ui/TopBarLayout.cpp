@@ -3,8 +3,6 @@
 #include "core/I18n.hpp"
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
-#include "index/Importer.hpp"
-#include "media/PhotoEngine.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/Theme.hpp"
 

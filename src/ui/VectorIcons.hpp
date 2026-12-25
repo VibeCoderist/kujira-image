@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/Types.hpp"
-#include "media/ImageOps.hpp"
 
 #include <SDL2/SDL.h>
 

@@ -9,13 +9,7 @@
 
 namespace kujira {
 
-struct SurfaceDeleter {
-    void operator()(SDL_Surface* s) const noexcept {
-        if (s) SDL_FreeSurface(s);
-    }
-};
-
-using SurfacePtr = std::unique_ptr<SDL_Surface, SurfaceDeleter>;
+// SurfaceDeleter / SurfacePtr live in core/Types.hpp (included above).
 
 namespace image_ops {
 

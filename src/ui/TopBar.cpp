@@ -3,8 +3,6 @@
 #include "core/I18n.hpp"
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
-#include "index/Importer.hpp"
-#include "media/PhotoEngine.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/Theme.hpp"
 
@@ -100,7 +98,7 @@ TopBar::TopBar()
 
     for (int i = 0; i < 6; ++i) {
         btn_preset_[i].set_label(tr("preset." + std::to_string(i),
-                                    photo_engine::preset_name(static_cast<PhotoPreset>(i))));
+                                    preset_name(static_cast<PhotoPreset>(i))));
     }
     apply_language();
 }
@@ -170,7 +168,7 @@ void TopBar::apply_language() {
     }
     for (int i = 0; i < 6; ++i) {
         btn_preset_[i].set_label(tr("preset." + std::to_string(i),
-                                    photo_engine::preset_name(static_cast<PhotoPreset>(i))));
+                                    preset_name(static_cast<PhotoPreset>(i))));
     }
     if (dropdown_open_) rebuild_dropdown_rows();
     if (menu_open_) rebuild_menu_rows();

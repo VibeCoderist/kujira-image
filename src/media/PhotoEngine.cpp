@@ -152,19 +152,6 @@ void apply_preset_grade(PhotoPreset preset, float& r, float& g, float& b) noexce
 
 } // namespace
 
-const char* preset_name(PhotoPreset preset) noexcept {
-    switch (preset) {
-        case PhotoPreset::Natural:    return "Natural";
-        case PhotoPreset::Vivid:      return "Vivid";
-        case PhotoPreset::OceanCool:  return "Ocean Cool";
-        case PhotoPreset::GoldenWarm: return "Golden";
-        case PhotoPreset::BWClassic:  return "B&W";
-        case PhotoPreset::SoftFilm:   return "Soft Film";
-        case PhotoPreset::Count:      return "Natural";
-    }
-    return "Natural";
-}
-
 EditParams compute_auto_enhance(SDL_Surface* src, const EditParams& current) {
     EditParams out = current;
     if (!src) return out;

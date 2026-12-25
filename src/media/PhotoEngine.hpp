@@ -10,9 +10,6 @@
 
 namespace kujira::photo_engine {
 
-// Human-readable name for each one-click look preset.
-const char* preset_name(PhotoPreset preset) noexcept;
-
 // Computes a one-click Auto-Enhance parameter set by analyzing the image's luminance histogram.
 EditParams compute_auto_enhance(SDL_Surface* src, const EditParams& current);
 
