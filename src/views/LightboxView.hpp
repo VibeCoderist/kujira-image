@@ -143,6 +143,12 @@ public:
         ctx_hover_ = -1;
     }
 
+    // Keyboard navigation of the open context menu: Down/Up walk the hover
+    // (skipping separators), Return activates, Escape closes. Returns true when
+    // the key was consumed. context_menu_hover() exposes the hover index.
+    bool handle_context_menu_key(const SDL_Event& e);
+    int context_menu_hover() const noexcept { return ctx_hover_; }
+
     bool handle_event(const SDL_Event& e, const Rect& viewport) override;
     bool update(double dt_seconds, SDL_Renderer* r);
     bool is_animating() const noexcept override {
@@ -197,6 +203,7 @@ private:
     void destroy_textures(bool keep_fade = false);
     void reset_current_exif();
     void open_context_menu(int mx, int my, const Rect& viewport);
+    void activate_context_row(int hit);
 
     std::vector<MediaKey> images_;
     size_t index_ = 0;

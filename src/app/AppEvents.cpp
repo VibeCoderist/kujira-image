@@ -444,6 +444,7 @@ bool App::handle_strip_reader_keys(const SDL_Event& e, bool ctrl) {
 }
 
 bool App::handle_gallery_keys(const SDL_Event& e, bool ctrl) {
+    if (gallery_.handle_context_menu_key(e)) return true;
                 if (view_state_ == ViewState::Gallery && ctrl && e.key.keysym.sym == SDLK_a &&
                     gallery_select_mode_) {
                     gallery_.select_all();
@@ -515,6 +516,7 @@ bool App::handle_gallery_keys(const SDL_Event& e, bool ctrl) {
 }
 
 bool App::handle_lightbox_keys(const SDL_Event& e, bool ctrl) {
+    if (lightbox_.handle_context_menu_key(e)) return true;
                 if (view_state_ == ViewState::Lightbox) {
                     if (e.key.keysym.sym == SDLK_e && !ctrl) {
                         bool next = !lightbox_.edit_mode();

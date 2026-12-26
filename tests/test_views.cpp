@@ -938,3 +938,107 @@ void test_pointer_drag() {
     CHECK(!sl.dragging());
 }
 
+
+// Arrow-key navigation of the shared context menu: Down/Up walk the hover
+// (skipping separators), Return activates the hovered row, Escape closes.
+void test_menu_keyboard() {
+    // Gallery: right-click over a tile opens the menu over that item.
+    {
+        std::vector<GalleryItem> items;
+        for (int i = 0; i < 6; ++i) {
+            GalleryItem it;
+            it.kind = ItemKind::Image;
+            it.name = "IMG_" + std::to_string(i + 1) + ".jpg";
+            it.path = fs::path("/virtual/gallery") / it.name;
+            it.date_taken = 1717200000 + i * 3600;
+            it.mtime = it.date_taken;
+            it.file_size = 100000 + i;
+            items.push_back(std::move(it));
+        }
+        GalleryView gv;
+        gv.set_items(items, true);
+        int fired_action = -1;
+        size_t fired_index = static_cast<size_t>(-1);
+        GalleryViewCallbacks cb;
+        cb.on_context_action = [&](size_t index, const GalleryItem&, GalleryContextAction a) {
+            fired_index = index;
+            fired_action = static_cast<int>(a);
+        };
+        gv.set_callbacks(std::move(cb));
+        Rect vp{0, 0, 1000, 800};
+        gv.update(0.05, vp);
+        SDL_Event right{};
+        right.type = SDL_MOUSEBUTTONDOWN;
+        right.button.button = SDL_BUTTON_RIGHT;
+        right.button.x = 60;
+        right.button.y = 60;
+        CHECK(gv.handle_event(right, vp));
+        CHECK(gv.has_context_menu());
+        SDL_Event down{};
+        down.type = SDL_KEYDOWN;
+        down.key.keysym.sym = SDLK_DOWN;
+        CHECK(gv.handle_context_menu_key(down));
+        CHECK(gv.context_menu_hover() == 0);
+        CHECK(gv.handle_context_menu_key(down));
+        CHECK(gv.context_menu_hover() > 0);
+        SDL_Event up{};
+        up.type = SDL_KEYDOWN;
+        up.key.keysym.sym = SDLK_UP;
+        CHECK(gv.handle_context_menu_key(up));
+        CHECK(gv.context_menu_hover() == 0);
+        SDL_Event enter{};
+        enter.type = SDL_KEYDOWN;
+        enter.key.keysym.sym = SDLK_RETURN;
+        CHECK(gv.handle_context_menu_key(enter));
+        CHECK(fired_action >= 0);
+        CHECK(fired_index == 0);
+        CHECK(!gv.has_context_menu());
+        // Escape closes without firing anything.
+        CHECK(gv.handle_event(right, vp));
+        CHECK(gv.has_context_menu());
+        SDL_Event esc{};
+        esc.type = SDL_KEYDOWN;
+        esc.key.keysym.sym = SDLK_ESCAPE;
+        CHECK(gv.handle_context_menu_key(esc));
+        CHECK(!gv.has_context_menu());
+        CHECK(fired_action >= 0);
+    }
+    // Lightbox: same contract over the single-image viewport.
+    {
+        std::vector<MediaKey> imgs = LibraryIndex::list_directory_images(fixtures::library().root);
+        CHECK(imgs.size() >= 1);
+        LightboxView lb;
+        lb.open(imgs, 0);
+        int fired_action = -1;
+        LightboxViewCallbacks cb;
+        cb.on_context_action = [&](LightboxContextAction a) {
+            fired_action = static_cast<int>(a);
+        };
+        lb.set_callbacks(std::move(cb));
+        Rect vp{0, 0, 1000, 800};
+        SDL_Event right{};
+        right.type = SDL_MOUSEBUTTONDOWN;
+        right.button.button = SDL_BUTTON_RIGHT;
+        right.button.x = 500;
+        right.button.y = 400;
+        CHECK(lb.handle_event(right, vp));
+        CHECK(lb.has_context_menu());
+        SDL_Event down{};
+        down.type = SDL_KEYDOWN;
+        down.key.keysym.sym = SDLK_DOWN;
+        CHECK(lb.handle_context_menu_key(down));
+        CHECK(lb.context_menu_hover() == 0);
+        SDL_Event enter{};
+        enter.type = SDL_KEYDOWN;
+        enter.key.keysym.sym = SDLK_RETURN;
+        CHECK(lb.handle_context_menu_key(enter));
+        CHECK(fired_action >= 0);
+        CHECK(!lb.has_context_menu());
+        CHECK(lb.handle_event(right, vp));
+        SDL_Event esc{};
+        esc.type = SDL_KEYDOWN;
+        esc.key.keysym.sym = SDLK_ESCAPE;
+        CHECK(lb.handle_context_menu_key(esc));
+        CHECK(!lb.has_context_menu());
+    }
+}

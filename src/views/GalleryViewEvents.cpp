@@ -93,6 +93,52 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
     return false;
 }
 
+void GalleryView::activate_context_row(int hit) {
+    const int n = static_cast<int>(ctx_rows_.size());
+    if (hit < 0 || hit >= n || ctx_rows_[static_cast<size_t>(hit)].separator_before) {
+        close_context_menu();
+        return;
+    }
+    GalleryContextAction act =
+        static_cast<GalleryContextAction>(ctx_rows_[static_cast<size_t>(hit)].action);
+    int ti = ctx_item_index_;
+    close_context_menu();
+    if (ti >= 0 && static_cast<size_t>(ti) < items_.size() && callbacks_.on_context_action) {
+        callbacks_.on_context_action(static_cast<size_t>(ti),
+                                   items_[static_cast<size_t>(ti)], act);
+    }
+}
+
+bool GalleryView::handle_context_menu_key(const SDL_Event& e) {
+    if (!ctx_open_ || e.type != SDL_KEYDOWN) return false;
+    const SDL_Keycode key = e.key.keysym.sym;
+    const int n = static_cast<int>(ctx_rows_.size());
+    if (n == 0) return true;
+    if (key == SDLK_DOWN || key == SDLK_UP) {
+        if (key == SDLK_DOWN) {
+            int i = ctx_hover_ + 1;
+            if (ctx_hover_ < 0) i = 0;
+            while (i < n && ctx_rows_[static_cast<size_t>(i)].separator_before) ++i;
+            if (i < n) ctx_hover_ = i;
+        } else {
+            int i = ctx_hover_ - 1;
+            if (ctx_hover_ < 0) i = n - 1;
+            while (i >= 0 && ctx_rows_[static_cast<size_t>(i)].separator_before) --i;
+            if (i >= 0) ctx_hover_ = i;
+        }
+        return true;
+    }
+    if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+        activate_context_row(ctx_hover_);
+        return true;
+    }
+    if (key == SDLK_ESCAPE) {
+        close_context_menu();
+        return true;
+    }
+    return false;
+}
+
 bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& viewport) {
     if (ctx_open_) {
         if (e.type == SDL_MOUSEMOTION) {
@@ -102,14 +148,7 @@ bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& view
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
             const int hit = ui::menu_hit_index(ctx_rows_, e.button.x, e.button.y);
             if (hit >= 0) {
-                GalleryContextAction act =
-                    static_cast<GalleryContextAction>(ctx_rows_[static_cast<size_t>(hit)].action);
-                int ti = ctx_item_index_;
-                close_context_menu();
-                if (ti >= 0 && static_cast<size_t>(ti) < items_.size() && callbacks_.on_context_action) {
-                    callbacks_.on_context_action(static_cast<size_t>(ti),
-                                       items_[static_cast<size_t>(ti)], act);
-                }
+                activate_context_row(hit);
                 return true;
             }
             close_context_menu();

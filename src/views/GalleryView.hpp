@@ -110,6 +110,12 @@ public:
         ctx_item_index_ = -1;
     }
 
+    // Keyboard navigation of the open context menu: Down/Up walk the hover
+    // (skipping separators), Return activates, Escape closes. Returns true when
+    // the key was consumed. context_menu_hover() exposes the hover index.
+    bool handle_context_menu_key(const SDL_Event& e);
+    int context_menu_hover() const noexcept { return ctx_hover_; }
+
     void set_tile_size(int px, int viewport_w, int viewport_h, double anchor_y_in_vp = 0.0);
     int tile_size() const noexcept { return tile_size_; }
     void set_frameless_tiles(bool frameless) noexcept {
@@ -204,6 +210,7 @@ private:
     void cancel_marquee() noexcept;
     void clamp_scroll(const Rect& viewport);
     void open_context_menu(size_t item_idx, int mx, int my, const Rect& viewport);
+    void activate_context_row(int hit);
 
     std::vector<GalleryItem> items_;
     std::vector<int32_t> item_month_keys_; // Precomputed (year*12 + month) for O(N) fast grouping
