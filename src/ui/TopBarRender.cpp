@@ -563,7 +563,7 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
                 &btn_win_min_, &btn_win_max_, &btn_win_close_,
             };
             for (const Button* b : tip_btns) {
-                if (!b->visible() || !b->hovered()) continue;
+                if (!b->visible() || !b->hovering()) continue;
                 // Show hint bubble for icon-only buttons (either permanently icon-only or dynamically compressed)
                 if (b->icon_only() || b->label().empty()) {
                     std::string tip = b->effective_tooltip();

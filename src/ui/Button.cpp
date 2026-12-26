@@ -34,26 +34,24 @@ int Button::preferred_width(FontManager& fonts, int height) const {
 
 bool Button::handle_event(const SDL_Event& e) {
     if (!visible_ || !enabled_) {
-        hovered_ = false;
-        pressed_ = false;
+        pointer_.reset();
         return false;
     }
 
     if (e.type == SDL_MOUSEMOTION) {
-        hovered_ = bounds_.contains(e.motion.x, e.motion.y);
+        pointer_.track_hover(bounds_, e.motion.x, e.motion.y);
         return false;
     }
 
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         if (bounds_.contains(e.button.x, e.button.y)) {
-            pressed_ = true;
+            pointer_.press();
             return true;
         }
     }
 
     if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
-        bool was_pressed = pressed_;
-        pressed_ = false;
+        const bool was_pressed = pointer_.release_press();
         if (was_pressed && bounds_.contains(e.button.x, e.button.y)) {
             if (on_click_) on_click_();
             return true;
@@ -70,15 +68,15 @@ void Button::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     Color fg = theme.text;
 
     if (primary_) {
-        bg = hovered_ ? theme.accent_hover : theme.accent;
+        bg = pointer_.hovering ? theme.accent_hover : theme.accent;
         fg = theme.text_on_accent;
-    } else if (danger_hover_ && hovered_) {
+    } else if (danger_hover_ && pointer_.hovering) {
         bg = kDangerButtonBg;
         fg = kDangerButtonFg;
     } else if (active_) {
-        bg = hovered_ ? theme.accent_hover : theme.button_active;
+        bg = pointer_.hovering ? theme.accent_hover : theme.button_active;
         fg = kActiveButtonFg;
-    } else if (hovered_) {
+    } else if (pointer_.hovering) {
         bg = theme.button_hover;
     }
 
@@ -87,9 +85,10 @@ void Button::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     }
 
     ui_draw::fill_rounded_rect(r, bounds_, 7, bg);
-    if (!primary_ && !active_ && !(danger_hover_ && hovered_)) {
+    if (!primary_ && !active_ && !(danger_hover_ && pointer_.hovering)) {
         ui_draw::draw_rounded_rect(r, bounds_, 7,
-                                   hovered_ ? theme.accent.with_alpha(120) : theme.card_border);
+                                   pointer_.hovering ? theme.accent.with_alpha(120)
+                                                     : theme.card_border);
     }
 
     const bool show_text = !label_.empty() && !icon_only();

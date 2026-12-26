@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/PointerState.hpp"
 #include "ui/VectorIcons.hpp"
 #include "ui/Widget.hpp"
 
@@ -29,10 +30,13 @@ public:
         if (icon_only()) return label_;
         return {};
     }
-    void clear_hover() noexcept {
-        hovered_ = false;
-        pressed_ = false;
+    void clear_hover() noexcept { pointer_.reset(); }
+
+    bool wants_hand_cursor() const noexcept override {
+        return visible_ && enabled_ && pointer_.hovering;
     }
+
+    bool hovering() const noexcept { return pointer_.hovering; }
 
     void set_active(bool active) noexcept { active_ = active; }
     bool active() const noexcept { return active_; }
@@ -55,6 +59,7 @@ private:
     bool primary_ = false;
     bool danger_hover_ = false;
     ClickCallback on_click_;
+    ui::PointerState pointer_;
 };
 
 } // namespace kujira

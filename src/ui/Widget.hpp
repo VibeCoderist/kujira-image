@@ -23,10 +23,8 @@ public:
     void set_enabled(bool e) noexcept { enabled_ = e; }
     bool enabled() const noexcept { return enabled_; }
 
-    bool hovered() const noexcept { return hovered_; }
-    bool pressed() const noexcept { return pressed_; }
-
-    virtual bool wants_hand_cursor() const noexcept { return visible_ && enabled_ && hovered_; }
+    // Each widget answers its own cursor policy from its pointer state.
+    virtual bool wants_hand_cursor() const noexcept = 0;
 
     // Returns true if the event was consumed by this widget.
     virtual bool handle_event(const SDL_Event& e) = 0;
@@ -37,8 +35,6 @@ protected:
     Rect bounds_{};
     bool visible_ = true;
     bool enabled_ = true;
-    bool hovered_ = false;
-    bool pressed_ = false;
 };
 
 } // namespace kujira

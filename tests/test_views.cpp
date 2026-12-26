@@ -20,6 +20,7 @@
 #include "media/PhotoEngine.hpp"
 #include "media/ThumbCache.hpp"
 #include "platform/Platform.hpp"
+#include "ui/Button.hpp"
 #include "ui/CursorPolicy.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/MenuModel.hpp"
@@ -843,7 +844,37 @@ void test_pointer_drag() {
     ps.end_drag();
     CHECK(!ps.dragging);
     ps.reset();
-    CHECK(!ps.hovering && !ps.dragging);
+    CHECK(!ps.hovering && !ps.dragging && !ps.pressed);
+    ps.press();
+    CHECK(ps.pressed);
+    CHECK(ps.release_press());
+    CHECK(!ps.pressed);
+
+    // Button: press + release over the widget fires the click; release outside does not.
+    Button btn("Go");
+    btn.set_bounds(Rect{0, 0, 100, 30});
+    int clicks = 0;
+    btn.set_on_click([&clicks]() { ++clicks; });
+    SDL_Event be{};
+    be.type = SDL_MOUSEBUTTONDOWN;
+    be.button.button = SDL_BUTTON_LEFT;
+    be.button.x = 50;
+    be.button.y = 15;
+    CHECK(btn.handle_event(be));
+    be.type = SDL_MOUSEBUTTONUP;
+    be.button.x = 50;
+    be.button.y = 15;
+    CHECK(btn.handle_event(be));
+    CHECK(clicks == 1);
+    be.type = SDL_MOUSEBUTTONDOWN;
+    be.button.x = 50;
+    be.button.y = 15;
+    CHECK(btn.handle_event(be));
+    be.type = SDL_MOUSEBUTTONUP;
+    be.button.x = 500;
+    be.button.y = 15;
+    CHECK(!btn.handle_event(be));
+    CHECK(clicks == 1);
 
     // ScrollBar: track click jumps, drag keeps moving, release clears.
     ScrollBar sb;
