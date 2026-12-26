@@ -186,16 +186,16 @@ void TopBar::draw_edit_bar(SDL_Renderer* r, const ThemePalette& theme, FontManag
 
 void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Popover 1: Root Switcher Dropdown
-    if (dropdown_open_) {
+    if (root_dropdown_.open) {
         ui_draw::fill_rounded_rect(
             r, Rect{dropdown_rect_.x + 2, dropdown_rect_.y + 4, dropdown_rect_.w, dropdown_rect_.h},
             9, Color{0, 0, 0, 95});
         ui_draw::fill_rounded_rect(r, dropdown_rect_, 9, theme.topbar_bg);
         ui_draw::draw_rounded_rect(r, dropdown_rect_, 9, theme.card_border);
 
-        for (size_t i = 0; i < dropdown_rows_.size(); ++i) {
-            const auto& row = dropdown_rows_[i];
-            const bool is_hover = (static_cast<int>(i) == dropdown_hover_row_);
+        for (size_t i = 0; i < root_dropdown_.rows.size(); ++i) {
+            const auto& row = root_dropdown_.rows[i];
+            const bool is_hover = (static_cast<int>(i) == root_dropdown_.hover_row);
             const bool is_selected = (row.root_index == active_root_index_ &&
                                       !(roots_.size() == 1 && row.root_index == -1));
 
@@ -238,14 +238,14 @@ void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, Font
                 fonts.draw_text(r, temp_badge, pill.x + 6, pill.y + (ph - badge_h) / 2, 11,
                                 theme.accent);
             } else if (row.removable) {
-                Color xc = (is_hover && dropdown_hover_remove_) ? theme.remove_hover
+                Color xc = (is_hover && root_dropdown_.hover_remove) ? theme.remove_hover
                                                                 : theme.text_muted;
                 vector_icons::draw(r, IconKind::Reset,
                                    Rect{row.remove_rect.x + 5, row.remove_rect.y + 5, 14, 14}, xc);
             }
         }
 
-        if (root_ctx_open_) {
+        if (root_ctx_.open) {
             ui_draw::fill_rounded_rect(
                 r, Rect{root_ctx_rect_.x + 2, root_ctx_rect_.y + 4, root_ctx_rect_.w, root_ctx_rect_.h},
                 8, Color{0, 0, 0, 115});
@@ -262,11 +262,11 @@ void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, Font
                 root_ctx_depth_row_rect_.y + (root_ctx_depth_row_rect_.h - dlh) / 2,
                 dl_max, 13, theme.text);
 
-            const bool can_dec = (root_ctx_depth_ > kMinScanDepth);
-            const bool can_inc = (root_ctx_depth_ < kMaxScanDepth);
+            const bool can_dec = (root_ctx_.depth > kMinScanDepth);
+            const bool can_inc = (root_ctx_.depth < kMaxScanDepth);
             ui_draw::fill_rounded_rect(
                 r, root_ctx_minus_rect_, 5,
-                (can_dec && root_ctx_hover_part_ == 1) ? theme.button_hover : theme.button_bg);
+                (can_dec && root_ctx_.hover_part == 1) ? theme.button_hover : theme.button_bg);
             ui_draw::draw_rounded_rect(r, root_ctx_minus_rect_, 5, theme.topbar_border);
             int mw = 0, mh = 0;
             fonts.measure("-", 14, mw, mh);
@@ -277,18 +277,18 @@ void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, Font
             ui_draw::fill_rounded_rect(r, root_ctx_val_rect_, 5, theme.bg);
             ui_draw::draw_rounded_rect(
                 r, root_ctx_val_rect_, 5,
-                (root_ctx_editing_ || root_ctx_hover_part_ == 2) ? theme.accent : theme.topbar_border);
+                (root_ctx_.editing || root_ctx_.hover_part == 2) ? theme.accent : theme.topbar_border);
             const std::string val_txt =
-                root_ctx_editing_ ? (root_ctx_edit_buf_ + "|") : std::to_string(root_ctx_depth_);
+                root_ctx_.editing ? (root_ctx_.edit_buf + "|") : std::to_string(root_ctx_.depth);
             int vw = 0, vh = 0;
             fonts.measure(val_txt, 13, vw, vh);
             fonts.draw_text(r, val_txt, root_ctx_val_rect_.x + (root_ctx_val_rect_.w - vw) / 2,
                             root_ctx_val_rect_.y + (root_ctx_val_rect_.h - vh) / 2,
-                            13, root_ctx_editing_ ? theme.accent : theme.text);
+                            13, root_ctx_.editing ? theme.accent : theme.text);
 
             ui_draw::fill_rounded_rect(
                 r, root_ctx_plus_rect_, 5,
-                (can_inc && root_ctx_hover_part_ == 3) ? theme.button_hover : theme.button_bg);
+                (can_inc && root_ctx_.hover_part == 3) ? theme.button_hover : theme.button_bg);
             ui_draw::draw_rounded_rect(r, root_ctx_plus_rect_, 5, theme.topbar_border);
             int pw = 0, ph = 0;
             fonts.measure("+", 14, pw, ph);
@@ -302,16 +302,16 @@ void TopBar::draw_root_dropdown(SDL_Renderer* r, const ThemePalette& theme, Font
                                theme.topbar_border);
 
             // Row 2: Add to Folder List (temp) or Remove from List (saved)
-            if (root_ctx_hover_part_ == 4) {
-                Color hbg = root_ctx_is_temp_ ? theme.button_hover : Color{195, 68, 68, 55};
+            if (root_ctx_.hover_part == 4) {
+                Color hbg = root_ctx_.is_temp ? theme.button_hover : Color{195, 68, 68, 55};
                 ui_draw::fill_rounded_rect(r, root_ctx_item_rect_, 6, hbg);
             }
-            const std::string lbl = root_ctx_is_temp_
+            const std::string lbl = root_ctx_.is_temp
                                         ? tr("ctx.add_to_folders", "Add to Folder List")
                                         : tr("ctx.remove_from_list", "Remove from List");
-            const Color lcol = root_ctx_is_temp_
+            const Color lcol = root_ctx_.is_temp
                                    ? theme.accent
-                                   : (root_ctx_hover_part_ == 4 ? theme.remove_hover : theme.text);
+                                   : (root_ctx_.hover_part == 4 ? theme.remove_hover : theme.text);
             int lw = 0, lh = 0;
             fonts.measure(lbl, 13, lw, lh);
             fonts.draw_text_ellipsized(r, lbl, root_ctx_item_rect_.x + 10,
@@ -348,7 +348,7 @@ void TopBar::draw_edit_more_popover(SDL_Renderer* r, const ThemePalette& theme, 
 
 void TopBar::draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Popover 3: Import Options Dropdown
-    if (import_opts_open_) {
+    if (import_opts_.open) {
         ui_draw::fill_rounded_rect(
             r, Rect{import_opts_rect_.x + 2, import_opts_rect_.y + 4,
                     import_opts_rect_.w, import_opts_rect_.h},
@@ -366,7 +366,7 @@ void TopBar::draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme
                                    import_opts_rect_.w - 114, 14, theme.text);
 
         ui_draw::fill_rounded_rect(r, imp_dest_btn_rect_, 6,
-                                   imp_opts_hover_ == 0 ? theme.button_hover : theme.button_bg);
+                                   import_opts_.hover == 0 ? theme.button_hover : theme.button_bg);
         ui_draw::draw_rounded_rect(r, imp_dest_btn_rect_, 6, theme.card_border);
         const std::string chg_lbl = tr("btn.change");
         int cw = 0, ch = 0;
@@ -376,7 +376,7 @@ void TopBar::draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme
                         imp_dest_btn_rect_.y + (imp_dest_btn_rect_.h - ch) / 2, 13, theme.text);
 
         // Organize into subfolders tick box row
-        if (imp_opts_hover_ == 1) {
+        if (import_opts_.hover == 1) {
             ui_draw::fill_rounded_rect(r, imp_sub_toggle_rect_, 6, theme.button_hover);
         }
         Rect chk{imp_sub_toggle_rect_.x + 6, imp_sub_toggle_rect_.y + 7, 20, 20};
@@ -400,7 +400,7 @@ void TopBar::draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme
             };
             for (int i = 0; i < 3; ++i) {
                 bool sel = (import_naming_ == kModes[i]);
-                bool hov = (imp_opts_hover_ == 2 + i);
+                bool hov = (import_opts_.hover == 2 + i);
                 Color bg = sel ? theme.accent : (hov ? theme.button_hover : theme.button_bg);
                 Color fg = sel ? theme.text_on_accent : theme.text;
                 ui_draw::fill_rounded_rect(r, imp_naming_rects_[i], 6, bg);
@@ -421,16 +421,16 @@ void TopBar::draw_import_opts_popover(SDL_Renderer* r, const ThemePalette& theme
 
 void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Popover 4: Hamburger Menu
-    if (menu_open_) {
+    if (hamburger_.open) {
         ui_draw::fill_rounded_rect(
             r, Rect{menu_rect_.x + 2, menu_rect_.y + 4, menu_rect_.w, menu_rect_.h},
             9, Color{0, 0, 0, 105});
         ui_draw::fill_rounded_rect(r, menu_rect_, 9, theme.topbar_bg);
         ui_draw::draw_rounded_rect(r, menu_rect_, 9, theme.card_border);
 
-        for (size_t i = 0; i < menu_rows_.size(); ++i) {
-            const auto& row = menu_rows_[i];
-            const bool hov = (static_cast<int>(i) == menu_hover_row_);
+        for (size_t i = 0; i < hamburger_.rows.size(); ++i) {
+            const auto& row = hamburger_.rows[i];
+            const bool hov = (static_cast<int>(i) == hamburger_.hover_row);
             if (hov) {
                 Color hbg = row.danger ? theme.danger_row_bg : theme.button_hover;
                 ui_draw::fill_rounded_rect(r, row.rect, 6, hbg);
@@ -455,7 +455,7 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
         }
 
         // Language Sub-Menu anchored cleanly to the left of the Hamburger Menu
-        if (lang_submenu_open_) {
+        if (lang_submenu_.open) {
             ui_draw::fill_rounded_rect(
                 r, Rect{lang_submenu_rect_.x + 2, lang_submenu_rect_.y + 4,
                         lang_submenu_rect_.w, lang_submenu_rect_.h},
@@ -463,9 +463,9 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
             ui_draw::fill_rounded_rect(r, lang_submenu_rect_, 9, theme.topbar_bg);
             ui_draw::draw_rounded_rect(r, lang_submenu_rect_, 9, theme.card_border);
 
-            for (size_t i = 0; i < lang_submenu_rows_.size(); ++i) {
-                const auto& lr = lang_submenu_rows_[i];
-                const bool lhov = (static_cast<int>(i) == lang_submenu_hover_);
+            for (size_t i = 0; i < lang_submenu_.rows.size(); ++i) {
+                const auto& lr = lang_submenu_.rows[i];
+                const bool lhov = (static_cast<int>(i) == lang_submenu_.hover);
                 if (lhov) {
                     ui_draw::fill_rounded_rect(r, lr.rect, 6, theme.button_hover);
                 } else if (lr.active) {
@@ -485,7 +485,7 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
         }
 
         // Comic & Scroll Sub-Menu anchored cleanly to the left of the Hamburger Menu
-        if (reader_submenu_open_) {
+        if (reader_submenu_.open) {
             ui_draw::fill_rounded_rect(
                 r, Rect{reader_submenu_rect_.x + 2, reader_submenu_rect_.y + 4,
                         reader_submenu_rect_.w, reader_submenu_rect_.h},
@@ -493,9 +493,9 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
             ui_draw::fill_rounded_rect(r, reader_submenu_rect_, 9, theme.topbar_bg);
             ui_draw::draw_rounded_rect(r, reader_submenu_rect_, 9, theme.card_border);
 
-            for (size_t i = 0; i < reader_submenu_rows_.size(); ++i) {
-                const auto& rr = reader_submenu_rows_[i];
-                const bool rhov = (static_cast<int>(i) == reader_submenu_hover_);
+            for (size_t i = 0; i < reader_submenu_.rows.size(); ++i) {
+                const auto& rr = reader_submenu_.rows[i];
+                const bool rhov = (static_cast<int>(i) == reader_submenu_.hover);
                 if (rhov) {
                     ui_draw::fill_rounded_rect(r, rr.rect, 6, theme.button_hover);
                 }

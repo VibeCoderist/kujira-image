@@ -569,9 +569,9 @@ void TopBar::layout(int window_w, FontManager& fonts) {
         btn_reset_edit_.set_visible(false);
     }
 
-    if (dropdown_open_) rebuild_dropdown_rows();
-    if (menu_open_) rebuild_menu_rows();
-    if (import_opts_open_) layout_import_opts_popover();
+    if (root_dropdown_.open) rebuild_dropdown_rows();
+    if (hamburger_.open) rebuild_menu_rows();
+    if (import_opts_.open) layout_import_opts_popover();
 }
 
 } // namespace kujira

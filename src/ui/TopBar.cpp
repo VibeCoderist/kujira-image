@@ -172,8 +172,8 @@ void TopBar::apply_language() {
         btn_preset_[i].set_label(tr("preset." + std::to_string(i),
                                     preset_name(static_cast<PhotoPreset>(i))));
     }
-    if (dropdown_open_) rebuild_dropdown_rows();
-    if (menu_open_) rebuild_menu_rows();
+    if (root_dropdown_.open) rebuild_dropdown_rows();
+    if (hamburger_.open) rebuild_menu_rows();
 }
 
 void TopBar::clear_hover() noexcept {
@@ -195,25 +195,25 @@ void TopBar::clear_hover() noexcept {
 }
 
 void TopBar::close_dropdown() noexcept {
-    dropdown_open_ = false;
+    root_dropdown_.open = false;
     close_root_context_menu();
-    menu_open_ = false;
-    lang_submenu_open_ = false;
-    reader_submenu_open_ = false;
+    hamburger_.open = false;
+    lang_submenu_.open = false;
+    reader_submenu_.open = false;
     edit_more_open_ = false;
-    import_opts_open_ = false;
+    import_opts_.open = false;
     btn_menu_.set_active(false);
     btn_edit_more_.set_active(false);
     btn_imp_opts_.set_active(false);
 }
 
 void TopBar::close_root_context_menu() noexcept {
-    root_ctx_open_ = false;
-    root_ctx_root_index_ = -1;
-    root_ctx_is_temp_ = false;
-    root_ctx_editing_ = false;
-    root_ctx_edit_buf_.clear();
-    root_ctx_hover_part_ = 0;
+    root_ctx_.open = false;
+    root_ctx_.root_index = -1;
+    root_ctx_.is_temp = false;
+    root_ctx_.editing = false;
+    root_ctx_.edit_buf.clear();
+    root_ctx_.hover_part = 0;
     root_ctx_rect_ = Rect{};
     root_ctx_depth_row_rect_ = Rect{};
     root_ctx_minus_rect_ = Rect{};
@@ -223,13 +223,13 @@ void TopBar::close_root_context_menu() noexcept {
 }
 
 void TopBar::open_root_context_menu(int root_index, bool is_temp, int depth, int mx, int my) {
-    root_ctx_open_ = true;
-    root_ctx_root_index_ = root_index;
-    root_ctx_is_temp_ = is_temp;
-    root_ctx_depth_ = std::clamp(depth, kMinScanDepth, kMaxScanDepth);
-    root_ctx_editing_ = false;
-    root_ctx_edit_buf_.clear();
-    root_ctx_hover_part_ = 0;
+    root_ctx_.open = true;
+    root_ctx_.root_index = root_index;
+    root_ctx_.is_temp = is_temp;
+    root_ctx_.depth = std::clamp(depth, kMinScanDepth, kMaxScanDepth);
+    root_ctx_.editing = false;
+    root_ctx_.edit_buf.clear();
+    root_ctx_.hover_part = 0;
 
     const int w = 230;
     const int row_h = 34;
@@ -257,29 +257,29 @@ void TopBar::open_root_context_menu(int root_index, bool is_temp, int depth, int
 
 void TopBar::apply_root_ctx_depth(int new_depth) {
     const int clamped = std::clamp(new_depth, kMinScanDepth, kMaxScanDepth);
-    root_ctx_depth_ = clamped;
-    root_ctx_editing_ = false;
-    root_ctx_edit_buf_.clear();
-    if (root_ctx_root_index_ >= 0 &&
-        static_cast<size_t>(root_ctx_root_index_) < root_depths_.size()) {
-        root_depths_[static_cast<size_t>(root_ctx_root_index_)] = clamped;
+    root_ctx_.depth = clamped;
+    root_ctx_.editing = false;
+    root_ctx_.edit_buf.clear();
+    if (root_ctx_.root_index >= 0 &&
+        static_cast<size_t>(root_ctx_.root_index) < root_depths_.size()) {
+        root_depths_[static_cast<size_t>(root_ctx_.root_index)] = clamped;
     }
-    if (cb_.on_set_root_depth && root_ctx_root_index_ >= 0) {
-        cb_.on_set_root_depth(root_ctx_root_index_, clamped);
+    if (cb_.on_set_root_depth && root_ctx_.root_index >= 0) {
+        cb_.on_set_root_depth(root_ctx_.root_index, clamped);
     }
 }
 
 void TopBar::commit_root_ctx_depth_edit() {
-    if (!root_ctx_editing_) return;
-    if (!root_ctx_edit_buf_.empty()) {
+    if (!root_ctx_.editing) return;
+    if (!root_ctx_.edit_buf.empty()) {
         try {
-            int parsed = std::stoi(root_ctx_edit_buf_);
+            int parsed = std::stoi(root_ctx_.edit_buf);
             apply_root_ctx_depth(parsed);
             return;
         } catch (...) {}
     }
-    root_ctx_editing_ = false;
-    root_ctx_edit_buf_.clear();
+    root_ctx_.editing = false;
+    root_ctx_.edit_buf.clear();
 }
 
 void TopBar::set_callbacks(TopBarCallbacks cb) {
@@ -290,10 +290,10 @@ void TopBar::set_callbacks(TopBarCallbacks cb) {
         if (cb_.on_back) cb_.on_back();
     });
     btn_root_switcher_.set_on_click([this]() {
-        bool next = !dropdown_open_;
+        bool next = !root_dropdown_.open;
         close_dropdown();
-        dropdown_open_ = next;
-        if (dropdown_open_) rebuild_dropdown_rows();
+        root_dropdown_.open = next;
+        if (root_dropdown_.open) rebuild_dropdown_rows();
     });
     btn_add_folder_.set_on_click([this]() {
         close_dropdown();
@@ -324,11 +324,11 @@ void TopBar::set_callbacks(TopBarCallbacks cb) {
     btn_fullscreen_.set_on_click([this]() { if (cb_.on_toggle_fullscreen) cb_.on_toggle_fullscreen(); });
     btn_theme_.set_on_click([this]() { if (cb_.on_toggle_theme) cb_.on_toggle_theme(); });
     btn_menu_.set_on_click([this]() {
-        bool next = !menu_open_;
+        bool next = !hamburger_.open;
         close_dropdown();
-        menu_open_ = next;
-        btn_menu_.set_active(menu_open_);
-        if (menu_open_) rebuild_menu_rows();
+        hamburger_.open = next;
+        btn_menu_.set_active(hamburger_.open);
+        if (hamburger_.open) rebuild_menu_rows();
     });
 
     // Import bar buttons
@@ -336,11 +336,11 @@ void TopBar::set_callbacks(TopBarCallbacks cb) {
     btn_imp_all_.set_on_click([this]() { if (cb_.on_import_select_all) cb_.on_import_select_all(); });
     btn_imp_none_.set_on_click([this]() { if (cb_.on_import_select_none) cb_.on_import_select_none(); });
     btn_imp_opts_.set_on_click([this]() {
-        bool next = !import_opts_open_;
+        bool next = !import_opts_.open;
         close_dropdown();
-        import_opts_open_ = next;
-        btn_imp_opts_.set_active(import_opts_open_);
-        if (import_opts_open_) layout_import_opts_popover();
+        import_opts_.open = next;
+        btn_imp_opts_.set_active(import_opts_.open);
+        if (import_opts_.open) layout_import_opts_popover();
     });
     btn_imp_go_.set_on_click([this]() {
         close_dropdown();
@@ -513,13 +513,13 @@ void TopBar::set_roots(const std::vector<std::filesystem::path>& roots,
     active_root_index_ = active_root_index;
     saved_root_count_ = std::min(saved_root_count, roots_.size());
     favorites_count_ = favorites_count;
-    if (root_ctx_open_ && root_ctx_root_index_ >= 0 &&
-        static_cast<size_t>(root_ctx_root_index_) < root_depths_.size()) {
-        root_ctx_depth_ = std::clamp(root_depths_[static_cast<size_t>(root_ctx_root_index_)],
+    if (root_ctx_.open && root_ctx_.root_index >= 0 &&
+        static_cast<size_t>(root_ctx_.root_index) < root_depths_.size()) {
+        root_ctx_.depth = std::clamp(root_depths_[static_cast<size_t>(root_ctx_.root_index)],
                                      kMinScanDepth, kMaxScanDepth);
     }
     btn_root_switcher_.set_label(active_root_label());
-    if (dropdown_open_) rebuild_dropdown_rows();
+    if (root_dropdown_.open) rebuild_dropdown_rows();
 }
 
 void TopBar::set_detected_devices(std::vector<platform::MediaDevice> devices) {
@@ -528,7 +528,7 @@ void TopBar::set_detected_devices(std::vector<platform::MediaDevice> devices) {
         btn_device_import_.set_label(
             tr_fmt("menu.import_device", platform::device_display_name(devices_.front())));
     }
-    if (menu_open_) rebuild_menu_rows();
+    if (hamburger_.open) rebuild_menu_rows();
 }
 
 void TopBar::set_import_state(int selected_count,
@@ -575,7 +575,7 @@ void TopBar::set_info_active(bool open) {
 void TopBar::set_slideshow_state(bool active, int interval_sec) {
     slideshow_active_ = active;
     slideshow_interval_sec_ = interval_sec;
-    if (menu_open_) rebuild_menu_rows();
+    if (hamburger_.open) rebuild_menu_rows();
 }
 
 void TopBar::set_edit_open(bool open) {
@@ -623,7 +623,7 @@ void TopBar::set_reader_options(StripDirection dir, int page_margin_px) {
                                                                : tr("btn.flow_horizontal"));
     btn_reader_flow_.set_active(dir != StripDirection::Vertical);
     btn_reader_margin_.set_label(tr_fmt("btn.gap", std::to_string(page_margin_px)));
-    if (menu_open_) rebuild_menu_rows();
+    if (hamburger_.open) rebuild_menu_rows();
 }
 
 void TopBar::set_scroll_options(bool manga_rtl,
@@ -634,7 +634,7 @@ void TopBar::set_scroll_options(bool manga_rtl,
     reverse_scroll_ = reverse_scroll;
     reverse_zoom_ = reverse_zoom;
     touch_momentum_ = touch_momentum;
-    if (menu_open_) rebuild_menu_rows();
+    if (hamburger_.open) rebuild_menu_rows();
 }
 
 void TopBar::set_chapter_nav(bool has_prev, bool has_next) {
@@ -721,7 +721,7 @@ std::string TopBar::active_root_label() const {
 }
 
 void TopBar::rebuild_dropdown_rows() {
-    dropdown_rows_.clear();
+    root_dropdown_.rows.clear();
     const int x = btn_root_switcher_.bounds().x;
     const int y0 = kMainHeight + 4;
     const int w = std::clamp(300, 230, std::max(230, window_w_ - x - 16));
@@ -733,7 +733,7 @@ void TopBar::rebuild_dropdown_rows() {
         all_row.root_index = -1;
         all_row.label = tr("btn.all_folders") + " (" + std::to_string(saved_root_count_) + ")";
         all_row.row_rect = Rect{x + 6, cy, w - 12, row_h};
-        dropdown_rows_.push_back(std::move(all_row));
+        root_dropdown_.rows.push_back(std::move(all_row));
         cy += row_h + 2;
     }
 
@@ -749,7 +749,7 @@ void TopBar::rebuild_dropdown_rows() {
         if (r.removable) {
             r.remove_rect = Rect{x + w - 34, cy + 5, 24, 24};
         }
-        dropdown_rows_.push_back(std::move(r));
+        root_dropdown_.rows.push_back(std::move(r));
         cy += row_h + 2;
     }
 
@@ -759,7 +759,7 @@ void TopBar::rebuild_dropdown_rows() {
         fav_row.root_index = -3;
         fav_row.label = tr("btn.favorites") + " (" + std::to_string(favorites_count_) + ")";
         fav_row.row_rect = Rect{x + 6, cy + 2, w - 12, row_h};
-        dropdown_rows_.push_back(std::move(fav_row));
+        root_dropdown_.rows.push_back(std::move(fav_row));
         cy += row_h + 4;
     }
 
@@ -768,14 +768,14 @@ void TopBar::rebuild_dropdown_rows() {
     add_row.root_index = -2;
     add_row.label = tr("btn.add_folder");
     add_row.row_rect = Rect{x + 6, cy + 2, w - 12, row_h};
-    dropdown_rows_.push_back(std::move(add_row));
+    root_dropdown_.rows.push_back(std::move(add_row));
     cy += row_h + 8;
 
     dropdown_rect_ = Rect{x, y0, w, cy - y0};
 }
 
 void TopBar::rebuild_menu_rows() {
-    menu_rows_.clear();
+    hamburger_.rows.clear();
     const int pop_w = 290;
     const int anchor_right =
         btn_menu_.bounds().w > 0 ? (btn_menu_.bounds().x + btn_menu_.bounds().w) : (window_w_ - 14);
@@ -792,7 +792,7 @@ void TopBar::rebuild_menu_rows() {
         row.toggle = is_toggle;
         row.checked = on;
         row.danger = danger;
-        menu_rows_.push_back(std::move(row));
+        hamburger_.rows.push_back(std::move(row));
         cy += row_h + 2;
     };
 
@@ -846,8 +846,8 @@ void TopBar::rebuild_menu_rows() {
 }
 
 void TopBar::rebuild_reader_submenu_rows(int anchor_y) {
-    reader_submenu_anchor_y_ = anchor_y;
-    reader_submenu_rows_.clear();
+    reader_submenu_.anchor_y = anchor_y;
+    reader_submenu_.rows.clear();
     const int sub_w = 296;
     const int row_h = 34;
     const int sub_x = std::max(10, menu_rect_.x - sub_w - 6);
@@ -861,7 +861,7 @@ void TopBar::rebuild_reader_submenu_rows(int anchor_y) {
         r.label = std::move(label);
         r.toggle = is_toggle;
         r.checked = on;
-        reader_submenu_rows_.push_back(std::move(r));
+        reader_submenu_.rows.push_back(std::move(r));
         cy += row_h + 2;
     };
 
@@ -882,7 +882,7 @@ void TopBar::rebuild_reader_submenu_rows(int anchor_y) {
 }
 
 void TopBar::rebuild_lang_submenu_rows(int anchor_y) {
-    lang_submenu_rows_.clear();
+    lang_submenu_.rows.clear();
     const auto& langs = I18n::instance().available_languages();
     const std::string& cur = I18n::instance().current_code();
     const int sub_w = 190;
@@ -898,7 +898,7 @@ void TopBar::rebuild_lang_submenu_rows(int anchor_y) {
         r.code = lang.code;
         r.name = lang.name;
         r.active = (lang.code == cur);
-        lang_submenu_rows_.push_back(std::move(r));
+        lang_submenu_.rows.push_back(std::move(r));
         cy += row_h + 2;
     }
     lang_submenu_rect_ = Rect{sub_x, sub_y, sub_w, sub_h};

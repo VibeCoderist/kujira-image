@@ -171,11 +171,11 @@ public:
     void set_file_manager_mode(bool enabled) noexcept {
         file_manager_mode_ = enabled;
         btn_file_manager_.set_active(enabled);
-        if (menu_open_) rebuild_menu_rows();
+        if (hamburger_.open) rebuild_menu_rows();
     }
     void set_frameless_tiles(bool frameless) noexcept {
         frameless_tiles_ = frameless;
-        if (menu_open_) rebuild_menu_rows();
+        if (hamburger_.open) rebuild_menu_rows();
     }
     void set_fullscreen(bool fs) noexcept { btn_fullscreen_.set_active(fs); }
     void set_maximized(bool maximized) noexcept;
@@ -194,9 +194,9 @@ public:
     }
 
     bool dropdown_open() const noexcept {
-        return dropdown_open_ || menu_open_ || edit_more_open_ || import_opts_open_;
+        return root_dropdown_.open || hamburger_.open || edit_more_open_ || import_opts_.open;
     }
-    bool has_root_context_menu() const noexcept { return dropdown_open_ && root_ctx_open_; }
+    bool has_root_context_menu() const noexcept { return root_dropdown_.open && root_ctx_.open; }
     void close_dropdown() noexcept;
     void clear_hover() noexcept;
     int middle_drag_gap() const noexcept { return title_rect_.w; }
@@ -243,6 +243,49 @@ private:
         std::string code;
         std::string name;
         bool active = false;
+    };
+
+    // Interaction state for the floating popovers. Layout rects stay flat
+    // beside the members; these carry open flags, hover indices and rows.
+    struct RootDropdownState {
+        bool open = false;
+        std::vector<DropdownRow> rows;
+        int hover_row = -1;
+        bool hover_remove = false;
+    };
+
+    struct RootContextState {
+        bool open = false;
+        int root_index = -1;
+        bool is_temp = false;
+        int depth = 1;
+        bool editing = false;
+        std::string edit_buf;
+        int hover_part = 0; // 0=none, 1=minus, 2=value box, 3=plus, 4=action item
+    };
+
+    struct HamburgerMenuState {
+        bool open = false;
+        std::vector<MenuItemRow> rows;
+        int hover_row = -1;
+    };
+
+    struct LangSubmenuState {
+        bool open = false;
+        std::vector<LangSubRow> rows;
+        int hover = -1;
+    };
+
+    struct ReaderSubmenuState {
+        bool open = false;
+        std::vector<MenuItemRow> rows;
+        int hover = -1;
+        int anchor_y = 0;
+    };
+
+    struct ImportOptsState {
+        bool open = false;
+        int hover = -1;
     };
 
     void rebuild_dropdown_rows();
@@ -386,29 +429,17 @@ private:
     // Root switcher dropdown & item right-click context menu (with numeric scan-depth input 0..10)
     static constexpr int kMinScanDepth = 0;
     static constexpr int kMaxScanDepth = 10;
-    bool dropdown_open_ = false;
+    RootDropdownState root_dropdown_;
     Rect dropdown_rect_{};
-    std::vector<DropdownRow> dropdown_rows_;
-    int dropdown_hover_row_ = -1;
-    bool dropdown_hover_remove_ = false;
-    bool root_ctx_open_ = false;
-    int root_ctx_root_index_ = -1;
-    bool root_ctx_is_temp_ = false;
-    int root_ctx_depth_ = 1;
-    bool root_ctx_editing_ = false;
-    std::string root_ctx_edit_buf_;
+    RootContextState root_ctx_;
     Rect root_ctx_rect_{};
     Rect root_ctx_depth_row_rect_{};
     Rect root_ctx_minus_rect_{};
     Rect root_ctx_val_rect_{};
     Rect root_ctx_plus_rect_{};
     Rect root_ctx_item_rect_{};
-    int root_ctx_hover_part_ = 0; // 0=none, 1=minus, 2=value box, 3=plus, 4=action item
 
     // Hamburger menu popover + Language & Comic/Scroll sub-menus
-    bool menu_open_ = false;
-    bool lang_submenu_open_ = false;
-    bool reader_submenu_open_ = false;
     bool remember_light_level_ = false;
     bool file_manager_mode_ = false;
     bool frameless_tiles_ = false;
@@ -416,24 +447,19 @@ private:
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
     float touch_momentum_ = 1.5f;
+    HamburgerMenuState hamburger_;
     Rect menu_rect_{};
-    std::vector<MenuItemRow> menu_rows_;
-    int menu_hover_row_ = -1;
+    LangSubmenuState lang_submenu_;
     Rect lang_submenu_rect_{};
-    std::vector<LangSubRow> lang_submenu_rows_;
-    int lang_submenu_hover_ = -1;
+    ReaderSubmenuState reader_submenu_;
     Rect reader_submenu_rect_{};
-    std::vector<MenuItemRow> reader_submenu_rows_;
-    int reader_submenu_hover_ = -1;
-    int reader_submenu_anchor_y_ = 0;
 
     // Import options dropdown
-    bool import_opts_open_ = false;
+    ImportOptsState import_opts_;
     Rect import_opts_rect_{};
     Rect imp_dest_btn_rect_{};
     Rect imp_sub_toggle_rect_{};
     Rect imp_naming_rects_[3]{};
-    int imp_opts_hover_ = -1;
 };
 
 } // namespace kujira
