@@ -6,6 +6,7 @@
 #include "media/ThumbCache.hpp"
 #include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/MouseState.hpp"
 #include "ui/Theme.hpp"
 #include "ui/VectorIcons.hpp"
@@ -30,8 +31,8 @@ void GalleryView::open_context_menu(size_t item_idx, int mx, int my, const Rect&
     ctx_rows_.clear();
     auto add = [&](GalleryContextAction act, std::string label, IconKind icon,
                    bool danger = false, bool sep = false) {
-        ContextMenuRow row;
-        row.action = act;
+        MenuItemRow row;
+        row.action = static_cast<int>(act);
         row.label = std::move(label);
         row.icon = icon;
         row.danger = danger;
@@ -70,33 +71,7 @@ void GalleryView::open_context_menu(size_t item_idx, int mx, int my, const Rect&
         add(GalleryContextAction::TrashItem, tr("menu.trash_image"), IconKind::Trash, true, true);
     }
 
-    const int menu_w = 248;
-    const int pad_y = 6;
-    const int row_h = 32;
-    const int row_gap = 2;
-    const int sep_extra = 9;
-
-    int total_h = pad_y * 2;
-    for (size_t i = 0; i < ctx_rows_.size(); ++i) {
-        if (ctx_rows_[i].separator_before) total_h += sep_extra;
-        total_h += row_h;
-        if (i + 1 < ctx_rows_.size()) total_h += row_gap;
-    }
-
-    int x = mx;
-    int y = my;
-    if (x + menu_w > viewport.x + viewport.w - 8) x = mx - menu_w;
-    if (y + total_h > viewport.y + viewport.h - 8) y = my - total_h;
-    x = std::clamp(x, viewport.x + 8, std::max(viewport.x + 8, viewport.x + viewport.w - menu_w - 8));
-    y = std::clamp(y, viewport.y + 8, std::max(viewport.y + 8, viewport.y + viewport.h - total_h - 8));
-
-    ctx_rect_ = Rect{x, y, menu_w, total_h};
-    int cy = y + pad_y;
-    for (auto& row : ctx_rows_) {
-        if (row.separator_before) cy += sep_extra;
-        row.rect = Rect{x + 6, cy, menu_w - 12, row_h};
-        cy += row_h + row_gap;
-    }
+    ctx_rect_ = ui::layout_menu(ctx_rows_, mx, my, 248, viewport);
     ctx_open_ = true;
     ctx_item_index_ = static_cast<int>(item_idx);
     ctx_hover_ = -1;
@@ -121,27 +96,21 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& viewport) {
     if (ctx_open_) {
         if (e.type == SDL_MOUSEMOTION) {
-            ctx_hover_ = -1;
-            for (size_t i = 0; i < ctx_rows_.size(); ++i) {
-                if (ctx_rows_[i].rect.contains(e.motion.x, e.motion.y)) {
-                    ctx_hover_ = static_cast<int>(i);
-                    break;
-                }
-            }
+            ctx_hover_ = ui::menu_hit_index(ctx_rows_, e.motion.x, e.motion.y);
             return ctx_rect_.contains(e.motion.x, e.motion.y);
         }
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-            for (const auto& row : ctx_rows_) {
-                if (row.rect.contains(e.button.x, e.button.y)) {
-                    GalleryContextAction act = row.action;
-                    int ti = ctx_item_index_;
-                    close_context_menu();
-                    if (ti >= 0 && static_cast<size_t>(ti) < items_.size() && on_context_action_) {
-                        on_context_action_(static_cast<size_t>(ti),
-                                           items_[static_cast<size_t>(ti)], act);
-                    }
-                    return true;
+            const int hit = ui::menu_hit_index(ctx_rows_, e.button.x, e.button.y);
+            if (hit >= 0) {
+                GalleryContextAction act =
+                    static_cast<GalleryContextAction>(ctx_rows_[static_cast<size_t>(hit)].action);
+                int ti = ctx_item_index_;
+                close_context_menu();
+                if (ti >= 0 && static_cast<size_t>(ti) < items_.size() && on_context_action_) {
+                    on_context_action_(static_cast<size_t>(ti),
+                                       items_[static_cast<size_t>(ti)], act);
                 }
+                return true;
             }
             close_context_menu();
             return true;

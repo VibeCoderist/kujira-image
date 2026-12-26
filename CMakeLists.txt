@@ -131,6 +131,7 @@ set(KUJIRA_CORE_SOURCES
     src/ui/Button.cpp
     src/ui/Slider.cpp
     src/ui/ScrollBar.cpp
+    src/ui/MenuModel.cpp
     src/ui/TopBar.cpp
     src/ui/TopBarLayout.cpp
     src/ui/TopBarEvents.cpp

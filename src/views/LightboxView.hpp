@@ -6,6 +6,7 @@
 #include "media/Exif.hpp"
 #include "media/ImageOps.hpp"
 #include "media/PhotoEngine.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/TouchTracker.hpp"
 #include "ui/VectorIcons.hpp"
 
@@ -196,15 +197,6 @@ private:
     void reset_current_exif();
     void open_context_menu(int mx, int my, const Rect& viewport);
 
-    struct ContextMenuRow {
-        LightboxContextAction action = LightboxContextAction::ToggleInfo;
-        std::string label;
-        IconKind icon = IconKind::None;
-        bool danger = false;
-        bool separator_before = false;
-        Rect rect{};
-    };
-
     std::vector<MediaKey> images_;
     size_t index_ = 0;
 
@@ -299,7 +291,7 @@ private:
     bool is_favorite_ = false;
     bool ctx_open_ = false;
     Rect ctx_rect_{};
-    std::vector<ContextMenuRow> ctx_rows_;
+    std::vector<MenuItemRow> ctx_rows_;
     int ctx_hover_ = -1;
 
     // Declared LAST so the loader worker always joins before mutex/state members destroy.

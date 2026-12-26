@@ -22,6 +22,7 @@
 #include "platform/Platform.hpp"
 #include "ui/CursorPolicy.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/Theme.hpp"
 #include "ui/TopBar.hpp"
 #include "ui/VectorIcons.hpp"
@@ -798,5 +799,31 @@ void test_cursor_policy() {
     CHECK(ui::cursor_for({false, true, false}));
     CHECK(ui::cursor_for({true, false})); // first hit wins
     CHECK(ui::cursor_for({true, true}));
+}
+
+void test_menu_layout() {
+    std::vector<MenuItemRow> rows(3);
+    rows[1].separator_before = true;
+    Rect vp{0, 0, 1000, 800};
+
+    // pad_y*2 + 3*row_h + sep_extra + 2*row_gap = 12 + 96 + 9 + 4 = 121
+    Rect panel = ui::layout_menu(rows, 100, 100, 248, vp);
+    CHECK(panel.x == 100 && panel.y == 100);
+    CHECK(panel.w == 248);
+    CHECK(panel.h == 121);
+
+    // Row rects: first row starts at y + pad_y, inset 6, width w - 12.
+    CHECK(rows[0].rect.x == 106 && rows[0].rect.y == 106);
+    CHECK(rows[0].rect.w == 236 && rows[0].rect.h == 32);
+
+    CHECK(ui::menu_hit_index(rows, rows[1].rect.x + 5, rows[1].rect.y + 5) == 1);
+    CHECK(ui::menu_hit_index(rows, 5, 5) == -1);
+
+    // Flip left/up near the edges, then clamp into the viewport.
+    Rect panel2 = ui::layout_menu(rows, 990, 790, 248, vp);
+    CHECK(panel2.x < 990 && panel2.x >= 8);
+    CHECK(panel2.y < 790 && panel2.y >= 8);
+    CHECK(panel2.x + panel2.w <= vp.x + vp.w - 8);
+    CHECK(panel2.y + panel2.h <= vp.y + vp.h - 8);
 }
 

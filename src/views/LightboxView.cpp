@@ -5,6 +5,7 @@
 #include "index/ZipArchive.hpp"
 #include "media/ThumbCache.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/MouseState.hpp"
 #include "ui/Theme.hpp"
 
@@ -817,8 +818,8 @@ void LightboxView::open_context_menu(int mx, int my, const Rect& viewport) {
     ctx_rows_.clear();
     auto add = [&](LightboxContextAction act, std::string label, IconKind icon,
                    bool danger = false, bool sep = false) {
-        ContextMenuRow row;
-        row.action = act;
+        MenuItemRow row;
+        row.action = static_cast<int>(act);
         row.label = std::move(label);
         row.icon = icon;
         row.danger = danger;
@@ -850,33 +851,7 @@ void LightboxView::open_context_menu(int mx, int my, const Rect& viewport) {
         add(LightboxContextAction::TrashImage, tr("menu.trash_image"), IconKind::Trash, true, true);
     }
 
-    const int menu_w = 268;
-    const int pad_y = 6;
-    const int row_h = 32;
-    const int row_gap = 2;
-    const int sep_extra = 9;
-
-    int total_h = pad_y * 2;
-    for (size_t i = 0; i < ctx_rows_.size(); ++i) {
-        if (ctx_rows_[i].separator_before) total_h += sep_extra;
-        total_h += row_h;
-        if (i + 1 < ctx_rows_.size()) total_h += row_gap;
-    }
-
-    int x = mx;
-    int y = my;
-    if (x + menu_w > viewport.x + viewport.w - 8) x = mx - menu_w;
-    if (y + total_h > viewport.y + viewport.h - 8) y = my - total_h;
-    x = std::clamp(x, viewport.x + 8, std::max(viewport.x + 8, viewport.x + viewport.w - menu_w - 8));
-    y = std::clamp(y, viewport.y + 8, std::max(viewport.y + 8, viewport.y + viewport.h - total_h - 8));
-
-    ctx_rect_ = Rect{x, y, menu_w, total_h};
-    int cy = y + pad_y;
-    for (auto& row : ctx_rows_) {
-        if (row.separator_before) cy += sep_extra;
-        row.rect = Rect{x + 6, cy, menu_w - 12, row_h};
-        cy += row_h + row_gap;
-    }
+    ctx_rect_ = ui::layout_menu(ctx_rows_, mx, my, 268, viewport);
     ctx_open_ = true;
     ctx_hover_ = -1;
 }
@@ -899,25 +874,19 @@ bool LightboxView::handle_context_menu_input(const SDL_Event& e, const Rect& vie
     // Right-click context menu interaction (captures clicks & hover while open)
     if (ctx_open_) {
         if (e.type == SDL_MOUSEMOTION) {
-            ctx_hover_ = -1;
-            for (size_t i = 0; i < ctx_rows_.size(); ++i) {
-                if (ctx_rows_[i].rect.contains(e.motion.x, e.motion.y)) {
-                    ctx_hover_ = static_cast<int>(i);
-                    break;
-                }
-            }
+            ctx_hover_ = ui::menu_hit_index(ctx_rows_, e.motion.x, e.motion.y);
             hover_prev_ = false;
             hover_next_ = false;
             return ctx_rect_.contains(e.motion.x, e.motion.y);
         }
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-            for (const auto& row : ctx_rows_) {
-                if (row.rect.contains(e.button.x, e.button.y)) {
-                    LightboxContextAction act = row.action;
-                    close_context_menu();
-                    if (on_context_action_) on_context_action_(act);
-                    return true;
-                }
+            const int hit = ui::menu_hit_index(ctx_rows_, e.button.x, e.button.y);
+            if (hit >= 0) {
+                LightboxContextAction act =
+                    static_cast<LightboxContextAction>(ctx_rows_[static_cast<size_t>(hit)].action);
+                close_context_menu();
+                if (on_context_action_) on_context_action_(act);
+                return true;
             }
             close_context_menu();
             return true;
@@ -1546,45 +1515,7 @@ void LightboxView::render_info_popover(SDL_Renderer* r, const Rect& viewport, co
 void LightboxView::render_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     // Floating Right-Click Context Menu
     if (ctx_open_ && !ctx_rows_.empty()) {
-        ui_draw::fill_rounded_rect(
-            r, Rect{ctx_rect_.x + 2, ctx_rect_.y + 4, ctx_rect_.w, ctx_rect_.h},
-            9, Color{0, 0, 0, 115});
-        ui_draw::fill_rounded_rect(r, ctx_rect_, 9, theme.topbar_bg);
-        ui_draw::draw_rounded_rect(r, ctx_rect_, 9, theme.card_border);
-
-        const Color& danger_fg = theme.danger_fg;
-        const Color& danger_hover = theme.danger_hover;
-
-        for (size_t i = 0; i < ctx_rows_.size(); ++i) {
-            const auto& row = ctx_rows_[i];
-            if (row.separator_before) {
-                int sy = row.rect.y - 5;
-                ui_draw::fill_rect(r, Rect{ctx_rect_.x + 10, sy, ctx_rect_.w - 20, 1},
-                                   theme.topbar_border);
-            }
-
-            const bool hovered = (static_cast<int>(i) == ctx_hover_);
-            if (hovered) {
-                ui_draw::fill_rounded_rect(r, row.rect, 6,
-                                           row.danger ? danger_hover : theme.button_hover);
-            }
-
-            Color fg = row.danger ? danger_fg : theme.text;
-            Color icon_c = row.danger
-                               ? danger_fg
-                               : (row.icon == IconKind::HeartFilled ? theme.accent : theme.text_muted);
-            if (row.icon != IconKind::None) {
-                Rect ibox{row.rect.x + 10, row.rect.y + (row.rect.h - 15) / 2, 15, 15};
-                vector_icons::draw(r, row.icon, ibox, icon_c);
-            }
-
-            int tx = row.rect.x + 34;
-            int max_w = (row.rect.x + row.rect.w) - tx - 10;
-            int tw = 0, th = 0;
-            fonts.measure(row.label, 14, tw, th);
-            fonts.draw_text_ellipsized(r, row.label, tx,
-                                       row.rect.y + (row.rect.h - th) / 2, max_w, 14, fg);
-        }
+        ui::draw_menu(r, ctx_rect_, ctx_rows_, ctx_hover_, theme, fonts);
     }
 }
 

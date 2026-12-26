@@ -7,6 +7,7 @@
 #include "media/ThumbCache.hpp"
 #include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/Theme.hpp"
 #include "ui/VectorIcons.hpp"
 
@@ -669,45 +670,7 @@ void GalleryView::draw_scrub_pill(SDL_Renderer* r, const Rect& viewport, const G
 
 void GalleryView::draw_context_menu(SDL_Renderer* r, const ThemePalette& theme, FontManager& fonts) {
     if (ctx_open_ && !ctx_rows_.empty()) {
-        ui_draw::fill_rounded_rect(
-            r, Rect{ctx_rect_.x + 2, ctx_rect_.y + 4, ctx_rect_.w, ctx_rect_.h},
-            9, Color{0, 0, 0, 115});
-        ui_draw::fill_rounded_rect(r, ctx_rect_, 9, theme.topbar_bg);
-        ui_draw::draw_rounded_rect(r, ctx_rect_, 9, theme.card_border);
-
-        const Color& danger_fg = theme.danger_fg;
-        const Color& danger_hover = theme.danger_hover;
-
-        for (size_t i = 0; i < ctx_rows_.size(); ++i) {
-            const auto& row = ctx_rows_[i];
-            if (row.separator_before) {
-                int sy = row.rect.y - 5;
-                ui_draw::fill_rect(r, Rect{ctx_rect_.x + 10, sy, ctx_rect_.w - 20, 1},
-                                   theme.topbar_border);
-            }
-
-            const bool hovered = (static_cast<int>(i) == ctx_hover_);
-            if (hovered) {
-                ui_draw::fill_rounded_rect(r, row.rect, 6,
-                                           row.danger ? danger_hover : theme.button_hover);
-            }
-
-            Color fg = row.danger ? danger_fg : theme.text;
-            Color icon_c = row.danger
-                               ? danger_fg
-                               : (row.icon == IconKind::HeartFilled ? theme.accent : theme.text_muted);
-            if (row.icon != IconKind::None) {
-                Rect ibox{row.rect.x + 10, row.rect.y + (row.rect.h - 15) / 2, 15, 15};
-                vector_icons::draw(r, row.icon, ibox, icon_c);
-            }
-
-            int tx = row.rect.x + 34;
-            int max_w = (row.rect.x + row.rect.w) - tx - 10;
-            int tw = 0, th = 0;
-            fonts.measure(row.label, 14, tw, th);
-            fonts.draw_text_ellipsized(r, row.label, tx,
-                                       row.rect.y + (row.rect.h - th) / 2, max_w, 14, fg);
-        }
+        ui::draw_menu(r, ctx_rect_, ctx_rows_, ctx_hover_, theme, fonts);
     }
 }
 

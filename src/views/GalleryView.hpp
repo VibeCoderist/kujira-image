@@ -2,6 +2,7 @@
 
 #include "core/Types.hpp"
 #include "ui/AutoScrollState.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/ScrollBar.hpp"
 #include "ui/TouchTracker.hpp"
 #include "ui/VectorIcons.hpp"
@@ -209,15 +210,6 @@ private:
     void clamp_scroll(const Rect& viewport);
     void open_context_menu(size_t item_idx, int mx, int my, const Rect& viewport);
 
-    struct ContextMenuRow {
-        GalleryContextAction action = GalleryContextAction::Open;
-        std::string label;
-        IconKind icon = IconKind::None;
-        bool danger = false;
-        bool separator_before = false;
-        Rect rect{};
-    };
-
     std::vector<GalleryItem> items_;
     std::vector<int32_t> item_month_keys_; // Precomputed (year*12 + month) for O(N) fast grouping
     bool has_displayable_images_ = false;   // Any non-archive media item present (TopBar state)
@@ -295,7 +287,7 @@ private:
     int ctx_item_index_ = -1;
     int ctx_hover_ = -1;
     Rect ctx_rect_{};
-    std::vector<ContextMenuRow> ctx_rows_;
+    std::vector<MenuItemRow> ctx_rows_;
     ScrollBar scrollbar_;
 
     ActivateCallback on_activate_;
