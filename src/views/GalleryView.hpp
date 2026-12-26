@@ -6,6 +6,7 @@
 #include "ui/ScrollBar.hpp"
 #include "ui/TouchTracker.hpp"
 #include "ui/VectorIcons.hpp"
+#include "views/View.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -34,7 +35,7 @@ enum class GalleryContextAction {
     TrashItem,
 };
 
-class GalleryView {
+class GalleryView : public View {
 public:
     using ActivateCallback = std::function<void(size_t index, const GalleryItem& item)>;
     using TileSizeCallback = std::function<void(int new_tile_size)>;
@@ -137,14 +138,14 @@ public:
     double scroll_y() const noexcept { return scroll_y_; }
     void set_scroll_y(double y) noexcept;
 
-    bool handle_event(const SDL_Event& e, const Rect& viewport);
+    bool handle_event(const SDL_Event& e, const Rect& viewport) override;
     bool update(double dt_seconds, const Rect& viewport);
-    bool is_animating() const noexcept {
+    bool is_animating() const noexcept override {
         return std::abs(scroll_vel_) > 0.5 || autoscroll_.active || marquee_active_;
     }
     bool is_autoscrolling() const noexcept { return autoscroll_.active; }
     void cancel_autoscroll() noexcept { autoscroll_.active = false; }
-    bool wants_hand_cursor() const noexcept;
+    bool wants_hand_cursor() const noexcept override;
 
     void render(SDL_Renderer* r,
                 const Rect& viewport,

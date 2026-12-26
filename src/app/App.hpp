@@ -22,6 +22,7 @@
 #include "views/GalleryView.hpp"
 #include "views/LightboxView.hpp"
 #include "views/StripReaderView.hpp"
+#include "views/View.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -220,13 +221,21 @@ private:
         if (!is_fullscreen_) return true;
         return fs_topbar_visible_ || is_topbar_pinned_in_fullscreen();
     }
+
+    // The view the current state owns (Gallery and Import share the gallery grid).
+    View* active_view() noexcept {
+        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) return &gallery_;
+        if (view_state_ == ViewState::Lightbox) return &lightbox_;
+        if (view_state_ == ViewState::StripReader) return &strip_reader_;
+        return nullptr;
+    }
     void mark_settings_dirty();
     void flush_settings_if_due(double dt, bool force = false);
 
     // Frame-loop motion terms shared by the idle-wait and post-update predicates,
     // so the two cannot drift apart (toast fade band + per-view is_animating()).
     bool toast_fading_now() const;
-    bool current_view_animating() const;
+    bool current_view_animating();
     void persist_settings() const;   // named "write-now" persistence for explicit commits
     void persist_favorites() const;
     void show_toast(std::string message, double duration_sec = 3.0);

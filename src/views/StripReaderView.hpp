@@ -6,6 +6,7 @@
 #include "media/ImageOps.hpp"
 #include "ui/ScrollBar.hpp"
 #include "ui/TouchTracker.hpp"
+#include "views/View.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -27,7 +28,7 @@ struct ThemePalette;
 // Continuous vertical comic / manga reader preserving gimage.c's ergonomics
 // (natural ordering, smooth wheel & touch scrolling, zoom, dimmer overlay)
 // upgraded with windowed asynchronous page decoding and viewport-anchored zooming.
-class StripReaderView {
+class StripReaderView : public View {
 public:
     using ZoomCallback = std::function<void(float new_zoom)>;
     using DimmerCallback = std::function<void(int new_dimmer)>;
@@ -83,9 +84,9 @@ public:
     void set_on_zoom_changed(ZoomCallback cb) { on_zoom_changed_ = std::move(cb); }
     void set_on_dimmer_changed(DimmerCallback cb) { on_dimmer_changed_ = std::move(cb); }
 
-    bool handle_event(const SDL_Event& e, const Rect& viewport);
+    bool handle_event(const SDL_Event& e, const Rect& viewport) override;
     bool update(double dt_seconds, const Rect& viewport, SDL_Renderer* r);
-    bool is_animating() const noexcept { return std::abs(scroll_vel_) > 0.5 || autoscroll_.active; }
+    bool is_animating() const noexcept override { return std::abs(scroll_vel_) > 0.5 || autoscroll_.active; }
     bool is_autoscrolling() const noexcept { return autoscroll_.active; }
     void cancel_autoscroll() noexcept { autoscroll_.active = false; }
     bool has_pending_pages() const;
@@ -93,7 +94,7 @@ public:
     // assert the 1000-page windowed mode stays bounded without per-frame sweeps.
     int queued_count() const noexcept { return queued_count_; }
     int live_texture_count() const noexcept { return live_textures_; }
-    bool wants_hand_cursor() const noexcept;
+    bool wants_hand_cursor() const noexcept override;
 
     void render(SDL_Renderer* r,
                 const Rect& viewport,

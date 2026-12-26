@@ -9,6 +9,7 @@
 #include "ui/MenuModel.hpp"
 #include "ui/TouchTracker.hpp"
 #include "ui/VectorIcons.hpp"
+#include "views/View.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -48,7 +49,7 @@ enum class LightboxContextAction {
     TrashImage,
 };
 
-class LightboxView {
+class LightboxView : public View {
 public:
     using NavCallback = std::function<void()>;
     using RevealCallback = std::function<void(const std::filesystem::path&)>;
@@ -142,9 +143,9 @@ public:
         ctx_hover_ = -1;
     }
 
-    bool handle_event(const SDL_Event& e, const Rect& viewport);
+    bool handle_event(const SDL_Event& e, const Rect& viewport) override;
     bool update(double dt_seconds, SDL_Renderer* r);
-    bool is_animating() const noexcept {
+    bool is_animating() const noexcept override {
         return fade_texture_ != nullptr ||
                (anim_surfaces_.size() > 1 && !edit_mode_ && !compare_original_);
     }
@@ -152,7 +153,7 @@ public:
         return slideshow_active_ && !slideshow_paused_ && images_.size() > 1;
     }
     bool is_loading() const noexcept { return active_load_ != nullptr; }
-    bool wants_hand_cursor() const noexcept;
+    bool wants_hand_cursor() const noexcept override;
 
     void render(SDL_Renderer* r,
                 const Rect& viewport,

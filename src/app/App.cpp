@@ -425,11 +425,9 @@ bool App::toast_fading_now() const {
     return toast_.remaining > 0.0 && toast_.remaining <= 0.75;
 }
 
-bool App::current_view_animating() const {
-    if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) return gallery_.is_animating();
-    if (view_state_ == ViewState::Lightbox) return lightbox_.is_animating();
-    if (view_state_ == ViewState::StripReader) return strip_reader_.is_animating();
-    return false;
+bool App::current_view_animating() {
+    View* const view = active_view();
+    return view != nullptr && view->is_animating();
 }
 
 void App::show_toast(std::string message, double duration_sec) {
@@ -713,14 +711,8 @@ int App::run() {
 
         // Cursor priority lives in ui::cursor_for (first hit wins): HUD, then
         // the rename dialog, then the top bar, then the active view.
-        bool view_hit = false;
-        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-            view_hit = gallery_.wants_hand_cursor();
-        } else if (view_state_ == ViewState::Lightbox) {
-            view_hit = lightbox_.wants_hand_cursor();
-        } else if (view_state_ == ViewState::StripReader) {
-            view_hit = strip_reader_.wants_hand_cursor();
-        }
+        View* const view = active_view();
+        const bool view_hit = view != nullptr && view->wants_hand_cursor();
         const bool hand = ui::cursor_for({frame_stats_hud_.hover(),
                                           rename_open_ && rename_hover_btn_ > 0,
                                           show_top && topbar_.wants_hand_cursor(),

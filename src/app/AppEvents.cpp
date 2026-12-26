@@ -166,12 +166,8 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                 return;
             }
 
-            if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-                gallery_.handle_event(e, content_vp);
-            } else if (view_state_ == ViewState::Lightbox) {
-                lightbox_.handle_event(e, content_vp);
-            } else if (view_state_ == ViewState::StripReader) {
-                strip_reader_.handle_event(e, content_vp);
+            if (View* v = active_view()) {
+                v->handle_event(e, content_vp);
             }
 }
 
