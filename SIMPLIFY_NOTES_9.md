@@ -132,8 +132,30 @@ checksums, full suite, dummy-video smoke.
 
 ## Execution
 
-_(appended as batches land)_
+| # | Commit | Content | Guard result |
+|---|---|---|---|
+| F1 | `e1d3cfc` | `src/views/View.hpp` over the uniform trio; `App::active_view()`; the three 3-way switches collapse (event dispatch, animating query, cursor chain); `current_view_animating()` loses const — both callers sit in the frame loop | 19/19 identical; 0 warnings; 27/27; smoke 124 |
+| F2 | `f904eea` | `GalleryViewCallbacks` / `LightboxViewCallbacks` / `StripReaderCallbacks` + `set_callbacks`; 12 setters → 3; 118 call sites → `callbacks_.on_*`; App wiring → three struct blocks; tests rewire | 19/19 identical; 0 warnings; 27/27; smoke 124 |
+| F3 | `a3da897` | `src/app/WindowingState.hpp`; 7 flags grouped; 71 rename sites; instance named `windowing_` (App already owns `SDL_Window* window_`) | 19/19 identical; 0 warnings; 27/27; smoke 124 |
+| Docs | (this commit) | `ARCHITECTURE.md`: app-section WindowingState bullet, views-section View/callback-struct bullet; this table | — |
 
 ### Lessons
 
-_(appended with the batches)_
+- **Count per group, and keep the build in the loop.** The F2 migration script carried one
+  `on_context_action_` count across two views (gallery and lightbox both have that name) and the raw
+  totals hid substring artifacts (`on_selection_changed_` contains `on_changed_`). It asserted
+  pre-state counts, died mid-rename, and left a half-renamed tree — the build caught it, and the fix
+  was a corrected resume script with per-group counts. Anchors prove you edited the right place; only
+  the build proves you edited it all.
+- **Const-ness falls out of the seam.** Once `active_view()` is non-const, `current_view_animating()`
+  loses its `const` qualifier — both of its callers sit in the non-const frame loop, and one non-const
+  accessor serves all three collapsed sites. Chasing a const overload instead would have duplicated the
+  mapping for no caller.
+- **Name collisions are worth catching before the run.** `window_` was already the `SDL_Window*` member;
+  the struct instance became `windowing_`. A two-word fix up front beats a compile-error loop.
+- **Scope discipline mid-execution.** The manual-drag coordinate members (`win_drag_start_gx_` et al)
+  sit right next to the seven-flag cluster but stayed in App — the analysis scoped the cluster to flags;
+  widening it mid-commit would have muddied the diff.
+- **The leave-alones held.** F4 (generation tokens — three sites, three mechanics) and F5 (the editor
+  session — already coherent inside `LightboxView`) stayed put; audits should end in "leave alone" as
+  often as in commits.
