@@ -56,6 +56,28 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
 
+  linux-clang:
+    name: Linux clang (Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang \
+            libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+      # -Werror stays on the GCC jobs: clang's diagnostics differ slightly and
+      # the vendored miniz builds with its own flags, so this job proves the
+      # second-compiler build without tripping on a phantom warning.
+      - name: Configure
+        run: >-
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
   windows:
     name: Windows (MinGW-w64 UCRT64)
     runs-on: windows-latest
@@ -83,3 +105,23 @@ jobs:
         run: |
           export PATH="/ucrt64/bin:$PATH"
           ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macOS (Apple clang)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: brew install cmake ninja pkg-config sdl2 sdl2_image sdl2_ttf
+      # SDL2 discovery is pkg-config-first (CMakeLists INTERFACE-target trick):
+      # brew's .pc files live under each formula's lib/pkgconfig, and the
+      # find_package fallback needs the formula prefixes too.
+      - name: Configure
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix sdl2)/lib/pkgconfig:$(brew --prefix sdl2_image)/lib/pkgconfig:$(brew --prefix sdl2_ttf)/lib/pkgconfig"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix sdl2);$(brew --prefix sdl2_image);$(brew --prefix sdl2_ttf)"
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
