@@ -123,7 +123,9 @@ G5 and the rest parked.
 | G3 | `c603899` | `ui/CursorPolicy.hpp` — `cursor_for` first-hit priority; App's sequential chain becomes one call; `test_cursor_policy` (25 groups) | 19/19 identical; 0 warnings; 25/25; smoke 124 |
 | G1+G4 | `a369ff7` | `ui/MenuModel.{hpp,cpp}` — `MenuItemRow` + `layout_menu` + `menu_hit_index` + `draw_menu`; GalleryView & LightboxView migrated (row structs, geometry blocks, hover/click loops, render bodies); **G4 folded in** (the clamp math is only consumed by the menu layout); `test_menu_layout` (26 groups) | 19/19 identical (render body moved verbatim); 0 warnings; 26/26; smoke 124 |
 | G2 | `b87ced0` | `ui/PointerState.hpp` — ScrollBar & Slider adopt one hover/drag/capture state machine; write-only `Slider::pressed_` dropped; `test_pointer_drag` drives both widgets + the struct (27 groups) | 19/19 identical; 0 warnings; 27/27; smoke 124 |
-| Docs | (this commit) | `ARCHITECTURE.md`: ui section bullets (MenuModel, CursorPolicy/PointerState), tree line, 27 test groups; this table | — |
+| L5 | `5d9587c` | `PointerState` gains press semantics (`pressed` + `press()`/`release_press()`); Button adopts `pointer_` and answers its own `wants_hand_cursor()`; `Widget` sheds `hovered_`/`pressed_` and the default cursor policy — `wants_hand_cursor()` is now pure virtual; `test_pointer_drag` grows press/release checks + a Button click drive (27 groups, same file) | 19/19 identical; 0 warnings; 27/27; smoke 124 |
+| L6 | `c96cb06` | `MenuItemRow` gains `toggle`/`checked`; TopBar's `MenuActionRow` deleted — hamburger + reader-submenu rows share the model, all three input loops resolve via `ui::menu_hit_index`; TopBar keeps its own renderer/layout (toggle pills, accent device rows, 34px rows, 105-alpha shadow) | 19/19 identical (topbar scene7 covers the open menu); 0 warnings; 27/27; smoke 124 |
+| Docs | (this commit) | `ARCHITECTURE.md`: ui section bullets (MenuModel incl. TopBar sharing, CursorPolicy/PointerState incl. Button), tree line, 27 test groups; this table | — |
 
 ### Lessons
 
@@ -139,10 +141,19 @@ G5 and the rest parked.
   views already use.
 - **Adoption passes surface dead state.** `Slider::pressed_` was written but never read — the shared
   state machine made it visible and it was dropped.
-- **Still open (documented, not done):** TopBar's hamburger/submenus can adopt `MenuItemRow` through the
-  id-based action path (L6's declarative spec); `Button` keeps its own pointer machine and the `Widget`
-  base's `hovered_/pressed_` remain for it (L5's router question); keyboard navigation for menus (L7)
-  is now cheap to add on the shared model.
+- **Still open (documented, not done):** full `draw_menu` adoption for the TopBar hamburger needs a
+  metrics/decoration parameter (toggle pills vs icons, 34px vs 32px rows, shadow alpha) — the model and
+  hit resolver are shared, the renderers are not; keyboard navigation for menus (L7) is now cheap to add
+  on the shared model. Everything else from the shortlist is parked.
+- **Unify the model, not the renderer.** The hamburger's row decoration differs structurally from the
+  view menu, so parameterizing `draw_menu` would have been machinery, not cleanup. The stable shared part
+  is the row model + hit resolver; the renderer parameterization is explicitly the later step.
+- **Assert the post-state, not just the pre-state.** The L6 migration script asserted its anchors but
+  defined the replacement header without applying it — the build caught the missing substitution. Keep
+  the build inside the loop; anchors prove you edited the right place, the build proves you edited it all.
+- **Pure virtual beats a default in the widget base.** With all three widgets answering from their own
+  pointer state, `Widget::wants_hand_cursor()` as a pure virtual removes the base's guess and forces every
+  new widget to state its policy.
 
 ### Guard coverage note
 
