@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/EventEffect.hpp"
 #include "app/NavigationState.hpp"
 #include "app/WindowingState.hpp"
 
@@ -59,7 +60,7 @@ public:
 
     // Keyboard entry point (dispatched by process_event); public so the regression
     // test can pin one key per domain.
-    bool handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    bool handle_keyboard_event(const SDL_Event& e, EventEffect& effect);
 
 private:
     // Per-frame display timing shared between the run loop and event handling.
@@ -72,19 +73,19 @@ private:
     // Run-loop helpers (split out of App::run() for readability).
     double display_target_dt() const;
     bool import_active() const;
-    void process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    void process_event(const SDL_Event& e, EventEffect& effect);
 
     // Event-handler domains (dispatched by process_event in order; true = consumed).
-    bool handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
-    bool handle_rename_dialog_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
-    bool handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    bool handle_system_events(const SDL_Event& e, EventEffect& effect);
+    bool handle_rename_dialog_event(const SDL_Event& e, EventEffect& effect);
+    bool handle_global_click_event(const SDL_Event& e, EventEffect& effect);
 
     // Keyboard-handler domains (dispatched by handle_keyboard_event in order)
     bool handle_filter_bar_keys(const SDL_Event& e, bool ctrl);
     bool handle_strip_reader_keys(const SDL_Event& e, bool ctrl);
     bool handle_gallery_keys(const SDL_Event& e, bool ctrl);
     bool handle_lightbox_keys(const SDL_Event& e, bool ctrl);
-    bool handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw);
+    bool handle_pointer_drag_event(const SDL_Event& e, EventEffect& effect);
     void collect_async_results(double raw_dt, bool& needs_redraw);
 
     enum class ViewState {

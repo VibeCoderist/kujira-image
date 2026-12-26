@@ -1,4 +1,5 @@
 #include "app/App.hpp"
+#include "app/EventEffect.hpp"
 #include "core/FramePacer.hpp"
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
@@ -451,7 +452,8 @@ int App::run() {
     running_ = true;
     using clock = std::chrono::steady_clock;
     auto prev_time = clock::now();
-    bool needs_redraw = true;
+    EventEffect effect;
+    effect.needs_redraw = true;
     bool was_animating = false;
 
     timing_.target_dt = display_target_dt();
@@ -510,13 +512,13 @@ int App::run() {
         // Never sleep when decoded thumbnails are already sitting in RAM ready to upload.
         SDL_Event first_event{};
         bool have_first_event = false;
-        if (!needs_redraw && !animating && !thumbs_ready) {
+        if (!effect.needs_redraw && !animating && !thumbs_ready) {
             throttle_pace_active = false;
             int wait_ms = (thumbs_busy || gallery_settling) ? kIdleWaitHotMs
                                          : (waiting_io ? kIdleWaitIoMs : kIdleWaitIdleMs);
             if (SDL_WaitEventTimeout(&first_event, wait_ms) == 1) {
                 have_first_event = true;
-                needs_redraw = true;
+                effect.needs_redraw = true;
             }
         } else if (was_animating && animating && timing_.pacer.is_throttled() && !vsync_broken) {
             // Adaptive 10-FPS step pacing: advance a continuous fractional deadline
@@ -596,18 +598,18 @@ int App::run() {
         }
         topbar_.layout(win_w, fonts_);
         const int top_bar_h = windowing_.fullscreen ? 0 : topbar_.total_height();
-        Rect content_vp{0, top_bar_h, win_w, std::max(1, win_h - top_bar_h)};
+        effect.content_vp = Rect{0, top_bar_h, win_w, std::max(1, win_h - top_bar_h)};
 
         if (have_first_event) {
-            process_event(first_event, content_vp, needs_redraw);
+            process_event(first_event, effect);
         }
         SDL_Event e;
         while (running_ && SDL_PollEvent(&e)) {
-            process_event(e, content_vp, needs_redraw);
+            process_event(e, effect);
         }
         if (!running_) break;
 
-        collect_async_results(raw_dt, needs_redraw);
+        collect_async_results(raw_dt, effect.needs_redraw);
 
         auto upd_start = clock::now();
         // Pause background gallery thumbnail GPU uploads during StripReader momentum, and keep
@@ -625,22 +627,22 @@ int App::run() {
                 budget_ms = gallery_coasting ? 0.6 : (animating ? 1.4 : 4.0);
             }
             if (thumbs_->pump_uploads(renderer_, budget_ms) > 0) {
-                needs_redraw = true;
+                effect.needs_redraw = true;
             }
         }
 
         if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-            if (gallery_.update(dt, content_vp)) needs_redraw = true;
+            if (gallery_.update(dt, effect.content_vp)) effect.needs_redraw = true;
         } else if (view_state_ == ViewState::Lightbox) {
-            if (lightbox_.update(dt, renderer_)) needs_redraw = true;
+            if (lightbox_.update(dt, renderer_)) effect.needs_redraw = true;
         } else if (view_state_ == ViewState::StripReader) {
-            if (strip_reader_.update(dt, content_vp, renderer_)) {
+            if (strip_reader_.update(dt, effect.content_vp, renderer_)) {
                 std::string sub = strip_reader_.page_subtitle();
                 if (sub != last_strip_subtitle_) {
                     last_strip_subtitle_ = sub;
                     topbar_.set_title(strip_reader_.title(), sub);
                 }
-                needs_redraw = true;
+                effect.needs_redraw = true;
             }
         }
         auto upd_end = clock::now();
@@ -653,14 +655,14 @@ int App::run() {
             if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= kSlideshowChromeHideSec) {
                 slideshow_chrome_hidden_ = true;
                 set_cursor_visible(false);
-                needs_redraw = true;
+                effect.needs_redraw = true;
             }
         } else {
             slideshow_idle_sec_ = 0.0;
             if (slideshow_chrome_hidden_) {
                 slideshow_chrome_hidden_ = false;
                 set_cursor_visible(true);
-                needs_redraw = true;
+                effect.needs_redraw = true;
             }
         }
         lightbox_.set_chrome_hidden(slideshow_chrome_hidden_);
@@ -677,7 +679,7 @@ int App::run() {
                 } else if (fs_topbar_reveal_.tick_up(std::clamp(raw_dt, 0.0, kDtClampMax), 0.30)) {
                     windowing_.fs_topbar_visible = false;
                     topbar_.clear_hover();
-                    needs_redraw = true;
+                    effect.needs_redraw = true;
                 }
             }
         }
@@ -690,12 +692,12 @@ int App::run() {
             toast_.tick_down(std::clamp(raw_dt, 0.0, kDtClampMax));
             // Only force redraws while fading out (<= 0.75s) or on final disappearance
             if (toast_.remaining <= 0.75 || prev_toast <= 0.75) {
-                needs_redraw = true;
+                effect.needs_redraw = true;
             }
         }
 
         // Skip rendering completely when idle — keeps idle CPU at ~0%!
-        if (!needs_redraw) {
+        if (!effect.needs_redraw) {
             timing_.pacer.on_idle(std::clamp(raw_dt, 0.0, kDtClampMax));
             was_animating = false;
             pace_active = false;
@@ -707,7 +709,7 @@ int App::run() {
 
         const bool show_top = is_topbar_shown();
         const int render_top_h = windowing_.fullscreen ? 0 : topbar_.total_height();
-        content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
+        effect.content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
 
         // Cursor priority lives in ui::cursor_for (first hit wins): HUD, then
         // the rename dialog, then the top bar, then the active view.
@@ -726,15 +728,15 @@ int App::run() {
 
         if (view_state_ == ViewState::Gallery && active_gallery_scan_ &&
             (app_time_sec_ - active_gallery_scan_->start_time_sec >= 0.14)) {
-            int cx = content_vp.x + content_vp.w / 2;
-            int cy = content_vp.y + content_vp.h / 2 - 20;
+            int cx = effect.content_vp.x + effect.content_vp.w / 2;
+            int cy = effect.content_vp.y + effect.content_vp.h / 2 - 20;
             vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
                                               theme.accent, theme.text_muted);
         } else if (view_state_ == ViewState::Import && active_scan_ &&
             active_scan_->running.load(std::memory_order_acquire) &&
             gallery_.items().size() < 3) {
-            int cx = content_vp.x + content_vp.w / 2;
-            int cy = content_vp.y + content_vp.h / 2 - 20;
+            int cx = effect.content_vp.x + effect.content_vp.w / 2;
+            int cy = effect.content_vp.y + effect.content_vp.h / 2 - 20;
             vector_icons::draw_swimming_whale(renderer_, cx, cy, app_time_sec_,
                                               theme.accent, theme.text_muted);
 
@@ -754,11 +756,11 @@ int App::run() {
             fonts_.draw_text(renderer_, line1, cx - w1 / 2, cy + 62, 17, theme.text);
             fonts_.draw_text(renderer_, line2, cx - w2 / 2, cy + 88, 13, theme.text_muted);
         } else if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-            gallery_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
+            gallery_.render(renderer_, effect.content_vp, theme, fonts_, *thumbs_);
         } else if (view_state_ == ViewState::Lightbox) {
-            lightbox_.render(renderer_, content_vp, theme, fonts_, *thumbs_);
+            lightbox_.render(renderer_, effect.content_vp, theme, fonts_, *thumbs_);
         } else if (view_state_ == ViewState::StripReader) {
-            strip_reader_.render(renderer_, content_vp, theme, fonts_);
+            strip_reader_.render(renderer_, effect.content_vp, theme, fonts_);
         }
 
         if (show_top) {
@@ -878,7 +880,7 @@ int App::run() {
         SDL_RenderPresent(renderer_);
         auto present_end = clock::now();
         last_present_end = present_end;
-        needs_redraw = false;
+        effect.needs_redraw = false;
 
         // Track whether we're actively animating going into the NEXT frame (using post-update state
         // ONLY — never stale top-of-frame `animating`, so idle waits after a flick never look like

@@ -1,4 +1,5 @@
 #include "app/App.hpp"
+#include "app/EventEffect.hpp"
 #include "core/FramePacer.hpp"
 #include "core/I18n.hpp"
 #include "core/NaturalSort.hpp"
@@ -124,16 +125,16 @@ void App::commit_rename_dialog() {
     show_toast(tr_fmt("toast.renamed", new_name), 2.8);
 }
 
-void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
-            needs_redraw = true;
-            if (handle_system_events(e, content_vp, needs_redraw)) return;
-            if (handle_rename_dialog_event(e, content_vp, needs_redraw)) return;
+void App::process_event(const SDL_Event& e, EventEffect& effect) {
+            effect.needs_redraw = true;
+            if (handle_system_events(e, effect)) return;
+            if (handle_rename_dialog_event(e, effect)) return;
 
             // Collapsible on-screen --frame-stats HUD box (click to minimize / expand)
             if (frame_stats_hud_.handle_event(e)) return;
 
-            if (handle_global_click_event(e, content_vp, needs_redraw)) return;
-            if (handle_keyboard_event(e, content_vp, needs_redraw)) return;
+            if (handle_global_click_event(e, effect)) return;
+            if (handle_keyboard_event(e, effect)) return;
 
             // Firefox-style middle-click autoscroll: clicking anywhere or pressing Esc exits cleanly,
             // and moving the cursor anywhere (including over TopBar) steers autoscroll smoothly.
@@ -150,13 +151,13 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
                     return;
                 }
                 if (e.type == SDL_MOUSEMOTION) {
-                    if (gallery_auto) gallery_.handle_event(e, content_vp);
-                    if (strip_auto) strip_reader_.handle_event(e, content_vp);
+                    if (gallery_auto) gallery_.handle_event(e, effect.content_vp);
+                    if (strip_auto) strip_reader_.handle_event(e, effect.content_vp);
                     return;
                 }
             }
 
-            if (handle_pointer_drag_event(e, content_vp, needs_redraw)) return;
+            if (handle_pointer_drag_event(e, effect)) return;
 
             if (is_topbar_shown() && topbar_.handle_event(e)) {
                 if (e.type == SDL_MOUSEBUTTONDOWN) {
@@ -167,11 +168,11 @@ void App::process_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw
             }
 
             if (View* v = active_view()) {
-                v->handle_event(e, content_vp);
+                v->handle_event(e, effect.content_vp);
             }
 }
 
-bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
+bool App::handle_system_events(const SDL_Event& e, EventEffect& effect) {
             if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_KEYDOWN) {
                 slideshow_idle_sec_ = 0.0;
                 if (slideshow_chrome_hidden_) {
@@ -250,7 +251,7 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
                     }
                     topbar_.layout(e.window.data1, fonts_);
                     int tbh = windowing_.fullscreen ? 0 : topbar_.total_height();
-                    content_vp = Rect{0, tbh, e.window.data1,
+                    effect.content_vp = Rect{0, tbh, e.window.data1,
                                       std::max(1, e.window.data2 - tbh)};
                     return true;
                 }
@@ -258,7 +259,7 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
     return false;
 }
 
-bool App::handle_rename_dialog_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
+bool App::handle_rename_dialog_event(const SDL_Event& e, EventEffect& effect) {
             // Inline Rename modal intercepts all keyboard/text/mouse input while open
             if (rename_open_) {
                 if (e.type == SDL_TEXTINPUT) {
@@ -319,7 +320,7 @@ bool App::handle_rename_dialog_event(const SDL_Event& e, Rect& content_vp, bool&
     return false;
 }
 
-bool App::handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
+bool App::handle_global_click_event(const SDL_Event& e, EventEffect& effect) {
             // Mouse side buttons (X1 = Back / Prev, X2 = Next in Lightbox)
             if (e.type == SDL_MOUSEBUTTONDOWN) {
                 if (e.button.button == SDL_BUTTON_X1) {
@@ -348,7 +349,7 @@ bool App::handle_global_click_event(const SDL_Event& e, Rect& content_vp, bool& 
     return false;
 }
 
-bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
+bool App::handle_keyboard_event(const SDL_Event& e, EventEffect& effect) {
             if (e.type == SDL_TEXTINPUT && view_state_ == ViewState::Gallery && filter_open_) {
                 if (e.text.text[0] != '\0') {
                     filter_query_.append(e.text.text);
@@ -570,7 +571,7 @@ bool App::handle_lightbox_keys(const SDL_Event& e, bool ctrl) {
     return false;
 }
 
-bool App::handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
+bool App::handle_pointer_drag_event(const SDL_Event& e, EventEffect& effect) {
             // In-app TopBar window drag & double-click maximize/restore (X11 + Windows/Wine)
             if (windowing_.manual_drag && !windowing_.fullscreen && is_topbar_shown()) {
                 if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
