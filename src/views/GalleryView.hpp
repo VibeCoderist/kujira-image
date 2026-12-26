@@ -35,17 +35,19 @@ enum class GalleryContextAction {
     TrashItem,
 };
 
+struct GalleryViewCallbacks {
+    std::function<void(size_t index, const GalleryItem& item)> on_activate;
+    std::function<void(int new_tile_size)> on_tile_size_changed;
+    std::function<void(size_t index, const GalleryItem& item)> on_toggle_favorite;
+    std::function<void(int selected_count)> on_selection_changed;
+    std::function<void(size_t index, bool shift_range)> on_quick_select;
+    std::function<void()> on_ensure_select_mode;
+    std::function<void(size_t index, const GalleryItem& item, GalleryContextAction action)>
+        on_context_action;
+};
+
 class GalleryView : public View {
 public:
-    using ActivateCallback = std::function<void(size_t index, const GalleryItem& item)>;
-    using TileSizeCallback = std::function<void(int new_tile_size)>;
-    using FavoriteCallback = std::function<void(size_t index, const GalleryItem& item)>;
-    using SelectionCallback = std::function<void(int selected_count)>;
-    using QuickSelectCallback = std::function<void(size_t index, bool shift_range)>;
-    using EnsureSelectModeCallback = std::function<void()>;
-    using ContextActionCallback =
-        std::function<void(size_t index, const GalleryItem& item, GalleryContextAction action)>;
-
     GalleryView();
 
     void set_items(std::vector<GalleryItem> items, bool reset_scroll = true);
@@ -125,15 +127,7 @@ public:
         touch_momentum_ = std::clamp(touch_momentum, 0.0f, 3.0f);
     }
 
-    void set_on_activate(ActivateCallback cb) { on_activate_ = std::move(cb); }
-    void set_on_tile_size_changed(TileSizeCallback cb) { on_tile_size_changed_ = std::move(cb); }
-    void set_on_toggle_favorite(FavoriteCallback cb) { on_toggle_favorite_ = std::move(cb); }
-    void set_on_selection_changed(SelectionCallback cb) { on_selection_changed_ = std::move(cb); }
-    void set_on_quick_select(QuickSelectCallback cb) { on_quick_select_ = std::move(cb); }
-    void set_on_ensure_select_mode(EnsureSelectModeCallback cb) {
-        on_ensure_select_mode_ = std::move(cb);
-    }
-    void set_on_context_action(ContextActionCallback cb) { on_context_action_ = std::move(cb); }
+    void set_callbacks(GalleryViewCallbacks cb) { callbacks_ = std::move(cb); }
 
     double scroll_y() const noexcept { return scroll_y_; }
     void set_scroll_y(double y) noexcept;
@@ -291,13 +285,7 @@ private:
     std::vector<MenuItemRow> ctx_rows_;
     ScrollBar scrollbar_;
 
-    ActivateCallback on_activate_;
-    TileSizeCallback on_tile_size_changed_;
-    FavoriteCallback on_toggle_favorite_;
-    SelectionCallback on_selection_changed_;
-    QuickSelectCallback on_quick_select_;
-    EnsureSelectModeCallback on_ensure_select_mode_;
-    ContextActionCallback on_context_action_;
+    GalleryViewCallbacks callbacks_;
 };
 
 } // namespace kujira

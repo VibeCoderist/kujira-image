@@ -682,7 +682,14 @@ void test_file_manager_mode_and_marquee_select() {
 
     // Double-click in file-manager selection mode triggers on_activate without flipping item's selection
     int activated_idx = -1;
-    gv.set_on_activate([&](size_t idx, const GalleryItem&) { activated_idx = static_cast<int>(idx); });
+    bool ensured = false;
+    GalleryViewCallbacks gcb;
+    gcb.on_activate = [&](size_t idx, const GalleryItem&) { activated_idx = static_cast<int>(idx); };
+    gcb.on_ensure_select_mode = [&]() {
+        ensured = true;
+        gv.set_selection_mode(true, false);
+    };
+    gv.set_callbacks(std::move(gcb));
     gv.toggle_selection(0);
     CHECK(gv.selected_flags()[0]);
     send_mouse(SDL_MOUSEBUTTONDOWN, 40, 120, 1);
@@ -694,11 +701,6 @@ void test_file_manager_mode_and_marquee_select() {
 
     // Marquee drag in normal gallery mode auto-triggers on_ensure_select_mode
     gv.set_selection_mode(false);
-    bool ensured = false;
-    gv.set_on_ensure_select_mode([&]() {
-        ensured = true;
-        gv.set_selection_mode(true, false);
-    });
     send_mouse(SDL_MOUSEBUTTONDOWN, 14, 102);
     send_mouse(SDL_MOUSEMOTION, 180, 150);
     send_mouse(SDL_MOUSEBUTTONUP, 180, 150);

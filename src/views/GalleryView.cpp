@@ -216,7 +216,7 @@ void GalleryView::toggle_section_selection(size_t section_index) {
         }
     }
     stream_sel_policy_ = StreamSelectionPolicy::None;
-    if (on_selection_changed_) on_selection_changed_(selected_count());
+    if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
 }
 
 void GalleryView::apply_marquee_selection(const Rect& viewport) {
@@ -283,7 +283,7 @@ void GalleryView::apply_marquee_selection(const Rect& viewport) {
         }
     }
 
-    if (on_selection_changed_) on_selection_changed_(selected_count());
+    if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
 }
 
 void GalleryView::set_selection_mode(bool enabled, bool auto_select_new) {
@@ -296,8 +296,8 @@ void GalleryView::set_selection_mode(bool enabled, bool auto_select_new) {
         selected_.assign(items_.size(), false);
         if (auto_select_new) {
             select_new_only();
-        } else if (on_selection_changed_) {
-            on_selection_changed_(0);
+        } else if (callbacks_.on_selection_changed) {
+            callbacks_.on_selection_changed(0);
         }
     } else {
         selected_.clear();
@@ -310,7 +310,7 @@ void GalleryView::select_new_only() {
     for (size_t i = 0; i < items_.size(); ++i) {
         selected_[i] = (is_media_kind(items_[i].kind) && !items_[i].already_imported);
     }
-    if (on_selection_changed_) on_selection_changed_(selected_count());
+    if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
 }
 
 void GalleryView::select_all() {
@@ -319,13 +319,13 @@ void GalleryView::select_all() {
     for (size_t i = 0; i < items_.size(); ++i) {
         if (is_media_kind(items_[i].kind)) selected_[i] = true;
     }
-    if (on_selection_changed_) on_selection_changed_(selected_count());
+    if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
 }
 
 void GalleryView::select_none() {
     stream_sel_policy_ = StreamSelectionPolicy::None;
     selected_.assign(items_.size(), false);
-    if (on_selection_changed_) on_selection_changed_(selected_count());
+    if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
 }
 
 void GalleryView::toggle_selection(size_t index) {
@@ -333,7 +333,7 @@ void GalleryView::toggle_selection(size_t index) {
     if (selected_.size() != items_.size()) selected_.resize(items_.size(), false);
     selected_[index] = !selected_[index];
     last_selected_index_ = static_cast<int>(index);
-    if (on_selection_changed_) on_selection_changed_(selected_count());
+    if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
 }
 
 void GalleryView::select_range_to(size_t index) {
@@ -343,7 +343,7 @@ void GalleryView::select_range_to(size_t index) {
         if (is_media_kind(items_[index].kind)) {
             selected_[index] = true;
             last_selected_index_ = static_cast<int>(index);
-            if (on_selection_changed_) on_selection_changed_(selected_count());
+            if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
         }
         return;
     }
@@ -356,7 +356,7 @@ void GalleryView::select_range_to(size_t index) {
         }
     }
     last_selected_index_ = static_cast<int>(index);
-    if (on_selection_changed_) on_selection_changed_(selected_count());
+    if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
 }
 
 int GalleryView::selected_count() const noexcept {

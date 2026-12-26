@@ -106,8 +106,8 @@ bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& view
                     static_cast<GalleryContextAction>(ctx_rows_[static_cast<size_t>(hit)].action);
                 int ti = ctx_item_index_;
                 close_context_menu();
-                if (ti >= 0 && static_cast<size_t>(ti) < items_.size() && on_context_action_) {
-                    on_context_action_(static_cast<size_t>(ti),
+                if (ti >= 0 && static_cast<size_t>(ti) < items_.size() && callbacks_.on_context_action) {
+                    callbacks_.on_context_action(static_cast<size_t>(ti),
                                        items_[static_cast<size_t>(ti)], act);
                 }
                 return true;
@@ -218,7 +218,7 @@ bool GalleryView::handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect
             if (next_size != tile_size_) {
                 set_tile_size(next_size, viewport.w, viewport.h,
                               static_cast<double>(mouse.y - viewport.y));
-                if (on_tile_size_changed_) on_tile_size_changed_(tile_size_);
+                if (callbacks_.on_tile_size_changed) callbacks_.on_tile_size_changed(tile_size_);
             }
             return true;
         }
@@ -275,7 +275,7 @@ bool GalleryView::handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect
                         cy_px - static_cast<double>(viewport.y),
                         0.0, static_cast<double>(viewport.h));
                     set_tile_size(next_size, viewport.w, viewport.h, anchor_y);
-                    if (on_tile_size_changed_) on_tile_size_changed_(tile_size_);
+                    if (callbacks_.on_tile_size_changed) callbacks_.on_tile_size_changed(tile_size_);
                 }
             }
             return true;
@@ -354,7 +354,7 @@ bool GalleryView::handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect
                         static_cast<double>(e.mgesture.y) * static_cast<double>(win_h) - viewport.y,
                         0.0, static_cast<double>(viewport.h));
                     set_tile_size(next_size, viewport.w, viewport.h, anchor_y);
-                    if (on_tile_size_changed_) on_tile_size_changed_(tile_size_);
+                    if (callbacks_.on_tile_size_changed) callbacks_.on_tile_size_changed(tile_size_);
                 }
             }
         }
@@ -390,8 +390,8 @@ bool GalleryView::handle_pointer_motion_input(const SDL_Event& e, const Rect& vi
             if (!marquee_active_ && (dx * dx + dy * dy) > 25) {
                 marquee_active_ = true;
                 clear_pointer_highlights();
-                if (!selection_mode_ && on_ensure_select_mode_) {
-                    on_ensure_select_mode_();
+                if (!selection_mode_ && callbacks_.on_ensure_select_mode) {
+                    callbacks_.on_ensure_select_mode();
                 }
                 if (selected_.size() != items_.size()) {
                     selected_.assign(items_.size(), false);
@@ -527,7 +527,7 @@ bool GalleryView::handle_left_button_input(const SDL_Event& e, const Rect& viewp
         }
         if (was_marquee) {
             clear_pointer_highlights();
-            if (on_selection_changed_) on_selection_changed_(selected_count());
+            if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
             return true;
         }
         if (was_mouse_drag) {
@@ -581,14 +581,14 @@ bool GalleryView::handle_left_button_input(const SDL_Event& e, const Rect& viewp
                     (e.button.clicks >= 2 ||
                      (last_fm_click_index_ == idx && last_fm_click_ms_ != 0 &&
                       (click_ms - last_fm_click_ms_) <= 420));
-                if (is_double_click && on_activate_) {
+                if (is_double_click && callbacks_.on_activate) {
                     if (last_fm_click_index_ == idx && ui < selected_.size()) {
                         selected_[ui] = last_fm_click_prev_sel_;
-                        if (on_selection_changed_) on_selection_changed_(selected_count());
+                        if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
                     }
                     last_fm_click_index_ = -1;
                     last_fm_click_ms_ = 0;
-                    on_activate_(ui, items_[ui]);
+                    callbacks_.on_activate(ui, items_[ui]);
                 } else if (shift_held && last_selected_index_ >= 0) {
                     last_fm_click_index_ = -1;
                     select_range_to(ui);
@@ -598,12 +598,12 @@ bool GalleryView::handle_left_button_input(const SDL_Event& e, const Rect& viewp
                     last_fm_click_ms_ = click_ms;
                     toggle_selection(ui);
                 }
-            } else if ((ctrl_held || shift_held) && selectable_media && on_quick_select_) {
-                on_quick_select_(ui, shift_held);
+            } else if ((ctrl_held || shift_held) && selectable_media && callbacks_.on_quick_select) {
+                callbacks_.on_quick_select(ui, shift_held);
             } else if (was_heart && hh) {
-                if (on_toggle_favorite_) on_toggle_favorite_(ui, items_[ui]);
+                if (callbacks_.on_toggle_favorite) callbacks_.on_toggle_favorite(ui, items_[ui]);
             } else {
-                if (on_activate_) on_activate_(ui, items_[ui]);
+                if (callbacks_.on_activate) callbacks_.on_activate(ui, items_[ui]);
             }
             return true;
         }
@@ -616,7 +616,7 @@ bool GalleryView::handle_key_input(const SDL_Event& e, const Rect& viewport) {
     if (marquee_active_ && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) {
         if (marquee_base_selected_.size() == items_.size()) {
             selected_ = marquee_base_selected_;
-            if (on_selection_changed_) on_selection_changed_(selected_count());
+            if (callbacks_.on_selection_changed) callbacks_.on_selection_changed(selected_count());
         }
         cancel_marquee();
         return true;

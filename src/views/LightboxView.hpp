@@ -49,12 +49,14 @@ enum class LightboxContextAction {
     TrashImage,
 };
 
+struct LightboxViewCallbacks {
+    std::function<void()> on_changed;
+    std::function<void(const std::filesystem::path&)> on_reveal_folder;
+    std::function<void(LightboxContextAction)> on_context_action;
+};
+
 class LightboxView : public View {
 public:
-    using NavCallback = std::function<void()>;
-    using RevealCallback = std::function<void(const std::filesystem::path&)>;
-    using ContextActionCallback = std::function<void(LightboxContextAction)>;
-
     // Animated-image decode policy: a hard frame-count cap plus a total-pixel budget,
     // so a 240-frame high-resolution GIF/WebP cannot grow unbounded (~4 bytes/pixel).
     static constexpr int kAnimMaxFrames = 240;
@@ -133,9 +135,7 @@ public:
         reverse_zoom_ = reverse_zoom;
     }
 
-    void set_on_changed(NavCallback cb) { on_changed_ = std::move(cb); }
-    void set_on_reveal_folder(RevealCallback cb) { on_reveal_folder_ = std::move(cb); }
-    void set_on_context_action(ContextActionCallback cb) { on_context_action_ = std::move(cb); }
+    void set_callbacks(LightboxViewCallbacks cb) { callbacks_ = std::move(cb); }
     void set_favorite_active(bool fav) noexcept { is_favorite_ = fav; }
     bool has_context_menu() const noexcept { return ctx_open_; }
     void close_context_menu() noexcept {
@@ -284,9 +284,7 @@ private:
     float crop_start_x1_ = 1.0f;
     float crop_start_y1_ = 1.0f;
 
-    NavCallback on_changed_;
-    RevealCallback on_reveal_folder_;
-    ContextActionCallback on_context_action_;
+    LightboxViewCallbacks callbacks_;
 
     // Right-click context menu state
     bool is_favorite_ = false;

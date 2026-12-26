@@ -152,20 +152,26 @@ void App::wire_reader_callbacks(TopBarCallbacks& cb) {
 }
 
 void App::wire_view_callbacks() {
-    gallery_.set_on_activate([this](size_t index, const GalleryItem& item) { open_gallery_item(index, item); });
-    gallery_.set_on_tile_size_changed([this](int px) { gallery_tile_size_changed(px); });
-    gallery_.set_on_toggle_favorite([this](size_t index, const GalleryItem& item) { gallery_toggle_favorite(index, item); });
-    gallery_.set_on_selection_changed([this](int /*count*/) { sync_topbar(); });
-    gallery_.set_on_quick_select([this](size_t index, bool shift_range) { gallery_quick_select(index, shift_range); });
-    gallery_.set_on_ensure_select_mode([this]() { ensure_gallery_select_mode(); });
-    gallery_.set_on_context_action([this](size_t index, const GalleryItem& item, GalleryContextAction act) { handle_gallery_context_action(index, item, act); });
+    GalleryViewCallbacks gallery_cb;
+    gallery_cb.on_activate = [this](size_t index, const GalleryItem& item) { open_gallery_item(index, item); };
+    gallery_cb.on_tile_size_changed = [this](int px) { gallery_tile_size_changed(px); };
+    gallery_cb.on_toggle_favorite = [this](size_t index, const GalleryItem& item) { gallery_toggle_favorite(index, item); };
+    gallery_cb.on_selection_changed = [this](int /*count*/) { sync_topbar(); };
+    gallery_cb.on_quick_select = [this](size_t index, bool shift_range) { gallery_quick_select(index, shift_range); };
+    gallery_cb.on_ensure_select_mode = [this]() { ensure_gallery_select_mode(); };
+    gallery_cb.on_context_action = [this](size_t index, const GalleryItem& item, GalleryContextAction act) { handle_gallery_context_action(index, item, act); };
+    gallery_.set_callbacks(std::move(gallery_cb));
 
-    strip_reader_.set_on_zoom_changed([this](float z) { reader_zoom_changed(z); });
-    strip_reader_.set_on_dimmer_changed([this](int alpha) { reader_dimmer_changed(alpha); });
+    StripReaderCallbacks reader_cb;
+    reader_cb.on_zoom_changed = [this](float z) { reader_zoom_changed(z); };
+    reader_cb.on_dimmer_changed = [this](int alpha) { reader_dimmer_changed(alpha); };
+    strip_reader_.set_callbacks(std::move(reader_cb));
 
-    lightbox_.set_on_changed([this]() { sync_topbar(); });
-    lightbox_.set_on_reveal_folder([](const fs::path& p) { platform::reveal_in_file_manager(p); });
-    lightbox_.set_on_context_action([this](LightboxContextAction act) { handle_lightbox_context_action(act); });
+    LightboxViewCallbacks lightbox_cb;
+    lightbox_cb.on_changed = [this]() { sync_topbar(); };
+    lightbox_cb.on_reveal_folder = [](const fs::path& p) { platform::reveal_in_file_manager(p); };
+    lightbox_cb.on_context_action = [this](LightboxContextAction act) { handle_lightbox_context_action(act); };
+    lightbox_.set_callbacks(std::move(lightbox_cb));
 }
 
 // ---- Actions invoked by the callbacks above (extracted for uniform wiring) ----

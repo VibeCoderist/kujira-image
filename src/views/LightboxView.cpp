@@ -136,7 +136,7 @@ void LightboxView::open(std::vector<MediaKey> images, size_t start_index) {
     compare_original_ = false;
     reset_current_exif();
     start_async_load(false);
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
 }
 
 bool LightboxView::next_image(bool wrap) {
@@ -156,7 +156,7 @@ bool LightboxView::next_image(bool wrap) {
     slideshow_timer_armed_ = false;
     reset_current_exif();
     start_async_load(slideshow_active_);
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
     return true;
 }
 
@@ -172,7 +172,7 @@ bool LightboxView::prev_image() {
     slideshow_timer_armed_ = false;
     reset_current_exif();
     start_async_load(false);
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
     return true;
 }
 
@@ -192,7 +192,7 @@ bool LightboxView::remove_current_image() {
     compare_original_ = false;
     reset_current_exif();
     start_async_load(false);
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
     return true;
 }
 
@@ -209,7 +209,7 @@ bool LightboxView::sync_image_list(std::vector<MediaKey> updated) {
             if (updated[i].unique_id() == cur_id) {
                 images_ = std::move(updated);
                 index_ = i;
-                if (on_changed_) on_changed_();
+                if (callbacks_.on_changed) callbacks_.on_changed();
                 return true;
             }
         }
@@ -225,7 +225,7 @@ bool LightboxView::sync_image_list(std::vector<MediaKey> updated) {
     compare_original_ = false;
     reset_current_exif();
     start_async_load(false);
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
     return true;
 }
 
@@ -440,7 +440,7 @@ bool LightboxView::undo_edit() {
     if (!history_.can_undo()) return false;
     edit_params_ = history_.undo();
     preview_dirty_ = true;
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
     return true;
 }
 
@@ -448,7 +448,7 @@ bool LightboxView::redo_edit() {
     if (!history_.can_redo()) return false;
     edit_params_ = history_.redo();
     preview_dirty_ = true;
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
     return true;
 }
 
@@ -458,14 +458,14 @@ void LightboxView::apply_auto_enhance() {
     edit_params_ = photo_engine::compute_auto_enhance(src, edit_params_);
     history_.push(edit_params_);
     preview_dirty_ = true;
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
 }
 
 void LightboxView::set_preset(PhotoPreset preset) {
     edit_params_.preset = preset;
     history_.push(edit_params_);
     preview_dirty_ = true;
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
 }
 
 void LightboxView::reset_edits() {
@@ -475,7 +475,7 @@ void LightboxView::reset_edits() {
     compare_original_ = false;
     crop_aspect_ = CropAspect::Free;
     preview_dirty_ = true;
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
 }
 
 void LightboxView::set_crop_mode(bool enabled) {
@@ -527,7 +527,7 @@ void LightboxView::set_slideshow(bool active, double interval_sec) {
         crop_mode_ = false;
         reset_zoom();
     }
-    if (on_changed_) on_changed_();
+    if (callbacks_.on_changed) callbacks_.on_changed();
 }
 
 void LightboxView::enforce_crop_aspect(CropHandle anchor) {
@@ -698,7 +698,7 @@ bool LightboxView::update(double dt_seconds, SDL_Renderer* r) {
         anim_accum_ms_ = 0.0;
         preview_dirty_ = true;
         changed = true;
-        if (on_changed_) on_changed_();
+        if (callbacks_.on_changed) callbacks_.on_changed();
     }
 
     // Advance animated GIF / WebP playback smoothly (lazy per-frame GPU texture upload)
@@ -885,7 +885,7 @@ bool LightboxView::handle_context_menu_input(const SDL_Event& e, const Rect& vie
                 LightboxContextAction act =
                     static_cast<LightboxContextAction>(ctx_rows_[static_cast<size_t>(hit)].action);
                 close_context_menu();
-                if (on_context_action_) on_context_action_(act);
+                if (callbacks_.on_context_action) callbacks_.on_context_action(act);
                 return true;
             }
             close_context_menu();
@@ -923,8 +923,8 @@ bool LightboxView::handle_info_panel_input(const SDL_Event& e, const Rect& viewp
             hover_info_reveal_ = info_reveal_rect_.contains(e.motion.x, e.motion.y);
         } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
             if (info_reveal_rect_.contains(e.button.x, e.button.y)) {
-                if (const MediaKey* mk = current_media(); mk && on_reveal_folder_) {
-                    on_reveal_folder_(mk->file_path);
+                if (const MediaKey* mk = current_media(); mk && callbacks_.on_reveal_folder) {
+                    callbacks_.on_reveal_folder(mk->file_path);
                 }
                 return true;
             }
@@ -1185,7 +1185,7 @@ bool LightboxView::handle_key_input(const SDL_Event& e, const Rect& viewport) {
                         slideshow_slide_start_ = std::chrono::steady_clock::now();
                         slideshow_timer_armed_ = (display_texture_ != nullptr);
                     }
-                    if (on_changed_) on_changed_();
+                    if (callbacks_.on_changed) callbacks_.on_changed();
                     return true;
                 }
                 if (!crop_mode_) {
@@ -1217,7 +1217,7 @@ bool LightboxView::handle_key_input(const SDL_Event& e, const Rect& viewport) {
                     slideshow_timer_armed_ = false;
                     reset_current_exif();
                     start_async_load(false);
-                    if (on_changed_) on_changed_();
+                    if (callbacks_.on_changed) callbacks_.on_changed();
                     return true;
                 }
                 break;
@@ -1231,7 +1231,7 @@ bool LightboxView::handle_key_input(const SDL_Event& e, const Rect& viewport) {
                     slideshow_timer_armed_ = false;
                     reset_current_exif();
                     start_async_load(false);
-                    if (on_changed_) on_changed_();
+                    if (callbacks_.on_changed) callbacks_.on_changed();
                     return true;
                 }
                 break;

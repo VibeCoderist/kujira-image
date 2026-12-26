@@ -211,7 +211,7 @@ void StripReaderView::set_zoom(float z, const Rect& viewport, double anchor_pos_
 
     if (pages_.empty()) {
         zoom_ = new_zoom;
-        if (notify && on_zoom_changed_) on_zoom_changed_(static_cast<float>(zoom_));
+        if (notify && callbacks_.on_zoom_changed) callbacks_.on_zoom_changed(static_cast<float>(zoom_));
         return;
     }
 
@@ -274,8 +274,8 @@ void StripReaderView::set_zoom(float z, const Rect& viewport, double anchor_pos_
         clamp_scroll(viewport);
     }
 
-    if (notify && on_zoom_changed_) {
-        on_zoom_changed_(static_cast<float>(zoom_));
+    if (notify && callbacks_.on_zoom_changed) {
+        callbacks_.on_zoom_changed(static_cast<float>(zoom_));
     }
 }
 
@@ -283,7 +283,7 @@ void StripReaderView::set_dimmer(int alpha, bool notify) noexcept {
     int clamped = std::clamp(alpha, 0, 210);
     if (clamped != dimmer_alpha_) {
         dimmer_alpha_ = clamped;
-        if (notify && on_dimmer_changed_) on_dimmer_changed_(dimmer_alpha_);
+        if (notify && callbacks_.on_dimmer_changed) callbacks_.on_dimmer_changed(dimmer_alpha_);
     }
 }
 

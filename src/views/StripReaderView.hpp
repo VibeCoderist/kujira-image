@@ -28,11 +28,13 @@ struct ThemePalette;
 // Continuous vertical comic / manga reader preserving gimage.c's ergonomics
 // (natural ordering, smooth wheel & touch scrolling, zoom, dimmer overlay)
 // upgraded with windowed asynchronous page decoding and viewport-anchored zooming.
+struct StripReaderCallbacks {
+    std::function<void(float new_zoom)> on_zoom_changed;
+    std::function<void(int new_dimmer)> on_dimmer_changed;
+};
+
 class StripReaderView : public View {
 public:
-    using ZoomCallback = std::function<void(float new_zoom)>;
-    using DimmerCallback = std::function<void(int new_dimmer)>;
-
     StripReaderView();
     ~StripReaderView();
 
@@ -81,8 +83,7 @@ public:
     void adjust_dimmer(int delta) noexcept;
     int dimmer_alpha() const noexcept { return dimmer_alpha_; }
 
-    void set_on_zoom_changed(ZoomCallback cb) { on_zoom_changed_ = std::move(cb); }
-    void set_on_dimmer_changed(DimmerCallback cb) { on_dimmer_changed_ = std::move(cb); }
+    void set_callbacks(StripReaderCallbacks cb) { callbacks_ = std::move(cb); }
 
     bool handle_event(const SDL_Event& e, const Rect& viewport) override;
     bool update(double dt_seconds, const Rect& viewport, SDL_Renderer* r);
@@ -196,8 +197,7 @@ private:
     bool has_layout_viewport_ = false;
     ScrollBar scrollbar_;
 
-    ZoomCallback on_zoom_changed_;
-    DimmerCallback on_dimmer_changed_;
+    StripReaderCallbacks callbacks_;
 
     // Declared LAST so worker threads always stop & join before mutex_/ready_ destroy!
     ThreadPool pool_;
