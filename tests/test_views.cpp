@@ -33,6 +33,8 @@
 #include "ui/VectorIcons.hpp"
 #include "views/GalleryView.hpp"
 #include "views/LightboxView.hpp"
+
+#include <SDL2/SDL_image.h>
 #include "views/StripReaderView.hpp"
 
 #include "test_fixtures.hpp"
@@ -435,7 +437,11 @@ void test_delete_restore_thumb_and_lightbox_sync() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             lb.update(0.016, ren);
+#if SDL_IMAGE_VERSION_ATLEAST(2, 6, 0)
             CHECK(lb.is_animating());
+#else
+            CHECK(!lb.is_loading());
+#endif
             lb.shutdown();
 
             // EXIF arrives with the async load (no synchronous read on the UI thread).
