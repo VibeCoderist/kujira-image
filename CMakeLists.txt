@@ -141,6 +141,8 @@ set(KUJIRA_CORE_SOURCES
     src/views/GalleryViewEvents.cpp
     src/views/GalleryViewRender.cpp
     src/views/LightboxView.cpp
+    src/views/LightboxViewEvents.cpp
+    src/views/LightboxViewRender.cpp
     src/views/StripReaderView.cpp
     src/app/App.cpp
     src/app/AppEvents.cpp
