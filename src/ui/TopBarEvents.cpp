@@ -4,6 +4,7 @@
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/Theme.hpp"
 
 #include <algorithm>
@@ -288,22 +289,21 @@ bool TopBar::handle_hamburger_menu(const SDL_Event& e) {
             }
 
             menu_hover_row_ = -1;
-            for (size_t i = 0; i < menu_rows_.size(); ++i) {
-                if (menu_rows_[i].rect.contains(e.motion.x, e.motion.y)) {
-                    menu_hover_row_ = static_cast<int>(i);
-                    if (menu_rows_[i].id == kMenuLanguage) {
-                        lang_submenu_open_ = true;
-                        reader_submenu_open_ = false;
-                        rebuild_lang_submenu_rows(menu_rows_[i].rect.y);
-                    } else if (menu_rows_[i].id == kMenuComicScrollSub) {
-                        reader_submenu_open_ = true;
-                        lang_submenu_open_ = false;
-                        rebuild_reader_submenu_rows(menu_rows_[i].rect.y);
-                    } else {
-                        lang_submenu_open_ = false;
-                        reader_submenu_open_ = false;
-                    }
-                    break;
+            const int hit = ui::menu_hit_index(menu_rows_, e.motion.x, e.motion.y);
+            if (hit >= 0) {
+                menu_hover_row_ = hit;
+                const MenuItemRow& row = menu_rows_[static_cast<size_t>(hit)];
+                if (row.action == kMenuLanguage) {
+                    lang_submenu_open_ = true;
+                    reader_submenu_open_ = false;
+                    rebuild_lang_submenu_rows(row.rect.y);
+                } else if (row.action == kMenuComicScrollSub) {
+                    reader_submenu_open_ = true;
+                    lang_submenu_open_ = false;
+                    rebuild_reader_submenu_rows(row.rect.y);
+                } else {
+                    lang_submenu_open_ = false;
+                    reader_submenu_open_ = false;
                 }
             }
             if (menu_rect_.contains(e.motion.x, e.motion.y)) return true;
@@ -320,103 +320,103 @@ bool TopBar::handle_hamburger_menu(const SDL_Event& e) {
                 return true;
             }
             if (reader_submenu_open_ && reader_submenu_rect_.contains(e.button.x, e.button.y)) {
-                for (const auto& rrow : reader_submenu_rows_) {
-                    if (rrow.rect.contains(e.button.x, e.button.y)) {
-                        int rid = rrow.id;
-                        if (rid == kMenuComicMargin) {
-                            if (cb_.on_cycle_reader_margin) cb_.on_cycle_reader_margin();
-                        } else if (rid == kMenuMangaRtl) {
-                            if (cb_.on_toggle_manga_rtl) cb_.on_toggle_manga_rtl();
-                        } else if (rid == kMenuReverseScroll) {
-                            if (cb_.on_toggle_reverse_scroll) cb_.on_toggle_reverse_scroll();
-                        } else if (rid == kMenuReverseZoom) {
-                            if (cb_.on_toggle_reverse_zoom) cb_.on_toggle_reverse_zoom();
-                        } else if (rid == kMenuTouchMomentum) {
-                            if (cb_.on_cycle_touch_momentum) cb_.on_cycle_touch_momentum();
-                        }
-                        rebuild_reader_submenu_rows(reader_submenu_anchor_y_);
-                        return true;
+                const int hit = ui::menu_hit_index(reader_submenu_rows_, e.button.x, e.button.y);
+                if (hit >= 0) {
+                    const MenuItemRow& rrow = reader_submenu_rows_[static_cast<size_t>(hit)];
+                    int rid = rrow.action;
+                    if (rid == kMenuComicMargin) {
+                        if (cb_.on_cycle_reader_margin) cb_.on_cycle_reader_margin();
+                    } else if (rid == kMenuMangaRtl) {
+                        if (cb_.on_toggle_manga_rtl) cb_.on_toggle_manga_rtl();
+                    } else if (rid == kMenuReverseScroll) {
+                        if (cb_.on_toggle_reverse_scroll) cb_.on_toggle_reverse_scroll();
+                    } else if (rid == kMenuReverseZoom) {
+                        if (cb_.on_toggle_reverse_zoom) cb_.on_toggle_reverse_zoom();
+                    } else if (rid == kMenuTouchMomentum) {
+                        if (cb_.on_cycle_touch_momentum) cb_.on_cycle_touch_momentum();
                     }
+                    rebuild_reader_submenu_rows(reader_submenu_anchor_y_);
+                    return true;
                 }
                 return true;
             }
 
             if (menu_rect_.contains(e.button.x, e.button.y)) {
-                for (const auto& row : menu_rows_) {
-                    if (row.rect.contains(e.button.x, e.button.y)) {
-                        int id = row.id;
-                        if (id >= kMenuDeviceBase) {
-                            size_t di = static_cast<size_t>(id - kMenuDeviceBase);
-                            close_dropdown();
-                            if (di < devices_.size() && cb_.on_open_device_import) {
-                                cb_.on_open_device_import(devices_[di]);
-                            }
-                        } else if (id == kMenuImportFolder) {
-                            close_dropdown();
-                            if (cb_.on_open_folder_import) cb_.on_open_folder_import();
-                        } else if (id == kMenuSlideshow) {
-                            close_dropdown();
-                            if (cb_.on_toggle_slideshow) cb_.on_toggle_slideshow();
-                        } else if (id == kMenuSlideSpeed) {
-                            if (cb_.on_cycle_slideshow_speed) cb_.on_cycle_slideshow_speed();
-                            rebuild_menu_rows();
-                        } else if (id == kMenuFilter) {
-                            close_dropdown();
-                            if (cb_.on_toggle_filter) cb_.on_toggle_filter();
-                        } else if (id == kMenuSelectPhotos) {
-                            close_dropdown();
-                            if (cb_.on_enter_select_mode) cb_.on_enter_select_mode();
-                        } else if (id == kMenuRegisterApp) {
-                            close_dropdown();
-                            if (cb_.on_register_default_app) cb_.on_register_default_app();
-                        } else if (id == kMenuCheckUpdates) {
-                            close_dropdown();
-                            if (cb_.on_check_updates) cb_.on_check_updates();
-                        } else if (id == kMenuSaveEmail) {
-                            close_dropdown();
-                            if (cb_.on_save_email_copy) cb_.on_save_email_copy();
-                        } else if (id == kMenuSetWallpaper) {
-                            close_dropdown();
-                            if (cb_.on_set_wallpaper) cb_.on_set_wallpaper();
-                        } else if (id == kMenuLanguage) {
-                            lang_submenu_open_ = !lang_submenu_open_;
-                            if (lang_submenu_open_) {
-                                reader_submenu_open_ = false;
-                                rebuild_lang_submenu_rows(row.rect.y);
-                            }
-                        } else if (id == kMenuComicScrollSub) {
-                            reader_submenu_open_ = !reader_submenu_open_;
-                            if (reader_submenu_open_) {
-                                lang_submenu_open_ = false;
-                                rebuild_reader_submenu_rows(row.rect.y);
-                            }
-                        } else if (id == kMenuRememberLight) {
-                            if (cb_.on_toggle_remember_light_level) cb_.on_toggle_remember_light_level();
-                            rebuild_menu_rows();
-                        } else if (id == kMenuFileManager) {
-                            if (cb_.on_toggle_file_manager) cb_.on_toggle_file_manager();
-                            rebuild_menu_rows();
-                        } else if (id == kMenuFramelessTiles) {
-                            if (cb_.on_toggle_frameless_tiles) cb_.on_toggle_frameless_tiles();
-                            rebuild_menu_rows();
-                        } else if (id == kMenuDarkTheme) {
-                            if (cb_.on_toggle_theme) cb_.on_toggle_theme();
-                            rebuild_menu_rows();
-                        } else if (id == kMenuCopyImage) {
-                            close_dropdown();
-                            if (cb_.on_copy_image) cb_.on_copy_image();
-                        } else if (id == kMenuPrintImage) {
-                            close_dropdown();
-                            if (cb_.on_print_image) cb_.on_print_image();
-                        } else if (id == kMenuRevealFolder) {
-                            close_dropdown();
-                            if (cb_.on_reveal_in_folder) cb_.on_reveal_in_folder();
-                        } else if (id == kMenuTrashImage) {
-                            close_dropdown();
-                            if (cb_.on_trash_image) cb_.on_trash_image();
+                const int hit = ui::menu_hit_index(menu_rows_, e.button.x, e.button.y);
+                if (hit >= 0) {
+                    const MenuItemRow& row = menu_rows_[static_cast<size_t>(hit)];
+                    const int id = row.action;
+                    if (id >= kMenuDeviceBase) {
+                        size_t di = static_cast<size_t>(id - kMenuDeviceBase);
+                        close_dropdown();
+                        if (di < devices_.size() && cb_.on_open_device_import) {
+                            cb_.on_open_device_import(devices_[di]);
                         }
-                        return true;
+                    } else if (id == kMenuImportFolder) {
+                        close_dropdown();
+                        if (cb_.on_open_folder_import) cb_.on_open_folder_import();
+                    } else if (id == kMenuSlideshow) {
+                        close_dropdown();
+                        if (cb_.on_toggle_slideshow) cb_.on_toggle_slideshow();
+                    } else if (id == kMenuSlideSpeed) {
+                        if (cb_.on_cycle_slideshow_speed) cb_.on_cycle_slideshow_speed();
+                        rebuild_menu_rows();
+                    } else if (id == kMenuFilter) {
+                        close_dropdown();
+                        if (cb_.on_toggle_filter) cb_.on_toggle_filter();
+                    } else if (id == kMenuSelectPhotos) {
+                        close_dropdown();
+                        if (cb_.on_enter_select_mode) cb_.on_enter_select_mode();
+                    } else if (id == kMenuRegisterApp) {
+                        close_dropdown();
+                        if (cb_.on_register_default_app) cb_.on_register_default_app();
+                    } else if (id == kMenuCheckUpdates) {
+                        close_dropdown();
+                        if (cb_.on_check_updates) cb_.on_check_updates();
+                    } else if (id == kMenuSaveEmail) {
+                        close_dropdown();
+                        if (cb_.on_save_email_copy) cb_.on_save_email_copy();
+                    } else if (id == kMenuSetWallpaper) {
+                        close_dropdown();
+                        if (cb_.on_set_wallpaper) cb_.on_set_wallpaper();
+                    } else if (id == kMenuLanguage) {
+                        lang_submenu_open_ = !lang_submenu_open_;
+                        if (lang_submenu_open_) {
+                            reader_submenu_open_ = false;
+                            rebuild_lang_submenu_rows(row.rect.y);
+                        }
+                    } else if (id == kMenuComicScrollSub) {
+                        reader_submenu_open_ = !reader_submenu_open_;
+                        if (reader_submenu_open_) {
+                            lang_submenu_open_ = false;
+                            rebuild_reader_submenu_rows(row.rect.y);
+                        }
+                    } else if (id == kMenuRememberLight) {
+                        if (cb_.on_toggle_remember_light_level) cb_.on_toggle_remember_light_level();
+                        rebuild_menu_rows();
+                    } else if (id == kMenuFileManager) {
+                        if (cb_.on_toggle_file_manager) cb_.on_toggle_file_manager();
+                        rebuild_menu_rows();
+                    } else if (id == kMenuFramelessTiles) {
+                        if (cb_.on_toggle_frameless_tiles) cb_.on_toggle_frameless_tiles();
+                        rebuild_menu_rows();
+                    } else if (id == kMenuDarkTheme) {
+                        if (cb_.on_toggle_theme) cb_.on_toggle_theme();
+                        rebuild_menu_rows();
+                    } else if (id == kMenuCopyImage) {
+                        close_dropdown();
+                        if (cb_.on_copy_image) cb_.on_copy_image();
+                    } else if (id == kMenuPrintImage) {
+                        close_dropdown();
+                        if (cb_.on_print_image) cb_.on_print_image();
+                    } else if (id == kMenuRevealFolder) {
+                        close_dropdown();
+                        if (cb_.on_reveal_in_folder) cb_.on_reveal_in_folder();
+                    } else if (id == kMenuTrashImage) {
+                        close_dropdown();
+                        if (cb_.on_trash_image) cb_.on_trash_image();
                     }
+                    return true;
                 }
                 return true;
             } else if (!btn_menu_.bounds().contains(e.button.x, e.button.y)) {

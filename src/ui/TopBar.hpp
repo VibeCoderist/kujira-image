@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 #include "platform/Platform.hpp"
 #include "ui/Button.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/Slider.hpp"
 
 #include <filesystem>
@@ -237,15 +238,6 @@ private:
         bool is_temp = false;
     };
 
-    struct MenuActionRow {
-        Rect rect;
-        int id = 0;
-        std::string label;
-        bool is_toggle = false;
-        bool toggle_on = false;
-        bool danger = false;
-    };
-
     struct LangSubRow {
         Rect rect;
         std::string code;
@@ -425,13 +417,13 @@ private:
     bool reverse_zoom_ = false;
     float touch_momentum_ = 1.5f;
     Rect menu_rect_{};
-    std::vector<MenuActionRow> menu_rows_;
+    std::vector<MenuItemRow> menu_rows_;
     int menu_hover_row_ = -1;
     Rect lang_submenu_rect_{};
     std::vector<LangSubRow> lang_submenu_rows_;
     int lang_submenu_hover_ = -1;
     Rect reader_submenu_rect_{};
-    std::vector<MenuActionRow> reader_submenu_rows_;
+    std::vector<MenuItemRow> reader_submenu_rows_;
     int reader_submenu_hover_ = -1;
     int reader_submenu_anchor_y_ = 0;
 

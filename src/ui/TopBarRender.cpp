@@ -4,6 +4,7 @@
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/Theme.hpp"
 
 #include <algorithm>
@@ -435,20 +436,20 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
                 ui_draw::fill_rounded_rect(r, row.rect, 6, hbg);
             }
             Color tc = row.danger ? (hov ? theme.danger_row_text_hover : theme.danger_row_text)
-                                  : (row.id >= kMenuDeviceBase ? theme.accent : theme.text);
+                                  : (row.action >= kMenuDeviceBase ? theme.accent : theme.text);
             int tw = 0, th = 0;
             fonts.measure(row.label, 14, tw, th);
-            int max_w = row.rect.w - (row.is_toggle ? 56 : 18);
+            int max_w = row.rect.w - (row.toggle ? 56 : 18);
             fonts.draw_text_ellipsized(r, row.label, row.rect.x + 10,
                                        row.rect.y + (row.rect.h - th) / 2, max_w, 14, tc);
 
-            if (row.is_toggle) {
+            if (row.toggle) {
                 const int sw = 36, sh = 18;
                 Rect pill{row.rect.x + row.rect.w - sw - 10, row.rect.y + (row.rect.h - sh) / 2,
                           sw, sh};
                 ui_draw::fill_rounded_rect(r, pill, sh / 2,
-                                           row.toggle_on ? theme.accent : theme.slider_track);
-                int kx = row.toggle_on ? (pill.x + pill.w - sh / 2) : (pill.x + sh / 2);
+                                           row.checked ? theme.accent : theme.slider_track);
+                int kx = row.checked ? (pill.x + pill.w - sh / 2) : (pill.x + sh / 2);
                 ui_draw::fill_circle(r, kx, pill.y + sh / 2, 6, Color{248, 252, 255, 255});
             }
         }
@@ -500,18 +501,18 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
                 }
                 int rw = 0, rh = 0;
                 fonts.measure(rr.label, 14, rw, rh);
-                int max_w = rr.rect.w - (rr.is_toggle ? 56 : 18);
+                int max_w = rr.rect.w - (rr.toggle ? 56 : 18);
                 fonts.draw_text_ellipsized(r, rr.label, rr.rect.x + 10,
                                            rr.rect.y + (rr.rect.h - rh) / 2, max_w, 14,
                                            theme.text);
 
-                if (rr.is_toggle) {
+                if (rr.toggle) {
                     const int sw = 36, sh = 18;
                     Rect pill{rr.rect.x + rr.rect.w - sw - 10, rr.rect.y + (rr.rect.h - sh) / 2,
                               sw, sh};
                     ui_draw::fill_rounded_rect(r, pill, sh / 2,
-                                               rr.toggle_on ? theme.accent : theme.slider_track);
-                    int kx = rr.toggle_on ? (pill.x + pill.w - sh / 2) : (pill.x + sh / 2);
+                                               rr.checked ? theme.accent : theme.slider_track);
+                    int kx = rr.checked ? (pill.x + pill.w - sh / 2) : (pill.x + sh / 2);
                     ui_draw::fill_circle(r, kx, pill.y + sh / 2, 6, Color{248, 252, 255, 255});
                 }
             }

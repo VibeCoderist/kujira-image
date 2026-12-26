@@ -4,6 +4,7 @@
 #include "core/Utf8.hpp"
 #include "core/Version.hpp"
 #include "ui/FontManager.hpp"
+#include "ui/MenuModel.hpp"
 #include "ui/Theme.hpp"
 
 #include <algorithm>
@@ -783,12 +784,12 @@ void TopBar::rebuild_menu_rows() {
     int cy = pop_y + 8;
 
     auto add = [&](int id, std::string label, bool is_toggle = false, bool on = false, bool danger = false) {
-        MenuActionRow row;
+        MenuItemRow row;
         row.rect = Rect{pop_x + 8, cy, pop_w - 16, row_h};
-        row.id = id;
+        row.action = id;
         row.label = std::move(label);
-        row.is_toggle = is_toggle;
-        row.toggle_on = on;
+        row.toggle = is_toggle;
+        row.checked = on;
         row.danger = danger;
         menu_rows_.push_back(std::move(row));
         cy += row_h + 2;
@@ -853,12 +854,12 @@ void TopBar::rebuild_reader_submenu_rows(int anchor_y) {
     int cy = sub_y + 6;
 
     auto add_sub = [&](int id, std::string label, bool is_toggle = false, bool on = false) {
-        MenuActionRow r;
+        MenuItemRow r;
         r.rect = Rect{sub_x + 6, cy, sub_w - 12, row_h};
-        r.id = id;
+        r.action = id;
         r.label = std::move(label);
-        r.is_toggle = is_toggle;
-        r.toggle_on = on;
+        r.toggle = is_toggle;
+        r.checked = on;
         reader_submenu_rows_.push_back(std::move(r));
         cy += row_h + 2;
     };

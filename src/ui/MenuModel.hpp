@@ -20,6 +20,8 @@ struct MenuItemRow {
     IconKind icon = IconKind::None;
     bool danger = false;
     bool separator_before = false;
+    bool toggle = false;  // row renders as a toggle switch (TopBar menus); views leave it false
+    bool checked = false; // toggle state when toggle is true
     Rect rect{};
 };
 
