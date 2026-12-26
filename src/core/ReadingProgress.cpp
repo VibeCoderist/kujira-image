@@ -1,6 +1,6 @@
 #include "core/ReadingProgress.hpp"
 #include "core/AtomicFile.hpp"
-#include "platform/Platform.hpp"
+#include "platform/PlatformSystem.hpp"
 
 #include <algorithm>
 #include <fstream>

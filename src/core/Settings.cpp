@@ -1,7 +1,7 @@
 #include "core/Settings.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/Strings.hpp"
-#include "platform/Platform.hpp"
+#include "platform/PlatformSystem.hpp"
 
 #include <algorithm>
 #include <fstream>

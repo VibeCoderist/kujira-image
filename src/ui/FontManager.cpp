@@ -1,5 +1,5 @@
 #include "ui/FontManager.hpp"
-#include "platform/Platform.hpp"
+#include "platform/PlatformSystem.hpp"
 
 #include <algorithm>
 #include <cstdio>

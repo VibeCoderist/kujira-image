@@ -1,4 +1,5 @@
 #include "ui/TopBar.hpp"
+#include "platform/PlatformDevices.hpp"
 #include "ui/TopBarState.hpp"
 #include "core/I18n.hpp"
 #include "core/Utf8.hpp"

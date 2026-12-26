@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/Types.hpp"
-#include "platform/Platform.hpp"
+#include "platform/PlatformTypes.hpp"
 #include "ui/Button.hpp"
 #include "ui/MenuModel.hpp"
 #include "ui/Slider.hpp"

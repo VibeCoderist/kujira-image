@@ -1,7 +1,7 @@
 #include "core/Favorites.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/Utf8.hpp"
-#include "platform/Platform.hpp"
+#include "platform/PlatformSystem.hpp"
 
 #include <algorithm>
 #include <fstream>
