@@ -20,6 +20,7 @@
 #include "media/PhotoEngine.hpp"
 #include "media/ThumbCache.hpp"
 #include "platform/Platform.hpp"
+#include "ui/CursorPolicy.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/Theme.hpp"
 #include "ui/TopBar.hpp"
@@ -789,5 +790,13 @@ void test_fluke_mask() {
     CHECK(m1[0] < 0.01f);
     const std::vector<float>& m64 = vector_icons::fluke_coverage_mask(64);
     CHECK(m64.size() == 64u * 64u);
+}
+
+void test_cursor_policy() {
+    CHECK(!ui::cursor_for({}));
+    CHECK(!ui::cursor_for({false, false}));
+    CHECK(ui::cursor_for({false, true, false}));
+    CHECK(ui::cursor_for({true, false})); // first hit wins
+    CHECK(ui::cursor_for({true, true}));
 }
 

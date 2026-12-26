@@ -8,6 +8,7 @@
 #include "index/LibraryIndex.hpp"
 #include "media/Exif.hpp"
 #include "platform/Platform.hpp"
+#include "ui/CursorPolicy.hpp"
 #include "ui/MouseState.hpp"
 #include "ui/Theme.hpp"
 #include "ui/VectorIcons.hpp"
@@ -710,23 +711,20 @@ int App::run() {
         const int render_top_h = is_fullscreen_ ? 0 : topbar_.total_height();
         content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
 
-        bool hand = false;
-        if (frame_stats_hud_.hover()) {
-            hand = true;
-        } else if (rename_open_) {
-            hand = (rename_hover_btn_ > 0);
-        } else {
-            hand = show_top && topbar_.wants_hand_cursor();
-            if (!hand) {
-                if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
-                    hand = gallery_.wants_hand_cursor();
-                } else if (view_state_ == ViewState::Lightbox) {
-                    hand = lightbox_.wants_hand_cursor();
-                } else if (view_state_ == ViewState::StripReader) {
-                    hand = strip_reader_.wants_hand_cursor();
-                }
-            }
+        // Cursor priority lives in ui::cursor_for (first hit wins): HUD, then
+        // the rename dialog, then the top bar, then the active view.
+        bool view_hit = false;
+        if (view_state_ == ViewState::Gallery || view_state_ == ViewState::Import) {
+            view_hit = gallery_.wants_hand_cursor();
+        } else if (view_state_ == ViewState::Lightbox) {
+            view_hit = lightbox_.wants_hand_cursor();
+        } else if (view_state_ == ViewState::StripReader) {
+            view_hit = strip_reader_.wants_hand_cursor();
         }
+        const bool hand = ui::cursor_for({frame_stats_hud_.hover(),
+                                          rename_open_ && rename_hover_btn_ > 0,
+                                          show_top && topbar_.wants_hand_cursor(),
+                                          view_hit});
         update_cursor(hand);
 
         auto rnd_start = clock::now();
