@@ -172,7 +172,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     SDL_RaiseWindow(window_);
     if (const char* drv = SDL_GetCurrentVideoDriver();
         drv && (std::string(drv) == "x11" || std::string(drv) == "windows")) {
-        use_manual_drag_ = true;
+        windowing_.manual_drag = true;
     }
     SDL_SetWindowHitTest(window_, &App::window_hit_test, this);
 
@@ -195,7 +195,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     {
         SDL_RendererInfo rinfo{};
         if (SDL_GetRendererInfo(renderer_, &rinfo) == 0) {
-            has_vsync_ = (rinfo.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
+            windowing_.vsync = (rinfo.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
         }
     }
 
@@ -278,31 +278,31 @@ void App::minimize_window() {
 }
 
 void App::toggle_fullscreen() {
-    is_fullscreen_ = !is_fullscreen_;
-    SDL_SetWindowFullscreen(window_, is_fullscreen_ ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-    topbar_.set_fullscreen(is_fullscreen_);
+    windowing_.fullscreen = !windowing_.fullscreen;
+    SDL_SetWindowFullscreen(window_, windowing_.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    topbar_.set_fullscreen(windowing_.fullscreen);
     slideshow_idle_sec_ = 0.0;
-    fs_topbar_visible_ = false;
+    windowing_.fs_topbar_visible = false;
     fs_topbar_reveal_.clear();
     topbar_.clear_hover();
-    if (!is_fullscreen_) {
+    if (!windowing_.fullscreen) {
         set_cursor_visible(true);
         slideshow_chrome_hidden_ = false;
-        is_maximized_ = (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0;
-        topbar_.set_maximized(is_maximized_);
+        windowing_.maximized = (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0;
+        topbar_.set_maximized(windowing_.maximized);
     }
 }
 
 void App::toggle_maximize() {
     if (!window_) return;
-    if (is_fullscreen_) {
+    if (windowing_.fullscreen) {
         toggle_fullscreen();
     }
 #ifdef _WIN32
     // On Windows (and Wine), size borderless windows directly to the monitor's usable work area
     // so maximizing respects the taskbar and never hits Wine WS_POPUP/ShowWindow deadlocks.
-    if (is_maximized_) {
-        is_maximized_ = false;
+    if (windowing_.maximized) {
+        windowing_.maximized = false;
         SDL_SetWindowSize(window_, normal_win_w_, normal_win_h_);
         SDL_SetWindowPosition(window_, normal_win_x_, normal_win_y_);
     } else {
@@ -318,18 +318,18 @@ void App::toggle_maximize() {
         int disp = std::max(0, SDL_GetWindowDisplayIndex(window_));
         SDL_Rect usable{};
         if (SDL_GetDisplayUsableBounds(disp, &usable) == 0 && usable.w > 0 && usable.h > 0) {
-            is_maximized_ = true;
+            windowing_.maximized = true;
             SDL_SetWindowPosition(window_, usable.x, usable.y);
             SDL_SetWindowSize(window_, usable.w, usable.h);
         } else {
-            is_maximized_ = true;
+            windowing_.maximized = true;
             SDL_MaximizeWindow(window_);
         }
     }
 #else
-    if (is_maximized_) {
+    if (windowing_.maximized) {
         SDL_RestoreWindow(window_);
-        is_maximized_ = false;
+        windowing_.maximized = false;
     } else {
         int wx = 0, wy = 0, ww = 0, wh = 0;
         SDL_GetWindowPosition(window_, &wx, &wy);
@@ -341,11 +341,11 @@ void App::toggle_maximize() {
             normal_win_h_ = wh;
         }
         SDL_MaximizeWindow(window_);
-        is_maximized_ = true;
+        windowing_.maximized = true;
     }
 #endif
-    topbar_.set_maximized(is_maximized_);
-    settings_.window_maximized = is_maximized_;
+    topbar_.set_maximized(windowing_.maximized);
+    settings_.window_maximized = windowing_.maximized;
     mark_settings_dirty();
 }
 
@@ -354,7 +354,7 @@ SDL_HitTestResult SDLCALL App::window_hit_test(SDL_Window* win,
                                                void* data) {
     auto* self = static_cast<App*>(data);
     if (!self || !win || !area) return SDL_HITTEST_NORMAL;
-    if (self->is_fullscreen_ || self->topbar_.dropdown_open()) {
+    if (self->windowing_.fullscreen || self->topbar_.dropdown_open()) {
         return SDL_HITTEST_NORMAL;
     }
 
@@ -363,7 +363,7 @@ SDL_HitTestResult SDLCALL App::window_hit_test(SDL_Window* win,
     const int x = area->x;
     const int y = area->y;
 
-    if (!self->is_maximized_) {
+    if (!self->windowing_.maximized) {
         constexpr int kEdge = 6;
         constexpr int kTopEdge = 4;
         constexpr int kCorner = 10;
@@ -390,7 +390,7 @@ SDL_HitTestResult SDLCALL App::window_hit_test(SDL_Window* win,
 
     // Empty TopBar middle space drags the window (on Windows & Wayland via native OS hit-test;
     // on X11 we handle drag + double-click maximize in-app so double-click is never swallowed)
-    if (!self->use_manual_drag_ && !self->is_fullscreen_ && self->is_topbar_shown() &&
+    if (!self->windowing_.manual_drag && !self->windowing_.fullscreen && self->is_topbar_shown() &&
         self->topbar_.is_draggable_point(x, y)) {
         return SDL_HITTEST_DRAGGABLE;
     }
@@ -459,7 +459,7 @@ int App::run() {
     double prev_raw_dt = timing_.target_dt;
     timing_.pacer = FramePacer(timing_.target_dt);
     int fast_present_streak = 0;
-    bool vsync_broken = !has_vsync_;
+    bool vsync_broken = !windowing_.vsync;
     bool pace_active = false;
     clock::time_point pace_deadline = prev_time;
     bool throttle_pace_active = false;
@@ -474,7 +474,7 @@ int App::run() {
         SDL_GetRendererInfo(renderer_, &ri);
         std::fprintf(stderr,
                      "[frame-stats] renderer=%s has_vsync=%d target_ms=%.3f\n",
-                     ri.name ? ri.name : "?", has_vsync_ ? 1 : 0, timing_.target_dt * 1000.0);
+                     ri.name ? ri.name : "?", windowing_.vsync ? 1 : 0, timing_.target_dt * 1000.0);
         std::fflush(stderr);
     }
 
@@ -501,7 +501,7 @@ int App::run() {
                           (active_update_check_ != nullptr) ||
                           (toast_.remaining > 0.0) ||
                           gallery_settling ||
-                          (is_fullscreen_ && fs_topbar_visible_ && !is_topbar_pinned_in_fullscreen()) ||
+                          (windowing_.fullscreen && windowing_.fs_topbar_visible && !is_topbar_pinned_in_fullscreen()) ||
                           (view_state_ == ViewState::Lightbox &&
                            (lightbox_.is_loading() || lightbox_.slideshow_waiting())) ||
                           (view_state_ == ViewState::StripReader && strip_reader_.has_pending_pages());
@@ -551,7 +551,7 @@ int App::run() {
 
         // Self-calibrate timing_.vsync_dt gently to true display VSync period (only in 1x gear so
         // intentional 2x/3x pacing is never mistaken for a 30 Hz monitor!).
-        if (was_animating && has_vsync_ && !vsync_broken && !timing_.pacer.is_throttled() &&
+        if (was_animating && windowing_.vsync && !vsync_broken && !timing_.pacer.is_throttled() &&
             raw_dt >= 0.0025 && raw_dt <= 0.04) {
             if (std::abs(raw_dt - timing_.vsync_dt) <= timing_.vsync_dt * 0.25) {
                 timing_.vsync_dt = 0.98 * timing_.vsync_dt + 0.02 * raw_dt;
@@ -595,7 +595,7 @@ int App::run() {
                                static_cast<float>(out_h) / static_cast<float>(win_h));
         }
         topbar_.layout(win_w, fonts_);
-        const int top_bar_h = is_fullscreen_ ? 0 : topbar_.total_height();
+        const int top_bar_h = windowing_.fullscreen ? 0 : topbar_.total_height();
         Rect content_vp{0, top_bar_h, win_w, std::max(1, win_h - top_bar_h)};
 
         if (have_first_event) {
@@ -647,7 +647,7 @@ int App::run() {
 
         // Fullscreen slideshow auto-hide: fade out TopBar & cursor after 2.5s idle
         const bool in_fs_slideshow =
-            (view_state_ == ViewState::Lightbox && lightbox_.slideshow_active() && is_fullscreen_);
+            (view_state_ == ViewState::Lightbox && lightbox_.slideshow_active() && windowing_.fullscreen);
         if (in_fs_slideshow && !topbar_.dropdown_open()) {
             slideshow_idle_sec_ += std::clamp(raw_dt, 0.0, kDtClampMax);
             if (!slideshow_chrome_hidden_ && slideshow_idle_sec_ >= kSlideshowChromeHideSec) {
@@ -667,7 +667,7 @@ int App::run() {
 
         // Fullscreen TopBar auto-hide: stays hidden until cursor approaches top edge; hides cleanly
         // 0.30s after cursor moves away (unless pinned by a dropdown, search bar, edit studio, or drag).
-        if (is_fullscreen_ && fs_topbar_visible_) {
+        if (windowing_.fullscreen && windowing_.fs_topbar_visible) {
             if (is_topbar_pinned_in_fullscreen()) {
                 fs_topbar_reveal_.clear();
             } else {
@@ -675,7 +675,7 @@ int App::run() {
                 if (mouse.y <= topbar_.total_height() + 18 || (mouse.buttons & SDL_BUTTON_LMASK) != 0) {
                     fs_topbar_reveal_.clear();
                 } else if (fs_topbar_reveal_.tick_up(std::clamp(raw_dt, 0.0, kDtClampMax), 0.30)) {
-                    fs_topbar_visible_ = false;
+                    windowing_.fs_topbar_visible = false;
                     topbar_.clear_hover();
                     needs_redraw = true;
                 }
@@ -706,7 +706,7 @@ int App::run() {
         }
 
         const bool show_top = is_topbar_shown();
-        const int render_top_h = is_fullscreen_ ? 0 : topbar_.total_height();
+        const int render_top_h = windowing_.fullscreen ? 0 : topbar_.total_height();
         content_vp = Rect{0, render_top_h, win_w, std::max(1, win_h - render_top_h)};
 
         // Cursor priority lives in ui::cursor_for (first hit wins): HUD, then
@@ -763,7 +763,7 @@ int App::run() {
 
         if (show_top) {
             topbar_.layout(win_w, fonts_);
-            if (is_fullscreen_) {
+            if (windowing_.fullscreen) {
                 const int bar_h = topbar_.total_height();
                 ui_draw::fill_rect(renderer_, Rect{0, bar_h, win_w, 2}, Color{0, 0, 0, 80});
                 ui_draw::fill_rect(renderer_, Rect{0, bar_h + 2, win_w, 2}, Color{0, 0, 0, 42});
@@ -868,7 +868,7 @@ int App::run() {
 
         frame_stats_hud_.render(renderer_, theme, fonts_, win_w, win_h);
 
-        if (!is_maximized_ && !is_fullscreen_) {
+        if (!windowing_.maximized && !windowing_.fullscreen) {
             ui_draw::set_color(renderer_, theme.topbar_border);
             SDL_Rect border{0, 0, win_w, win_h};
             SDL_RenderDrawRect(renderer_, &border);
@@ -914,7 +914,7 @@ int App::run() {
             // Only fall back to software pacing if VSync is genuinely absent/non-blocking
             // (8 consecutive frames completing in < 2.5ms, impossible on <= 360Hz hardware VSync).
             // Never sleep after a working VSync present, which causes missed VSync beats!
-            if (has_vsync_) {
+            if (windowing_.vsync) {
                 if (frame_sec < 0.0025) {
                     ++fast_present_streak;
                     if (fast_present_streak >= 8) {
@@ -958,7 +958,7 @@ int App::run() {
         }
     }
 
-    settings_.window_maximized = is_maximized_;
+    settings_.window_maximized = windowing_.maximized;
     save_current_reading_progress();
     set_cursor_visible(true);
     flush_settings_if_due(0.0, true);

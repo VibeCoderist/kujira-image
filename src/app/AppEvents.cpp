@@ -179,11 +179,11 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
                     set_cursor_visible(true);
                 }
             }
-            if (is_fullscreen_ && e.type == SDL_MOUSEMOTION) {
+            if (windowing_.fullscreen && e.type == SDL_MOUSEMOTION) {
                 if (e.motion.y <= 14) {
-                    fs_topbar_visible_ = true;
+                    windowing_.fs_topbar_visible = true;
                     fs_topbar_reveal_.clear();
-                } else if (fs_topbar_visible_ && e.motion.y <= topbar_.total_height() + 18) {
+                } else if (windowing_.fs_topbar_visible && e.motion.y <= topbar_.total_height() + 18) {
                     fs_topbar_reveal_.clear();
                 }
             }
@@ -201,14 +201,14 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
             }
             if (e.type == SDL_WINDOWEVENT) {
                 if (e.window.event == SDL_WINDOWEVENT_MAXIMIZED) {
-                    is_maximized_ = true;
+                    windowing_.maximized = true;
                     settings_.window_maximized = true;
                     mark_settings_dirty();
                     topbar_.set_maximized(true);
                     return true;
                 }
                 if (e.window.event == SDL_WINDOWEVENT_RESTORED) {
-                    is_maximized_ = false;
+                    windowing_.maximized = false;
                     settings_.window_maximized = false;
                     mark_settings_dirty();
                     topbar_.set_maximized(false);
@@ -217,16 +217,16 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
                 if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
                     e.window.event == SDL_WINDOWEVENT_LEAVE) {
                     topbar_.clear_hover();
-                    if (is_fullscreen_ && !is_topbar_pinned_in_fullscreen()) {
-                        fs_topbar_visible_ = false;
+                    if (windowing_.fullscreen && !is_topbar_pinned_in_fullscreen()) {
+                        windowing_.fs_topbar_visible = false;
                         fs_topbar_reveal_.clear();
                     }
                     if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                         gallery_.cancel_autoscroll();
                         strip_reader_.cancel_autoscroll();
-                        if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
-                        win_drag_pending_ = false;
-                        win_dragging_ = false;
+                        if (windowing_.dragging) SDL_CaptureMouse(SDL_FALSE);
+                        windowing_.drag_pending = false;
+                        windowing_.dragging = false;
                     }
                     return true;
                 }
@@ -242,14 +242,14 @@ bool App::handle_system_events(const SDL_Event& e, Rect& content_vp, bool& needs
                     timing_.target_dt = display_target_dt();
                     timing_.vsync_dt = timing_.target_dt;
                     timing_.pacer.set_base_dt(timing_.target_dt);
-                    if (!is_fullscreen_ && !is_maximized_) {
+                    if (!windowing_.fullscreen && !windowing_.maximized) {
                         normal_win_w_ = e.window.data1;
                         normal_win_h_ = e.window.data2;
                         settings_.window_width = e.window.data1;
                         settings_.window_height = e.window.data2;
                     }
                     topbar_.layout(e.window.data1, fonts_);
-                    int tbh = is_fullscreen_ ? 0 : topbar_.total_height();
+                    int tbh = windowing_.fullscreen ? 0 : topbar_.total_height();
                     content_vp = Rect{0, tbh, e.window.data1,
                                       std::max(1, e.window.data2 - tbh)};
                     return true;
@@ -384,7 +384,7 @@ bool App::handle_keyboard_event(const SDL_Event& e, Rect& content_vp, bool& need
                     } else if (view_state_ != ViewState::Gallery || gallery_select_mode_ ||
                                !nav_.nav_stack_.empty()) {
                         navigate_back();
-                    } else if (is_fullscreen_) {
+                    } else if (windowing_.fullscreen) {
                         toggle_fullscreen();
                     }
                     return true;
@@ -572,7 +572,7 @@ bool App::handle_lightbox_keys(const SDL_Event& e, bool ctrl) {
 
 bool App::handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& needs_redraw) {
             // In-app TopBar window drag & double-click maximize/restore (X11 + Windows/Wine)
-            if (use_manual_drag_ && !is_fullscreen_ && is_topbar_shown()) {
+            if (windowing_.manual_drag && !windowing_.fullscreen && is_topbar_shown()) {
                 if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
                     topbar_.is_draggable_point(e.button.x, e.button.y)) {
                     const uint32_t now_ms = SDL_GetTicks();
@@ -585,9 +585,9 @@ bool App::handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& 
                          std::abs(gy - topbar_last_click_gy_) <= 6);
                     if (is_dbl) {
                         topbar_last_click_ms_ = 0; // Reset immediately so next double-click in same spot works!
-                        if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
-                        win_drag_pending_ = false;
-                        win_dragging_ = false;
+                        if (windowing_.dragging) SDL_CaptureMouse(SDL_FALSE);
+                        windowing_.drag_pending = false;
+                        windowing_.dragging = false;
                         toggle_maximize();
                         return true;
                     }
@@ -596,36 +596,36 @@ bool App::handle_pointer_drag_event(const SDL_Event& e, Rect& content_vp, bool& 
                     topbar_last_click_gy_ = gy;
 
                     // When maximized, single clicks never unmaximize or drag — always require double-click!
-                    if (is_maximized_) {
+                    if (windowing_.maximized) {
                         return true;
                     }
-                    win_drag_pending_ = true;
-                    win_dragging_ = false;
+                    windowing_.drag_pending = true;
+                    windowing_.dragging = false;
                     win_drag_start_gx_ = gx;
                     win_drag_start_gy_ = gy;
                     SDL_GetWindowPosition(window_, &win_drag_orig_x_, &win_drag_orig_y_);
                     return true;
                 }
-                if (e.type == SDL_MOUSEMOTION && (win_drag_pending_ || win_dragging_)) {
+                if (e.type == SDL_MOUSEMOTION && (windowing_.drag_pending || windowing_.dragging)) {
                     int gx = 0, gy = 0;
                     SDL_GetGlobalMouseState(&gx, &gy);
                     int dx = gx - win_drag_start_gx_;
                     int dy = gy - win_drag_start_gy_;
-                    if (!win_dragging_ && (std::abs(dx) > 4 || std::abs(dy) > 4)) {
-                        win_dragging_ = true;
+                    if (!windowing_.dragging && (std::abs(dx) > 4 || std::abs(dy) > 4)) {
+                        windowing_.dragging = true;
                         topbar_last_click_ms_ = 0; // Drag cancels pending double-click
                         SDL_CaptureMouse(SDL_TRUE);
                     }
-                    if (win_dragging_) {
+                    if (windowing_.dragging) {
                         SDL_SetWindowPosition(window_, win_drag_orig_x_ + dx, win_drag_orig_y_ + dy);
                         return true;
                     }
                 }
                 if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
-                    (win_drag_pending_ || win_dragging_)) {
-                    if (win_dragging_) SDL_CaptureMouse(SDL_FALSE);
-                    win_drag_pending_ = false;
-                    win_dragging_ = false;
+                    (windowing_.drag_pending || windowing_.dragging)) {
+                    if (windowing_.dragging) SDL_CaptureMouse(SDL_FALSE);
+                    windowing_.drag_pending = false;
+                    windowing_.dragging = false;
                     return true;
                 }
             }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/NavigationState.hpp"
+#include "app/WindowingState.hpp"
 
 #include "core/AsyncJob.hpp"
 #include "core/PeriodicGate.hpp"
@@ -218,8 +219,8 @@ private:
     }
     bool is_topbar_shown() const noexcept {
         if (slideshow_chrome_hidden_) return false;
-        if (!is_fullscreen_) return true;
-        return fs_topbar_visible_ || is_topbar_pinned_in_fullscreen();
+        if (!windowing_.fullscreen) return true;
+        return windowing_.fs_topbar_visible || is_topbar_pinned_in_fullscreen();
     }
 
     // The view the current state owns (Gallery and Import share the gallery grid).
@@ -270,16 +271,11 @@ private:
     SDL_Cursor* cursor_hand_ = nullptr;
     bool using_hand_cursor_ = false;
     bool cursor_visible_ = true;
-    bool is_fullscreen_ = false;
-    bool is_maximized_ = false;
-    bool has_vsync_ = false;
+    WindowingState windowing_; // frameless/fullscreen cluster (TopBarState / NavigationState pattern)
     bool frame_stats_ = false;
     FrameStatsHud frame_stats_hud_{1.0 / 60.0};
     RunTiming timing_;
     std::string last_strip_subtitle_;
-    bool use_manual_drag_ = false; // X11: handle TopBar drag + double-click maximize in-app
-    bool win_drag_pending_ = false;
-    bool win_dragging_ = false;
     int win_drag_start_gx_ = 0;
     int win_drag_start_gy_ = 0;
     int win_drag_orig_x_ = 0;
@@ -293,7 +289,6 @@ private:
     int normal_win_h_ = 820;
     double slideshow_idle_sec_ = 0.0;
     bool slideshow_chrome_hidden_ = false;
-    bool fs_topbar_visible_ = false;
     PeriodicGate fs_topbar_reveal_;
     bool settings_dirty_ = false;
     PeriodicGate settings_save_;
