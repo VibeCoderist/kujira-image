@@ -48,6 +48,7 @@ void test_keyboard_dispatch();
 void test_fluke_mask();
 void test_cursor_policy();
 void test_menu_layout();
+void test_pointer_drag();
 
 namespace {
 
@@ -85,6 +86,7 @@ const TestGroup k_groups[] = {
     {"test_fluke_mask", test_fluke_mask},
     {"test_cursor_policy", test_cursor_policy},
     {"test_menu_layout", test_menu_layout},
+    {"test_pointer_drag", test_pointer_drag},
 };
 
 } // namespace

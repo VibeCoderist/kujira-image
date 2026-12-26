@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/PointerState.hpp"
 #include "ui/Widget.hpp"
 
 #include <functional>
@@ -23,9 +24,9 @@ public:
     void set_on_change(ChangeCallback cb) { on_change_ = std::move(cb); }
     void set_show_value(bool show) noexcept { show_value_ = show; }
 
-    bool dragging() const noexcept { return dragging_; }
+    bool dragging() const noexcept { return pointer_.dragging; }
     bool wants_hand_cursor() const noexcept override {
-        return visible_ && enabled_ && (hovered_ || dragging_);
+        return visible_ && enabled_ && (pointer_.hovering || pointer_.dragging);
     }
 
     bool handle_event(const SDL_Event& e) override;
@@ -40,7 +41,7 @@ private:
     float value_ = 50.0f;
     std::string label_;
     bool show_value_ = false;
-    bool dragging_ = false;
+    ui::PointerState pointer_;
     int cached_track_x_ = 0;
     int cached_track_w_ = 1;
     ChangeCallback on_change_;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/PointerState.hpp"
 #include "ui/Widget.hpp"
 
 #include <functional>
@@ -17,12 +18,12 @@ public:
     void set_metrics(double scroll_pos, double viewport_span, double content_span) noexcept;
     void set_on_scroll(ScrollCallback cb) { on_scroll_ = std::move(cb); }
 
-    bool dragging() const noexcept { return dragging_; }
+    bool dragging() const noexcept { return pointer_.dragging; }
     bool is_scrollable() const noexcept { return content_h_ > viewport_h_ + 1.0; }
     Rect thumb_rect() const noexcept;
 
     bool wants_hand_cursor() const noexcept override {
-        return visible_ && is_scrollable() && (hovered_ || dragging_);
+        return visible_ && is_scrollable() && (pointer_.hovering || pointer_.dragging);
     }
 
     bool handle_event(const SDL_Event& e) override;
@@ -35,8 +36,7 @@ private:
     double scroll_y_ = 0.0;
     double viewport_h_ = 1.0;
     double content_h_ = 1.0;
-    bool dragging_ = false;
-    int drag_grab_offset_ = 0;
+    ui::PointerState pointer_;
     ScrollCallback on_scroll_;
 };
 

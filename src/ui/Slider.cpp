@@ -53,14 +53,13 @@ void Slider::update_from_x(int mx) {
 
 bool Slider::handle_event(const SDL_Event& e) {
     if (!visible_ || !enabled_) {
-        hovered_ = false;
-        dragging_ = false;
+        pointer_.reset();
         return false;
     }
 
     if (e.type == SDL_MOUSEMOTION) {
-        hovered_ = bounds_.contains(e.motion.x, e.motion.y);
-        if (dragging_) {
+        pointer_.track_hover(bounds_, e.motion.x, e.motion.y);
+        if (pointer_.dragging) {
             update_from_x(e.motion.x);
             return true;
         }
@@ -69,17 +68,15 @@ bool Slider::handle_event(const SDL_Event& e) {
 
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         if (bounds_.contains(e.button.x, e.button.y)) {
-            dragging_ = true;
-            pressed_ = true;
+            pointer_.begin_drag(0);
             update_from_x(e.button.x);
             return true;
         }
     }
 
     if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
-        if (dragging_) {
-            dragging_ = false;
-            pressed_ = false;
+        if (pointer_.dragging) {
+            pointer_.end_drag();
             return true;
         }
     }
@@ -125,12 +122,12 @@ void Slider::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     }
 
     // Thumb knob
-    int rad = (hovered_ || dragging_) ? 8 : 6;
-    if (hovered_ || dragging_) {
+    int rad = (pointer_.hovering || pointer_.dragging) ? 8 : 6;
+    if (pointer_.hovering || pointer_.dragging) {
         ui_draw::fill_circle(r, knob_x, knob_y, rad + 3, theme.accent.with_alpha(65));
     }
     ui_draw::fill_circle(r, knob_x, knob_y, rad,
-                         dragging_ ? theme.accent_hover : theme.accent);
+                         pointer_.dragging ? theme.accent_hover : theme.accent);
     ui_draw::fill_circle(r, knob_x, knob_y, std::max(2, rad - 3), theme.topbar_bg);
 
     if (show_value_) {

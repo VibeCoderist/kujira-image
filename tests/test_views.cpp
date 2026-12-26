@@ -23,6 +23,9 @@
 #include "ui/CursorPolicy.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/MenuModel.hpp"
+#include "ui/PointerState.hpp"
+#include "ui/ScrollBar.hpp"
+#include "ui/Slider.hpp"
 #include "ui/Theme.hpp"
 #include "ui/TopBar.hpp"
 #include "ui/VectorIcons.hpp"
@@ -825,5 +828,79 @@ void test_menu_layout() {
     CHECK(panel2.y < 790 && panel2.y >= 8);
     CHECK(panel2.x + panel2.w <= vp.x + vp.w - 8);
     CHECK(panel2.y + panel2.h <= vp.y + vp.h - 8);
+}
+
+void test_pointer_drag() {
+    // Direct state-machine checks.
+    ui::PointerState ps;
+    const Rect bounds{10, 10, 100, 40};
+    ps.track_hover(bounds, 50, 30);
+    CHECK(ps.hovering);
+    ps.track_hover(bounds, 500, 300);
+    CHECK(!ps.hovering);
+    ps.begin_drag(7);
+    CHECK(ps.dragging && ps.grab_offset == 7);
+    ps.end_drag();
+    CHECK(!ps.dragging);
+    ps.reset();
+    CHECK(!ps.hovering && !ps.dragging);
+
+    // ScrollBar: track click jumps, drag keeps moving, release clears.
+    ScrollBar sb;
+    sb.set_bounds(Rect{0, 0, 12, 400});
+    sb.set_metrics(0.0, 400.0, 1200.0); // content > viewport → scrollable
+    double last = -1.0;
+    int calls = 0;
+    sb.set_on_scroll([&](double v) { last = v; ++calls; });
+    SDL_Event e{};
+    e.type = SDL_MOUSEBUTTONDOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = 6;
+    e.button.y = 380; // below the thumb → track click
+    CHECK(sb.handle_event(e));
+    CHECK(sb.dragging());
+    CHECK(calls == 1);
+    CHECK(last >= 0.0);
+    e.type = SDL_MOUSEMOTION;
+    e.motion.x = 6;
+    e.motion.y = 390;
+    CHECK(sb.handle_event(e));
+    CHECK(calls == 2);
+    e.type = SDL_MOUSEBUTTONUP;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = 6;
+    e.button.y = 390;
+    CHECK(sb.handle_event(e));
+    CHECK(!sb.dragging());
+
+    // Slider: press left of centre, drag right, release. Render first so the
+    // cached track geometry is real.
+    fixtures::RenderContext rc("drag_test", 200, 30);
+    fixtures::TestFonts tfm;
+    CHECK(rc.valid());
+    Slider sl(0.0f, 100.0f, 50.0f);
+    sl.set_bounds(Rect{0, 0, 200, 30});
+    sl.render(rc.renderer, fixtures::dark_palette(), tfm.fonts);
+    float seen = -1.0f;
+    int scalls = 0;
+    sl.set_on_change([&](float v) { seen = v; ++scalls; });
+    e.type = SDL_MOUSEBUTTONDOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = 40;
+    e.button.y = 15;
+    CHECK(sl.handle_event(e));
+    CHECK(sl.dragging());
+    CHECK(scalls == 1);
+    CHECK(seen < 50.0f); // pressed left of the middle
+    e.type = SDL_MOUSEMOTION;
+    e.motion.x = 160;
+    CHECK(sl.handle_event(e));
+    CHECK(sl.value() > 50.0f); // dragged right of the middle
+    e.type = SDL_MOUSEBUTTONUP;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = 160;
+    e.button.y = 15;
+    CHECK(sl.handle_event(e));
+    CHECK(!sl.dragging());
 }
 

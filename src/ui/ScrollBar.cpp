@@ -66,16 +66,15 @@ double ScrollBar::scroll_from_thumb_start(int thumb_start) const noexcept {
 
 bool ScrollBar::handle_event(const SDL_Event& e) {
     if (!visible_ || !is_scrollable()) {
-        hovered_ = false;
-        dragging_ = false;
+        pointer_.reset();
         return false;
     }
 
     if (e.type == SDL_MOUSEMOTION) {
-        hovered_ = bounds_.contains(e.motion.x, e.motion.y);
-        if (dragging_) {
+        pointer_.track_hover(bounds_, e.motion.x, e.motion.y);
+        if (pointer_.dragging) {
             int pos = horizontal_ ? e.motion.x : e.motion.y;
-            double next = scroll_from_thumb_start(pos - drag_grab_offset_);
+            double next = scroll_from_thumb_start(pos - pointer_.grab_offset);
             scroll_y_ = next;
             if (on_scroll_) on_scroll_(next);
             return true;
@@ -86,13 +85,12 @@ bool ScrollBar::handle_event(const SDL_Event& e) {
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         if (bounds_.contains(e.button.x, e.button.y)) {
             Rect tr = thumb_rect();
-            dragging_ = true;
             if (tr.contains(e.button.x, e.button.y)) {
-                drag_grab_offset_ = horizontal_ ? (e.button.x - tr.x) : (e.button.y - tr.y);
+                pointer_.begin_drag(horizontal_ ? (e.button.x - tr.x) : (e.button.y - tr.y));
             } else {
-                drag_grab_offset_ = horizontal_ ? (tr.w / 2) : (tr.h / 2);
+                pointer_.begin_drag(horizontal_ ? (tr.w / 2) : (tr.h / 2));
                 int pos = horizontal_ ? e.button.x : e.button.y;
-                double next = scroll_from_thumb_start(pos - drag_grab_offset_);
+                double next = scroll_from_thumb_start(pos - pointer_.grab_offset);
                 scroll_y_ = next;
                 if (on_scroll_) on_scroll_(next);
             }
@@ -101,8 +99,8 @@ bool ScrollBar::handle_event(const SDL_Event& e) {
     }
 
     if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
-        if (dragging_) {
-            dragging_ = false;
+        if (pointer_.dragging) {
+            pointer_.end_drag();
             return true;
         }
     }
@@ -115,7 +113,9 @@ void ScrollBar::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& 
 
     ui_draw::fill_rect(r, bounds_, theme.scrollbar_track);
     Rect tr = thumb_rect();
-    Color c = (hovered_ || dragging_) ? theme.scrollbar_thumb_hover : theme.scrollbar_thumb;
+    Color c = (pointer_.hovering || pointer_.dragging)
+                  ? theme.scrollbar_thumb_hover
+                  : theme.scrollbar_thumb;
     int radius = horizontal_ ? (tr.h / 2) : (tr.w / 2);
     ui_draw::fill_rounded_rect(r, tr, radius, c);
 }
