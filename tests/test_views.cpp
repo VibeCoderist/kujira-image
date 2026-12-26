@@ -758,7 +758,11 @@ void test_file_manager_mode_and_marquee_select() {
 // plus the state-gated strip key proving its guard does not misfire elsewhere.
 void test_keyboard_dispatch() {
     const fs::path cfg = fs::temp_directory_path() / "kujira_kb_cfg";
+#ifdef _WIN32
+    _putenv_s("XDG_CONFIG_HOME", cfg.string().c_str()); // sandbox any settings writes
+#else
     setenv("XDG_CONFIG_HOME", cfg.string().c_str(), 1); // sandbox any settings writes
+#endif
 
     App app;
     EventEffect fx;
