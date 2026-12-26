@@ -118,4 +118,34 @@ G5 and the rest parked.
 
 ## Execution
 
-_(appended as batches land)_
+| # | Commit | Content | Guard result |
+|---|---|---|---|
+| G3 | `c603899` | `ui/CursorPolicy.hpp` — `cursor_for` first-hit priority; App's sequential chain becomes one call; `test_cursor_policy` (25 groups) | 19/19 identical; 0 warnings; 25/25; smoke 124 |
+| G1+G4 | `a369ff7` | `ui/MenuModel.{hpp,cpp}` — `MenuItemRow` + `layout_menu` + `menu_hit_index` + `draw_menu`; GalleryView & LightboxView migrated (row structs, geometry blocks, hover/click loops, render bodies); **G4 folded in** (the clamp math is only consumed by the menu layout); `test_menu_layout` (26 groups) | 19/19 identical (render body moved verbatim); 0 warnings; 26/26; smoke 124 |
+| G2 | `b87ced0` | `ui/PointerState.hpp` — ScrollBar & Slider adopt one hover/drag/capture state machine; write-only `Slider::pressed_` dropped; `test_pointer_drag` drives both widgets + the struct (27 groups) | 19/19 identical; 0 warnings; 27/27; smoke 124 |
+| Docs | (this commit) | `ARCHITECTURE.md`: ui section bullets (MenuModel, CursorPolicy/PointerState), tree line, 27 test groups; this table | — |
+
+### Lessons
+
+- **Identical duplicates are the best migration candidates.** The two context menus were byte-identical
+  in render and geometry except `menu_w` (248 vs 268), so G1's first cut was pure verbatim movement —
+  provable pixel-for-pixel by the checksum tool. When two implementations match exactly, unify first
+  and parameterize later.
+- **Fold the helper into its only consumer.** G4's popover placement existed only to serve the menu
+  layout; a standalone `PopoverLayout` would have been a throwaway module. The shortlist sequencing
+  (G4 before G1) was wrong in practice — recording it so the next round trusts the merge.
+- **The build catches namespace placement.** `MenuItemRow` lives at `kujira::`, not `kujira::ui::`; the
+  `ui::MenuItemRow` spellings in three places failed loudly. Keep the model at the layer namespace the
+  views already use.
+- **Adoption passes surface dead state.** `Slider::pressed_` was written but never read — the shared
+  state machine made it visible and it was dropped.
+- **Still open (documented, not done):** TopBar's hamburger/submenus can adopt `MenuItemRow` through the
+  id-based action path (L6's declarative spec); `Button` keeps its own pointer machine and the `Widget`
+  base's `hovered_/pressed_` remain for it (L5's router question); keyboard navigation for menus (L7)
+  is now cheap to add on the shared model.
+
+### Guard coverage note
+
+All three menu surfaces are inside the 19-scene tool (topbar scene7 hamburger, gallery scene4 context
+menu, lightbox scene4 context menu), so G1's migration is pixel-provable; the drag machines are covered
+by `test_pointer_drag` rather than checksums (the scenes carry no pointer input).

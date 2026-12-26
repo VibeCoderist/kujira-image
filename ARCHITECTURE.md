@@ -11,7 +11,7 @@ Kujira Image is a native **C++20 / SDL2** desktop application built as a single 
 ```text
 main.cpp
   └─ App (src/app/) — SDL event loop, state machine, frameless windowing, async orchestration
-       ├─ TopBar & UI widgets (src/ui/) — single top bar, popovers, themes, vector icons, UTF-8 text
+       ├─ TopBar & UI widgets (src/ui/) — single top bar, popovers, shared menu model, cursor policy, themes, vector icons, UTF-8 text
        ├─ Views (src/views/)
        │    ├─ GalleryView      — grid/split-section layout, scrollbar scrubbing, batch select, import grid
        │    ├─ LightboxView     — single-photo viewer, zoom/pan, slideshow, EXIF info, live Edit Studio
@@ -82,6 +82,8 @@ main.cpp
 - **`FrameStatsHud.hpp/.cpp`**: Collapsible `--frame-stats` on-screen HUD — per-frame accumulators, a 0.25 s display snapshot, a 1 s stderr dump, and hover/minimize interaction. Zero cost when disabled.
 - **`VectorIcons.hpp/.cpp`**: Procedural vector icon renderer (brand whale fluke, swimming whale loader, navigation/editing icons, and frameless window Min/Max/Restore/Close glyphs). The supersampled fluke coverage is cached per canvas size (`fluke_coverage_mask`) — color-independent, so the per-frame logo and empty-screen draws only scale a precomputed mask.
 - **`Widget`, `Button`, `Slider`, `ScrollBar`**: Lightweight retained-bounds widgets; `ScrollBar` supports both vertical and horizontal orientations.
+- **`MenuModel.hpp/.cpp`**: The shared floating context menu — one `MenuItemRow` model, `ui::layout_menu` (flip + clamp + row rects), `ui::menu_hit_index` and `ui::draw_menu`; GalleryView and LightboxView both consume it instead of carrying their own row structs and render blocks.
+- **`CursorPolicy.hpp` / `PointerState.hpp`**: `ui::cursor_for` resolves the hand cursor by priority (first hit wins, called from App); `PointerState` owns the hover/drag/capture transitions of the drag-capable widgets (ScrollBar, Slider) — position mapping stays widget-owned.
 - **`AutoScrollState.hpp`**: Shared drag-to-scroll state (press origin + live pointer position) used by `GalleryView` and `StripReaderView`.
 - **`MouseState.hpp`**: `mouse_state()` unpacks `SDL_GetMouseState` once (x, y, button mask) — shared by the app loop and every view that zooms or reveal-tests under the cursor.
 - **`TopBarState.hpp`**: One value object describing everything TopBar renders; `TopBar::apply(const TopBarState&)` pushes it in a single call instead of chaining ~30 setters per sync.
@@ -114,7 +116,7 @@ main.cpp
 
 ## 4. Tests & Packaging
 
-- **`tests/`**: Self-contained unit test suite (24 test groups) — driver `test_main.cpp`, group files `test_index.cpp` / `test_media.cpp` / `test_views.cpp`, shared plumbing `test_support.hpp` (CHECK macro, helpers), and `test_fixtures.cpp` generating synthetic JPEGs (with EXIF), WebP folders, and `.cbz` archives in the OS temp directory so `ctest` passes on any clean checkout (Linux native and Windows PE64 under `wine64`); CI additionally runs the same suite under ASan/UBSan (Debug build, halt-on-error).
+- **`tests/`**: Self-contained unit test suite (27 test groups) — driver `test_main.cpp`, group files `test_index.cpp` / `test_media.cpp` / `test_views.cpp`, shared plumbing `test_support.hpp` (CHECK macro, helpers), and `test_fixtures.cpp` generating synthetic JPEGs (with EXIF), WebP folders, and `.cbz` archives in the OS temp directory so `ctest` passes on any clean checkout (Linux native and Windows PE64 under `wine64`); CI additionally runs the same suite under ASan/UBSan (Debug build, halt-on-error).
 - **`tools/render_checksum.cpp`**: Pixel-checksum harness for render refactors — 19 deterministic scenes across gallery (5, incl. a right-click context menu), TopBar (8) and Lightbox (6), selectable with `--view`. Run from the repo root under `SDL_VIDEODRIVER=dummy` and diff the printed hashes before/after a render carve (restore the old source, rebuild, compare). Hashes are machine- and font-dependent, so they are comparisons, not goldens; the rebuild reproduces the J3/J4/H1-era baselines exactly.
 - **`packaging/`**:
   - `fetch-win64-deps.sh`: Downloads, SHA-256 verifies, strips, and prepares the official `libsdl-org` MinGW-w64 libraries and DLLs into `third_party/win64-deps/prefix/`.
