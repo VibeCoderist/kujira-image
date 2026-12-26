@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(kujira VERSION 0.3.9 LANGUAGES C CXX)
+project(kujira VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -232,28 +232,30 @@ endif()
 # --- Render-checksum harness (round-5, shortlist #5) ---
 # Run from the repo root under SDL_VIDEODRIVER=dummy; diff the printed hashes
 # before/after a render carve. Not part of the app or the test suite.
-add_executable(render_checksum
-    tools/render_checksum.cpp
-    tests/test_fixtures.cpp
-)
-target_include_directories(render_checksum PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(render_checksum PRIVATE kujira_core)
-if(WIN32 AND TARGET SDL2::SDL2main)
-    target_link_libraries(render_checksum PRIVATE SDL2::SDL2main)
-endif()
-if(MINGW)
-    target_link_options(render_checksum PRIVATE -static-libgcc -static-libstdc++)
-    target_link_libraries(render_checksum PRIVATE -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic)
-endif()
-if(WIN32 AND CMAKE_CROSSCOMPILING)
-    target_compile_definitions(render_checksum PRIVATE KUJIRA_SOURCE_DIR="Z:${CMAKE_SOURCE_DIR}")
-else()
-    target_compile_definitions(render_checksum PRIVATE KUJIRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-endif()
-if(MSVC)
-    target_compile_options(render_checksum PRIVATE /W4 /permissive-)
-else()
-    target_compile_options(render_checksum PRIVATE -Wall -Wextra -Wpedantic -Wno-unused-parameter)
+if(KUJIRA_BUILD_TESTS)
+    add_executable(render_checksum
+        tools/render_checksum.cpp
+        tests/test_fixtures.cpp
+    )
+    target_include_directories(render_checksum PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(render_checksum PRIVATE kujira_core)
+    if(WIN32 AND TARGET SDL2::SDL2main)
+        target_link_libraries(render_checksum PRIVATE SDL2::SDL2main)
+    endif()
+    if(MINGW)
+        target_link_options(render_checksum PRIVATE -static-libgcc -static-libstdc++)
+        target_link_libraries(render_checksum PRIVATE -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic)
+    endif()
+    if(WIN32 AND CMAKE_CROSSCOMPILING)
+        target_compile_definitions(render_checksum PRIVATE KUJIRA_SOURCE_DIR="Z:${CMAKE_SOURCE_DIR}")
+    else()
+        target_compile_definitions(render_checksum PRIVATE KUJIRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    endif()
+    if(MSVC)
+        target_compile_options(render_checksum PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(render_checksum PRIVATE -Wall -Wextra -Wpedantic -Wno-unused-parameter)
+    endif()
 endif()
 
 # Copy pluggable language files next to the built executable
