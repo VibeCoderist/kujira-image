@@ -155,10 +155,12 @@ void LightboxView::render_image_pass(SDL_Renderer* r, const Rect& viewport, cons
             }
         }
     } else {
-        const std::string loading = tr("lightbox.loading");
+        const std::string status = load_failed_
+                                       ? tr("lightbox.load_failed", "Could not open image (check permissions)")
+                                       : tr("lightbox.loading");
         int lw = 0, lh = 0;
-        fonts.measure(loading, 15, lw, lh);
-        fonts.draw_text(r, loading, viewport.x + (viewport.w - lw) / 2,
+        fonts.measure(status, 15, lw, lh);
+        fonts.draw_text(r, status, viewport.x + (viewport.w - lw) / 2,
                         viewport.y + (viewport.h - lh) / 2, 15, theme.text_muted);
     }
 }

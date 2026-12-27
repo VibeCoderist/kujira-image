@@ -279,6 +279,10 @@ void App::ensure_gallery_select_mode() {
 
 void App::handle_gallery_context_action(size_t index, const GalleryItem& item, GalleryContextAction act) {
     const bool is_archive_member = (!item.previews.empty() && item.previews[0].is_archive_member());
+    const auto& sel_flags = gallery_.selected_flags();
+    const bool batch_target =
+        gallery_select_mode_ && index < sel_flags.size() && sel_flags[index] &&
+        gallery_.selected_count() > 1;
     switch (act) {
         case GalleryContextAction::Open:
             open_gallery_item(index, item);
@@ -291,7 +295,9 @@ void App::handle_gallery_context_action(size_t index, const GalleryItem& item, G
             }
             break;
         case GalleryContextAction::ToggleFavorite:
-            if (is_media_kind(item.kind) && !is_archive_member) {
+            if (batch_target) {
+                batch_favorite_selected();
+            } else if (is_media_kind(item.kind) && !is_archive_member) {
                 bool now_fav = favorites_.toggle(item.path);
                 persist_favorites();
                 if (index < gallery_.mutable_items().size()) {
@@ -329,12 +335,16 @@ void App::handle_gallery_context_action(size_t index, const GalleryItem& item, G
             }
             break;
         case GalleryContextAction::CopyTo:
-            if (is_media_kind(item.kind) && !is_archive_member) {
+            if (batch_target) {
+                batch_copy_selected();
+            } else if (is_media_kind(item.kind) && !is_archive_member) {
                 copy_or_move_paths({item.path}, false);
             }
             break;
         case GalleryContextAction::MoveTo:
-            if (is_media_kind(item.kind) && !is_archive_member) {
+            if (batch_target) {
+                batch_move_selected();
+            } else if (is_media_kind(item.kind) && !is_archive_member) {
                 copy_or_move_paths({item.path}, true);
             }
             break;
@@ -342,7 +352,9 @@ void App::handle_gallery_context_action(size_t index, const GalleryItem& item, G
             platform::reveal_in_file_manager(item.path);
             break;
         case GalleryContextAction::TrashItem:
-            if (is_media_kind(item.kind) && !is_archive_member) {
+            if (batch_target) {
+                batch_trash_selected();
+            } else if (is_media_kind(item.kind) && !is_archive_member) {
                 std::string fname = path_filename_utf8(item.path);
                 if (platform::move_to_trash(item.path)) {
                     favorites_.remove(item.path);
@@ -1125,11 +1137,25 @@ void App::open_dropped_path(const fs::path& raw_path) {
             if (view_state_ == ViewState::StripReader) strip_reader_.close();
             auto imgs = LibraryIndex::list_directory_images(p.parent_path());
             size_t idx = 0;
+            bool found = false;
             for (size_t i = 0; i < imgs.size(); ++i) {
-                if (imgs[i].file_path == p) {
+                std::error_code iec;
+                fs::path ci = fs::weakly_canonical(imgs[i].file_path, iec);
+                if (iec) ci = imgs[i].file_path;
+                if (imgs[i].file_path == p || ci == p) {
                     idx = i;
+                    found = true;
                     break;
                 }
+            }
+            if (!found) {
+                std::error_code fec;
+                MediaKey mk;
+                mk.file_path = p;
+                mk.mtime = platform::file_mtime_seconds(p);
+                mk.file_size = fs::file_size(p, fec);
+                imgs.insert(imgs.begin(), std::move(mk));
+                idx = 0;
             }
             if (!imgs.empty()) {
                 saved_gallery_scroll_ = gallery_.scroll_y();

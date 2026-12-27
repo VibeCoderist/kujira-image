@@ -142,6 +142,14 @@ bool TopBar::handle_root_dropdown(const SDL_Event& e) {
             }
             if (dropdown_rect_.contains(e.motion.x, e.motion.y)) return true;
         } else if (e.type == SDL_MOUSEBUTTONDOWN) {
+            if (e.button.button == SDL_BUTTON_MIDDLE) {
+                const bool inside =
+                    dropdown_rect_.contains(e.button.x, e.button.y) ||
+                    (root_ctx_.open && root_ctx_rect_.contains(e.button.x, e.button.y));
+                if (root_ctx_.open) commit_root_ctx_depth_edit();
+                close_dropdown();
+                return inside;
+            }
             if (root_ctx_.open) {
                 if (e.button.button == SDL_BUTTON_LEFT) {
                     if (root_ctx_minus_rect_.contains(e.button.x, e.button.y)) {
@@ -424,9 +432,15 @@ bool TopBar::handle_hamburger_menu(const SDL_Event& e) {
                 return true;
             }
         } else if (e.type == SDL_MOUSEBUTTONDOWN) {
-            if (!menu_rect_.contains(e.button.x, e.button.y) &&
-                !(lang_submenu_.open && lang_submenu_rect_.contains(e.button.x, e.button.y)) &&
-                !(reader_submenu_.open && reader_submenu_rect_.contains(e.button.x, e.button.y))) {
+            const bool inside =
+                menu_rect_.contains(e.button.x, e.button.y) ||
+                (lang_submenu_.open && lang_submenu_rect_.contains(e.button.x, e.button.y)) ||
+                (reader_submenu_.open && reader_submenu_rect_.contains(e.button.x, e.button.y));
+            if (e.button.button == SDL_BUTTON_MIDDLE) {
+                close_dropdown();
+                return inside;
+            }
+            if (!inside) {
                 close_dropdown();
             }
             return true;
@@ -473,7 +487,12 @@ bool TopBar::handle_import_opts(const SDL_Event& e) {
                 return true;
             }
         } else if (e.type == SDL_MOUSEBUTTONDOWN) {
-            if (!import_opts_rect_.contains(e.button.x, e.button.y)) {
+            const bool inside = import_opts_rect_.contains(e.button.x, e.button.y);
+            if (e.button.button == SDL_BUTTON_MIDDLE) {
+                close_dropdown();
+                return inside;
+            }
+            if (!inside) {
                 close_dropdown();
             }
             return true;
@@ -505,7 +524,12 @@ bool TopBar::handle_edit_more_popover(const SDL_Event& e) {
             }
         }
         if (e.type == SDL_MOUSEBUTTONDOWN) {
-            if (edit_more_rect_.contains(e.button.x, e.button.y)) return true;
+            const bool inside = edit_more_rect_.contains(e.button.x, e.button.y);
+            if (e.button.button == SDL_BUTTON_MIDDLE) {
+                close_dropdown();
+                return inside;
+            }
+            if (inside) return true;
             if (!btn_edit_more_.bounds().contains(e.button.x, e.button.y)) {
                 close_dropdown();
                 return true;

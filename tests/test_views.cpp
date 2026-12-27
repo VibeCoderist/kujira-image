@@ -1050,5 +1050,328 @@ void test_menu_keyboard() {
         esc.key.keysym.sym = SDLK_ESCAPE;
         CHECK(lb.handle_context_menu_key(esc));
         CHECK(!lb.has_context_menu());
+
+        // Regression: rows with separator_before=true (Rename, CopyImage, TrashItem/TrashImage)
+        // must be reachable by both keyboard arrows and mouse click-release!
+        {
+            std::vector<GalleryItem> items;
+            GalleryItem it;
+            it.kind = ItemKind::Image;
+            it.name = "IMG_1.jpg";
+            it.path = fs::path("/virtual/gallery/IMG_1.jpg");
+            it.date_taken = 1717200000;
+            it.mtime = it.date_taken;
+            it.file_size = 100000;
+            items.push_back(std::move(it));
+
+            GalleryView gv;
+            gv.set_items(items, true);
+            GalleryContextAction last_act = GalleryContextAction::Open;
+            int fire_count = 0;
+            GalleryViewCallbacks gcb;
+            gcb.on_context_action = [&](size_t, const GalleryItem&, GalleryContextAction a) {
+                last_act = a;
+                ++fire_count;
+            };
+            gv.set_callbacks(std::move(gcb));
+            Rect gvp{0, 0, 1000, 800};
+            gv.update(0.05, gvp);
+
+            SDL_Event gright{};
+            gright.type = SDL_MOUSEBUTTONDOWN;
+            gright.button.button = SDL_BUTTON_RIGHT;
+            gright.button.x = 60;
+            gright.button.y = 60;
+            CHECK(gv.handle_event(gright, gvp));
+            CHECK(gv.has_context_menu());
+
+            // Up from initial hover (-1) wraps directly to the last row: TrashItem (separator_before=true)
+            SDL_Event gup{};
+            gup.type = SDL_KEYDOWN;
+            gup.key.keysym.sym = SDLK_UP;
+            CHECK(gv.handle_context_menu_key(gup));
+            SDL_Event genter{};
+            genter.type = SDL_KEYDOWN;
+            genter.key.keysym.sym = SDLK_RETURN;
+            CHECK(gv.handle_context_menu_key(genter));
+            CHECK(fire_count == 1);
+            CHECK(last_act == GalleryContextAction::TrashItem);
+            CHECK(!gv.has_context_menu());
+
+            // Click-release on last row (TrashItem): down alone does not activate; up activates cleanly.
+            // Menu at (60, 60) has 8 rows with 2 separators -> last row y is around 60 + 6 + 7*34 + 18 = 322..354
+            CHECK(gv.handle_event(gright, gvp));
+            CHECK(gv.has_context_menu());
+            SDL_Event ldown{};
+            ldown.type = SDL_MOUSEBUTTONDOWN;
+            ldown.button.button = SDL_BUTTON_LEFT;
+            ldown.button.x = 120;
+            ldown.button.y = 338;
+            CHECK(gv.handle_event(ldown, gvp));
+            CHECK(fire_count == 1);
+            CHECK(gv.has_context_menu());
+            SDL_Event lup = ldown;
+            lup.type = SDL_MOUSEBUTTONUP;
+            CHECK(gv.handle_event(lup, gvp));
+            CHECK(fire_count == 2);
+            CHECK(last_act == GalleryContextAction::TrashItem);
+            CHECK(!gv.has_context_menu());
+
+            // Multi-select context menu: selecting 3 items & right-clicking empty space opens
+            // batch menu (Favorite, CopyTo, MoveTo, TrashItem) targeting the active selection.
+            for (int k = 2; k <= 3; ++k) {
+                GalleryItem extra;
+                extra.kind = ItemKind::Image;
+                extra.name = "IMG_" + std::to_string(k) + ".jpg";
+                extra.path = fs::path("/virtual/gallery") / extra.name;
+                extra.date_taken = 1717200000 + k * 60;
+                extra.mtime = extra.date_taken;
+                extra.file_size = 100000;
+                items.push_back(std::move(extra));
+            }
+            gv.set_items(items, true);
+            gv.set_selection_mode(true, false);
+            gv.select_all();
+            CHECK(gv.selected_count() == 3);
+            gv.update(0.05, gvp);
+
+            SDL_Event rbg{};
+            rbg.type = SDL_MOUSEBUTTONDOWN;
+            rbg.button.button = SDL_BUTTON_RIGHT;
+            rbg.button.x = 900;
+            rbg.button.y = 700;
+            CHECK(gv.handle_event(rbg, gvp));
+            CHECK(gv.has_context_menu());
+            // Down once -> row 0 (ToggleFavorite), Down again -> row 1 (CopyTo), Enter fires CopyTo
+            SDL_Event gdown{};
+            gdown.type = SDL_KEYDOWN;
+            gdown.key.keysym.sym = SDLK_DOWN;
+            CHECK(gv.handle_context_menu_key(gdown));
+            CHECK(gv.handle_context_menu_key(gdown));
+            CHECK(gv.handle_context_menu_key(genter));
+            CHECK(fire_count == 3);
+            CHECK(last_act == GalleryContextAction::CopyTo);
+            CHECK(!gv.has_context_menu());
+        }
+
+        // Lightbox: TrashImage (last row, separator_before=true) must activate via keyboard & click
+        {
+            LightboxContextAction last_lb_act = LightboxContextAction::ToggleInfo;
+            int lb_fires = 0;
+            LightboxViewCallbacks lcb;
+            lcb.on_context_action = [&](LightboxContextAction a) {
+                last_lb_act = a;
+                ++lb_fires;
+            };
+            lb.set_callbacks(std::move(lcb));
+            CHECK(lb.handle_event(right, vp));
+            CHECK(lb.has_context_menu());
+            SDL_Event lup_k{};
+            lup_k.type = SDL_KEYDOWN;
+            lup_k.key.keysym.sym = SDLK_UP;
+            CHECK(lb.handle_context_menu_key(lup_k));
+            CHECK(lb.handle_context_menu_key(enter));
+            CHECK(lb_fires == 1);
+            CHECK(last_lb_act == LightboxContextAction::TrashImage);
+            CHECK(!lb.has_context_menu());
+        }
+    }
+}
+
+void test_ui_aa_and_middle_click_menus() {
+    // 1. Rounded rect zero corner spill & SDF alignment across all four corners
+    {
+        SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, 160, 120, 32, SDL_PIXELFORMAT_RGBA32);
+        CHECK(surf != nullptr);
+        SDL_Renderer* r = SDL_CreateSoftwareRenderer(surf);
+        CHECK(r != nullptr);
+
+        const Color bg{10, 20, 30, 255};
+        const Rect box{20, 20, 120, 80};
+        const int rad = 9;
+        ui_draw::fill_rect(r, Rect{0, 0, 160, 120}, bg);
+        ui_draw::fill_rounded_rect(r, box, rad, Color{250, 250, 250, 255});
+        ui_draw::draw_rounded_rect(r, box, rad, Color{60, 160, 220, 255});
+        SDL_RenderPresent(r);
+
+        auto pixel_at = [&](int x, int y) {
+            const uint8_t* p = static_cast<const uint8_t*>(surf->pixels) + y * surf->pitch + x * 4;
+            return Color{p[0], p[1], p[2], p[3]};
+        };
+
+        // Every pixel strictly outside the rounded corner SDF (sd >= +0.5) in ALL FOUR corners
+        // must remain exact untouched background color (zero pixel spill).
+        const float rf = static_cast<float>(rad);
+        int checked_outer = 0;
+        for (int dy = 0; dy < rad; ++dy) {
+            const float oy = rf - (static_cast<float>(dy) + 0.5f);
+            for (int dx = 0; dx < rad; ++dx) {
+                const float ox = rf - (static_cast<float>(dx) + 0.5f);
+                const float sd = std::hypot(ox, oy) - rf;
+                if (sd >= 0.5f) {
+                    const int coords[4][2] = {
+                        {box.x + dx, box.y + dy},
+                        {box.x + box.w - 1 - dx, box.y + dy},
+                        {box.x + dx, box.y + box.h - 1 - dy},
+                        {box.x + box.w - 1 - dx, box.y + box.h - 1 - dy},
+                    };
+                    for (const auto& pt : coords) {
+                        Color got = pixel_at(pt[0], pt[1]);
+                        CHECK(got.r == bg.r && got.g == bg.g && got.b == bg.b);
+                    }
+                    ++checked_outer;
+                }
+            }
+        }
+        CHECK(checked_outer >= 10);
+
+        // Regression check for the previously spilling pixel (dx=6, dy=0) in all 4 corners:
+        // draw red fill + green border and confirm green border covers the corner rim.
+        ui_draw::fill_rect(r, Rect{0, 0, 160, 120}, Color{0, 0, 0, 255});
+        ui_draw::fill_rounded_rect(r, box, rad, Color{255, 0, 0, 255});
+        ui_draw::draw_rounded_rect(r, box, rad, Color{0, 255, 0, 255});
+        SDL_RenderPresent(r);
+        const int rim_pts[4][2] = {
+            {box.x + 6, box.y},
+            {box.x + box.w - 1 - 6, box.y},
+            {box.x + 6, box.y + box.h - 1},
+            {box.x + box.w - 1 - 6, box.y + box.h - 1},
+        };
+        for (const auto& pt : rim_pts) {
+            Color got = pixel_at(pt[0], pt[1]);
+            CHECK(got.g > got.r);
+        }
+
+        // 2. Float-centered SDF circle anti-aliasing & 4-way symmetry
+        ui_draw::fill_rect(r, Rect{0, 0, 160, 120}, Color{0, 0, 0, 255});
+        ui_draw::fill_circle_f(r, 40.0f, 40.0f, 6.25f, Color{255, 255, 255, 255});
+        SDL_RenderPresent(r);
+        int aa_pixels = 0;
+        int solid_pixels = 0;
+        for (int py = 30; py < 50; ++py) {
+            for (int px = 30; px < 50; ++px) {
+                const uint8_t v = pixel_at(px, py).r;
+                if (v == 255) ++solid_pixels;
+                else if (v > 0) ++aa_pixels;
+                // Exact 4-way symmetry around (40.0, 40.0)
+                const int mx = 79 - px;
+                const int my = 79 - py;
+                CHECK(pixel_at(mx, py).r == v);
+                CHECK(pixel_at(px, my).r == v);
+                CHECK(pixel_at(mx, my).r == v);
+            }
+        }
+        CHECK(solid_pixels >= 80);
+        CHECK(aa_pixels >= 20);
+
+        SDL_DestroyRenderer(r);
+        SDL_FreeSurface(surf);
+    }
+
+    // 3. Middle-click closes any open menu (TopBar dropdown/hamburger, Gallery & Lightbox context)
+    {
+        auto mdown = [](Uint8 button, int x, int y) {
+            SDL_Event e{};
+            e.type = SDL_MOUSEBUTTONDOWN;
+            e.button.button = button;
+            e.button.x = x;
+            e.button.y = y;
+            return e;
+        };
+        auto mup = [](Uint8 button, int x, int y) {
+            SDL_Event e{};
+            e.type = SDL_MOUSEBUTTONUP;
+            e.button.button = button;
+            e.button.x = x;
+            e.button.y = y;
+            return e;
+        };
+
+        // TopBar root dropdown + hamburger menu
+        {
+            fixtures::TestFonts tf;
+            TopBar bar;
+            bar.set_callbacks({});
+            bar.set_mode(TopBarMode::GalleryRoot);
+            bar.set_roots({fs::path("/saved/one"), fs::path("/saved/two")}, {1, 1}, -1, 2, 0);
+            bar.layout(1280, tf.fonts);
+
+            // Open root dropdown, middle-click background -> closes & does not consume (allows autoscroll)
+            CHECK(bar.handle_event(mdown(SDL_BUTTON_LEFT, 80, 27)));
+            CHECK(bar.handle_event(mup(SDL_BUTTON_LEFT, 80, 27)));
+            CHECK(bar.dropdown_open());
+            CHECK(!bar.handle_event(mdown(SDL_BUTTON_MIDDLE, 900, 400)));
+            CHECK(!bar.dropdown_open());
+
+            // Open root dropdown, middle-click inside dropdown -> closes & consumes
+            CHECK(bar.handle_event(mdown(SDL_BUTTON_LEFT, 80, 27)));
+            CHECK(bar.handle_event(mup(SDL_BUTTON_LEFT, 80, 27)));
+            CHECK(bar.dropdown_open());
+            CHECK(bar.handle_event(mdown(SDL_BUTTON_MIDDLE, 100, 100)));
+            CHECK(!bar.dropdown_open());
+        }
+
+        // GalleryView right-click context menu
+        {
+            std::vector<GalleryItem> items;
+            for (int i = 0; i < 6; ++i) {
+                GalleryItem it;
+                it.kind = ItemKind::Image;
+                it.name = "IMG_" + std::to_string(i + 1) + ".jpg";
+                it.path = fs::path("/virtual/gallery") / it.name;
+                it.date_taken = 1717200000 + i * 3600;
+                it.mtime = it.date_taken;
+                it.file_size = 100000 + i;
+                items.push_back(std::move(it));
+            }
+            GalleryView gv;
+            gv.set_items(items, true);
+            Rect vp{0, 0, 1000, 800};
+            gv.update(0.05, vp);
+
+            // Right-click tile -> context menu opens
+            CHECK(gv.handle_event(mdown(SDL_BUTTON_RIGHT, 60, 60), vp));
+            CHECK(gv.has_context_menu());
+            // Middle-click background -> closes context menu AND starts autoscroll immediately
+            CHECK(gv.handle_event(mdown(SDL_BUTTON_MIDDLE, 800, 600), vp));
+            CHECK(!gv.has_context_menu());
+            CHECK(gv.is_autoscrolling());
+            gv.cancel_autoscroll();
+
+            // Middle-click inside context menu -> closes context menu WITHOUT starting autoscroll
+            CHECK(gv.handle_event(mdown(SDL_BUTTON_RIGHT, 60, 60), vp));
+            CHECK(gv.has_context_menu());
+            CHECK(gv.handle_event(mdown(SDL_BUTTON_MIDDLE, 90, 90), vp));
+            CHECK(!gv.has_context_menu());
+            CHECK(!gv.is_autoscrolling());
+
+            // File-manager mode: clicking top-left of a thumbnail must NOT toggle favorite
+            int fav_toggles = 0;
+            int activations = 0;
+            GalleryViewCallbacks fm_cb;
+            fm_cb.on_toggle_favorite = [&](size_t, const GalleryItem&) { ++fav_toggles; };
+            fm_cb.on_activate = [&](size_t, const GalleryItem&) { ++activations; };
+            gv.set_callbacks(std::move(fm_cb));
+            gv.set_file_manager_mode(true);
+            gv.set_selection_mode(false);
+            gv.update(0.05, vp);
+            CHECK(gv.handle_event(mdown(SDL_BUTTON_LEFT, 26, 26), vp));
+            CHECK(gv.handle_event(mup(SDL_BUTTON_LEFT, 26, 26), vp));
+            CHECK(fav_toggles == 0);
+            CHECK(activations == 1);
+        }
+
+        // LightboxView right-click context menu
+        {
+            std::vector<MediaKey> imgs = LibraryIndex::list_directory_images(fixtures::library().root);
+            CHECK(!imgs.empty());
+            LightboxView lb;
+            lb.open(imgs, 0);
+            Rect vp{0, 0, 1000, 800};
+            CHECK(lb.handle_event(mdown(SDL_BUTTON_RIGHT, 500, 400), vp));
+            CHECK(lb.has_context_menu());
+            CHECK(lb.handle_event(mdown(SDL_BUTTON_MIDDLE, 200, 200), vp));
+            CHECK(!lb.has_context_menu());
+        }
     }
 }

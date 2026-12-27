@@ -21,10 +21,10 @@ namespace kujira::platform {
 
 namespace fs = std::filesystem;
 
-namespace {
-
 inline std::atomic<bool> g_device_debug{false};
 inline std::atomic<bool> g_video_debug{false};
+
+namespace {
 
 inline fs::path home_dir() {
     if (const char* h = std::getenv("HOME"); h && *h) {

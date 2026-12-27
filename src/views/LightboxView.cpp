@@ -248,6 +248,7 @@ void LightboxView::start_async_load(bool keep_crossfade) {
     destroy_textures(keep_crossfade);
     full_surface_.reset();
     preview_base_.reset();
+    load_failed_ = false;
 
     if (active_load_) {
         active_load_->cancel.store(true, std::memory_order_release);
@@ -663,6 +664,10 @@ bool LightboxView::update(double dt_seconds, SDL_Renderer* r) {
 
     if (exif_arrived) {
         current_exif_ = std::move(arrived_exif);
+        if (!arrived) {
+            load_failed_ = true;
+            changed = true;
+        }
     }
 
     if (arrived) {

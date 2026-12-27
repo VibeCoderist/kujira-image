@@ -107,12 +107,12 @@ public:
     void close_context_menu() noexcept {
         ctx_open_ = false;
         ctx_hover_ = -1;
+        ctx_pressed_ = -1;
         ctx_item_index_ = -1;
     }
 
-    // Keyboard navigation of the open context menu: Down/Up walk the hover
-    // (skipping separators), Return activates, Escape closes. Returns true when
-    // the key was consumed. context_menu_hover() exposes the hover index.
+    // Keyboard navigation of the open context menu: Down/Up walk every row,
+    // Return activates, Escape closes. Returns true when the key was consumed.
     bool handle_context_menu_key(const SDL_Event& e);
     int context_menu_hover() const noexcept { return ctx_hover_; }
 
@@ -288,6 +288,7 @@ private:
     bool ctx_open_ = false;
     int ctx_item_index_ = -1;
     int ctx_hover_ = -1;
+    int ctx_pressed_ = -1;
     Rect ctx_rect_{};
     std::vector<MenuItemRow> ctx_rows_;
     ScrollBar scrollbar_;

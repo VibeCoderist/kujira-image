@@ -202,7 +202,7 @@ int GalleryView::hit_test_item(int mx, int my, const Rect& viewport, bool* hit_h
         if (local_idx >= sec.count) return -1;
         size_t idx = sec.start_index + local_idx;
 
-        if (hit_heart && !selection_mode_ && is_media_kind(items_[idx].kind) &&
+        if (hit_heart && !selection_mode_ && !file_manager_mode_ && is_media_kind(items_[idx].kind) &&
             !( !items_[idx].previews.empty() && items_[idx].previews[0].is_archive_member() )) {
             Rect card = item_card_rect(idx, gl, viewport);
             if (heart_rect_for_card(card).contains(mx, my)) {

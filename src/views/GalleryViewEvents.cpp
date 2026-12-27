@@ -27,6 +27,11 @@ void GalleryView::open_context_menu(size_t item_idx, int mx, int my, const Rect&
         (!item.previews.empty() && item.previews[0].is_archive_member());
     const bool is_media = is_media_kind(item.kind);
     const bool is_container = (item.kind == ItemKind::Directory || item.kind == ItemKind::Archive);
+    const int sel_n = selection_mode_ ? selected_count() : 0;
+    const bool multi_selected =
+        (sel_n > 1 && item_idx < selected_.size() && selected_[item_idx]);
+    const std::string count_suffix =
+        multi_selected ? (" (" + std::to_string(sel_n) + ")") : std::string{};
 
     ctx_rows_.clear();
     auto add = [&](GalleryContextAction act, std::string label, IconKind icon,
@@ -40,41 +45,51 @@ void GalleryView::open_context_menu(size_t item_idx, int mx, int my, const Rect&
         ctx_rows_.push_back(std::move(row));
     };
 
-    add(GalleryContextAction::Open,
-        item.kind == ItemKind::Video ? tr("ctx.play_video", "Play Video")
-                                     : tr("ctx.open", "Open"),
-        item.kind == ItemKind::Video ? IconKind::Play : IconKind::Folder);
+    if (!multi_selected) {
+        add(GalleryContextAction::Open,
+            item.kind == ItemKind::Video ? tr("ctx.play_video", "Play Video")
+                                         : tr("ctx.open", "Open"),
+            item.kind == ItemKind::Video ? IconKind::Play : IconKind::Folder);
 
-    if (is_container) {
-        add(GalleryContextAction::ReadAsComic, tr("ctx.read_comic", "Read as Comic"),
-            IconKind::StripMode);
+        if (is_container) {
+            add(GalleryContextAction::ReadAsComic, tr("ctx.read_comic", "Read as Comic"),
+                IconKind::StripMode);
+        }
     }
-    if (is_media && !is_archive_member) {
-        add(GalleryContextAction::ToggleFavorite, tr("btn.favorite"),
-            item.favorite ? IconKind::HeartFilled : IconKind::Heart);
+    if ((is_media && !is_archive_member) || multi_selected) {
+        add(GalleryContextAction::ToggleFavorite, tr("btn.favorite") + count_suffix,
+            (!multi_selected && item.favorite) ? IconKind::HeartFilled : IconKind::Heart);
         if (!selection_mode_) {
             add(GalleryContextAction::SelectItem, tr("ctx.select", "Select"), IconKind::Save);
         }
     }
 
     if (!is_archive_member) {
-        add(GalleryContextAction::Rename, tr("ctx.rename", "Rename (F2)"), IconKind::Edit, false, true);
-        if (is_media) {
-            add(GalleryContextAction::CopyTo, tr("btn.copy_to"), IconKind::Folder);
-            add(GalleryContextAction::MoveTo, tr("btn.move_to", "Move to..."), IconKind::Folder);
+        if (!multi_selected) {
+            add(GalleryContextAction::Rename, tr("ctx.rename", "Rename (F2)"), IconKind::Edit, false, true);
+        }
+        if (is_media || multi_selected) {
+            add(GalleryContextAction::CopyTo, tr("btn.copy_to") + count_suffix, IconKind::Folder,
+                false, multi_selected);
+            add(GalleryContextAction::MoveTo, tr("btn.move_to", "Move to...") + count_suffix,
+                IconKind::Folder);
         }
     }
-    add(GalleryContextAction::RevealInFolder, tr("menu.open_folder"), IconKind::Folder, false,
-        is_archive_member);
+    if (!multi_selected) {
+        add(GalleryContextAction::RevealInFolder, tr("menu.open_folder"), IconKind::Folder, false,
+            is_archive_member);
+    }
 
-    if (is_media && !is_archive_member) {
-        add(GalleryContextAction::TrashItem, tr("menu.trash_image"), IconKind::Trash, true, true);
+    if ((is_media && !is_archive_member) || multi_selected) {
+        add(GalleryContextAction::TrashItem, tr("menu.trash_image") + count_suffix, IconKind::Trash,
+            true, true);
     }
 
     ctx_rect_ = ui::layout_menu(ctx_rows_, mx, my, 248, viewport);
     ctx_open_ = true;
     ctx_item_index_ = static_cast<int>(item_idx);
     ctx_hover_ = -1;
+    ctx_pressed_ = -1;
 }
 
 bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
@@ -95,7 +110,7 @@ bool GalleryView::handle_event(const SDL_Event& e, const Rect& viewport) {
 
 void GalleryView::activate_context_row(int hit) {
     const int n = static_cast<int>(ctx_rows_.size());
-    if (hit < 0 || hit >= n || ctx_rows_[static_cast<size_t>(hit)].separator_before) {
+    if (hit < 0 || hit >= n) {
         close_context_menu();
         return;
     }
@@ -116,15 +131,9 @@ bool GalleryView::handle_context_menu_key(const SDL_Event& e) {
     if (n == 0) return true;
     if (key == SDLK_DOWN || key == SDLK_UP) {
         if (key == SDLK_DOWN) {
-            int i = ctx_hover_ + 1;
-            if (ctx_hover_ < 0) i = 0;
-            while (i < n && ctx_rows_[static_cast<size_t>(i)].separator_before) ++i;
-            if (i < n) ctx_hover_ = i;
+            ctx_hover_ = (ctx_hover_ < 0) ? 0 : std::min(n - 1, ctx_hover_ + 1);
         } else {
-            int i = ctx_hover_ - 1;
-            if (ctx_hover_ < 0) i = n - 1;
-            while (i >= 0 && ctx_rows_[static_cast<size_t>(i)].separator_before) --i;
-            if (i >= 0) ctx_hover_ = i;
+            ctx_hover_ = (ctx_hover_ < 0) ? (n - 1) : std::max(0, ctx_hover_ - 1);
         }
         return true;
     }
@@ -148,10 +157,21 @@ bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& view
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
             const int hit = ui::menu_hit_index(ctx_rows_, e.button.x, e.button.y);
             if (hit >= 0) {
-                activate_context_row(hit);
+                ctx_pressed_ = hit;
                 return true;
             }
             close_context_menu();
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+            const int pressed = ctx_pressed_;
+            ctx_pressed_ = -1;
+            const int hit = ui::menu_hit_index(ctx_rows_, e.button.x, e.button.y);
+            if (pressed >= 0 && hit == pressed) {
+                activate_context_row(hit);
+            } else if (!ctx_rect_.contains(e.button.x, e.button.y)) {
+                close_context_menu();
+            }
             return true;
         }
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) {
@@ -163,6 +183,11 @@ bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& view
             }
             return true;
         }
+        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_MIDDLE) {
+            const bool inside = ctx_rect_.contains(e.button.x, e.button.y);
+            close_context_menu();
+            return inside;
+        }
         if (e.type == SDL_MOUSEWHEEL || e.type == SDL_FINGERDOWN) {
             close_context_menu();
         }
@@ -171,6 +196,14 @@ bool GalleryView::handle_context_menu_input(const SDL_Event& e, const Rect& view
     if (context_menu_enabled_ && e.type == SDL_MOUSEBUTTONDOWN &&
         e.button.button == SDL_BUTTON_RIGHT && viewport.contains(e.button.x, e.button.y)) {
         int idx = hit_test_item(e.button.x, e.button.y, viewport, nullptr);
+        if (idx < 0 && selection_mode_ && selected_count() > 0) {
+            for (size_t i = 0; i < items_.size() && i < selected_.size(); ++i) {
+                if (selected_[i]) {
+                    idx = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
         if (idx >= 0) {
             autoscroll_.active = false;
             cancel_marquee();
@@ -639,7 +672,7 @@ bool GalleryView::handle_left_button_input(const SDL_Event& e, const Rect& viewp
                 }
             } else if ((ctrl_held || shift_held) && selectable_media && callbacks_.on_quick_select) {
                 callbacks_.on_quick_select(ui, shift_held);
-            } else if (was_heart && hh) {
+            } else if (!file_manager_mode_ && was_heart && hh) {
                 if (callbacks_.on_toggle_favorite) callbacks_.on_toggle_favorite(ui, items_[ui]);
             } else {
                 if (callbacks_.on_activate) callbacks_.on_activate(ui, items_[ui]);

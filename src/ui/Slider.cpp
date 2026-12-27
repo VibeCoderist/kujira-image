@@ -104,8 +104,9 @@ void Slider::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
     // Active fill
     float t = (value_ - min_val_) / std::max(0.001f, max_val_ - min_val_);
     t = std::clamp(t, 0.0f, 1.0f);
-    int knob_x = tr.x + static_cast<int>(std::lround(t * tr.w));
-    int knob_y = tr.y + tr.h / 2;
+    float knob_xf = static_cast<float>(tr.x) + t * static_cast<float>(tr.w);
+    float knob_yf = static_cast<float>(tr.y) + static_cast<float>(tr.h) * 0.5f;
+    int knob_x = static_cast<int>(std::lround(knob_xf));
 
     if (min_val_ < 0.0f && max_val_ > 0.0f) {
         // Bipolar slider (e.g., -100..+100): fill from zero center
@@ -121,14 +122,14 @@ void Slider::render(SDL_Renderer* r, const ThemePalette& theme, FontManager& fon
                                    theme.accent);
     }
 
-    // Thumb knob
-    int rad = (pointer_.hovering || pointer_.dragging) ? 8 : 6;
+    // Smooth anti-aliased thumb knob centered exactly on the track centerline
+    float rad = (pointer_.hovering || pointer_.dragging) ? 7.5f : 6.0f;
     if (pointer_.hovering || pointer_.dragging) {
-        ui_draw::fill_circle(r, knob_x, knob_y, rad + 3, theme.accent.with_alpha(65));
+        ui_draw::fill_circle_f(r, knob_xf, knob_yf, rad + 3.0f, theme.accent.with_alpha(65));
     }
-    ui_draw::fill_circle(r, knob_x, knob_y, rad,
-                         pointer_.dragging ? theme.accent_hover : theme.accent);
-    ui_draw::fill_circle(r, knob_x, knob_y, std::max(2, rad - 3), theme.topbar_bg);
+    ui_draw::fill_circle_f(r, knob_xf, knob_yf, rad,
+                           pointer_.dragging ? theme.accent_hover : theme.accent);
+    ui_draw::fill_circle_f(r, knob_xf, knob_yf, std::max(2.2f, rad - 3.0f), theme.topbar_bg);
 
     if (show_value_) {
         char buf[16];

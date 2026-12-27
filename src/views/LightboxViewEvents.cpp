@@ -65,6 +65,7 @@ void LightboxView::open_context_menu(int mx, int my, const Rect& viewport) {
     ctx_rect_ = ui::layout_menu(ctx_rows_, mx, my, 268, viewport);
     ctx_open_ = true;
     ctx_hover_ = -1;
+    ctx_pressed_ = -1;
 }
 
 bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
@@ -83,7 +84,7 @@ bool LightboxView::handle_event(const SDL_Event& e, const Rect& viewport) {
 
 void LightboxView::activate_context_row(int hit) {
     const int n = static_cast<int>(ctx_rows_.size());
-    if (hit < 0 || hit >= n || ctx_rows_[static_cast<size_t>(hit)].separator_before) {
+    if (hit < 0 || hit >= n) {
         close_context_menu();
         return;
     }
@@ -100,15 +101,9 @@ bool LightboxView::handle_context_menu_key(const SDL_Event& e) {
     if (n == 0) return true;
     if (key == SDLK_DOWN || key == SDLK_UP) {
         if (key == SDLK_DOWN) {
-            int i = ctx_hover_ + 1;
-            if (ctx_hover_ < 0) i = 0;
-            while (i < n && ctx_rows_[static_cast<size_t>(i)].separator_before) ++i;
-            if (i < n) ctx_hover_ = i;
+            ctx_hover_ = (ctx_hover_ < 0) ? 0 : std::min(n - 1, ctx_hover_ + 1);
         } else {
-            int i = ctx_hover_ - 1;
-            if (ctx_hover_ < 0) i = n - 1;
-            while (i >= 0 && ctx_rows_[static_cast<size_t>(i)].separator_before) --i;
-            if (i >= 0) ctx_hover_ = i;
+            ctx_hover_ = (ctx_hover_ < 0) ? (n - 1) : std::max(0, ctx_hover_ - 1);
         }
         return true;
     }
@@ -135,10 +130,21 @@ bool LightboxView::handle_context_menu_input(const SDL_Event& e, const Rect& vie
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
             const int hit = ui::menu_hit_index(ctx_rows_, e.button.x, e.button.y);
             if (hit >= 0) {
-                activate_context_row(hit);
+                ctx_pressed_ = hit;
                 return true;
             }
             close_context_menu();
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+            const int pressed = ctx_pressed_;
+            ctx_pressed_ = -1;
+            const int hit = ui::menu_hit_index(ctx_rows_, e.button.x, e.button.y);
+            if (pressed >= 0 && hit == pressed) {
+                activate_context_row(hit);
+            } else if (!ctx_rect_.contains(e.button.x, e.button.y)) {
+                close_context_menu();
+            }
             return true;
         }
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) {
@@ -146,6 +152,10 @@ bool LightboxView::handle_context_menu_input(const SDL_Event& e, const Rect& vie
                 open_context_menu(e.button.x, e.button.y, viewport);
                 return true;
             }
+            close_context_menu();
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_MIDDLE) {
             close_context_menu();
             return true;
         }

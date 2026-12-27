@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +23,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -432,13 +434,96 @@ bool try_portal_folder_dialog(const std::string& qtitle,
     return true;
 }
 
-} // namespace
+// Moves a file to the host desktop's real Trash via org.freedesktop.portal.Trash.TrashFile.
+// Essential inside a strict Snap where $HOME is sandboxed and document-portal paths
+// (/run/user/<uid>/doc/...) live on a FUSE mount. Returns true only when the portal
+// confirmed the file was trashed (result == 1).
+bool try_portal_trash_file(const fs::path& abs_path) {
+    if (std::system("command -v python3 >/dev/null 2>&1") != 0) {
+        return false;
+    }
 
-std::optional<fs::path> pick_folder_dialog(const std::string& title, const fs::path& initial_dir) {
+    static const char* kPortalTrashScript =
+        "import ctypes, os, sys\n"
+        "path = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+        "if not path:\n"
+        "    sys.exit(1)\n"
+        "fd = -1\n"
+        "try:\n"
+        "    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0))\n"
+        "    gio = ctypes.CDLL('libgio-2.0.so.0')\n"
+        "    glib = ctypes.CDLL('libglib-2.0.so.0')\n"
+        "    gobj = ctypes.CDLL('libgobject-2.0.so.0')\n"
+        "    vp = ctypes.c_void_p\n"
+        "    gio.g_bus_get_sync.argtypes = [ctypes.c_int, vp, vp]\n"
+        "    gio.g_bus_get_sync.restype = vp\n"
+        "    gio.g_unix_fd_list_new.argtypes = []\n"
+        "    gio.g_unix_fd_list_new.restype = vp\n"
+        "    gio.g_unix_fd_list_append.argtypes = [vp, ctypes.c_int, vp]\n"
+        "    gio.g_unix_fd_list_append.restype = ctypes.c_int\n"
+        "    gio.g_dbus_connection_call_with_unix_fd_list_sync.argtypes = [\n"
+        "        vp, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p,\n"
+        "        vp, vp, ctypes.c_int, ctypes.c_int, vp, vp, vp, vp]\n"
+        "    gio.g_dbus_connection_call_with_unix_fd_list_sync.restype = vp\n"
+        "    glib.g_variant_new_handle.argtypes = [ctypes.c_int32]\n"
+        "    glib.g_variant_new_handle.restype = vp\n"
+        "    glib.g_variant_new_tuple.argtypes = [ctypes.POINTER(vp), ctypes.c_size_t]\n"
+        "    glib.g_variant_new_tuple.restype = vp\n"
+        "    glib.g_variant_get_child_value.argtypes = [vp, ctypes.c_size_t]\n"
+        "    glib.g_variant_get_child_value.restype = vp\n"
+        "    glib.g_variant_get_uint32.argtypes = [vp]\n"
+        "    glib.g_variant_get_uint32.restype = ctypes.c_uint32\n"
+        "    glib.g_variant_unref.argtypes = [vp]\n"
+        "    gobj.g_object_unref.argtypes = [vp]\n"
+        "    conn = gio.g_bus_get_sync(2, None, None)\n"
+        "    if not conn:\n"
+        "        sys.exit(2)\n"
+        "    fd_list = gio.g_unix_fd_list_new()\n"
+        "    idx = gio.g_unix_fd_list_append(fd_list, fd, None)\n"
+        "    os.close(fd)\n"
+        "    fd = -1\n"
+        "    if idx < 0:\n"
+        "        gobj.g_object_unref(fd_list)\n"
+        "        sys.exit(2)\n"
+        "    tup = (vp * 1)(glib.g_variant_new_handle(idx))\n"
+        "    params = glib.g_variant_new_tuple(tup, 1)\n"
+        "    ret = gio.g_dbus_connection_call_with_unix_fd_list_sync(\n"
+        "        conn, b'org.freedesktop.portal.Desktop', b'/org/freedesktop/portal/desktop',\n"
+        "        b'org.freedesktop.portal.Trash', b'TrashFile', params, None, 0, 10000,\n"
+        "        fd_list, None, None, None)\n"
+        "    gobj.g_object_unref(fd_list)\n"
+        "    if not ret:\n"
+        "        sys.exit(2)\n"
+        "    res_v = glib.g_variant_get_child_value(ret, 0)\n"
+        "    ok = glib.g_variant_get_uint32(res_v)\n"
+        "    glib.g_variant_unref(res_v)\n"
+        "    glib.g_variant_unref(ret)\n"
+        "    sys.exit(0 if ok == 1 else 1)\n"
+        "except SystemExit:\n"
+        "    raise\n"
+        "except Exception:\n"
+        "    sys.exit(2)\n"
+        "finally:\n"
+        "    if fd >= 0:\n"
+        "        try:\n"
+        "            os.close(fd)\n"
+        "        except Exception:\n"
+        "            pass\n";
+
+    auto res = run_pipe_command_status(
+        "python3 -c " + shell_quote(kPortalTrashScript) + " " + shell_quote(abs_path.string()) + " 2>/dev/null");
+    return res.exit_code == 0;
+}
+
+std::optional<fs::path> pick_folder_dialog_blocking(const std::string& title, const fs::path& initial_dir) {
     std::error_code ec;
     const fs::path user_home = real_home_dir();
     std::string start = initial_dir.empty() ? user_home.string() : initial_dir.string();
-    if (!fs::is_directory(fs::path(start), ec)) {
+    // Never pass a snap document-portal FUSE path (/run/user/<uid>/doc/...) back as
+    // current_folder to the host file chooser, as host GTK/portal choosers can stall on it.
+    const bool is_portal_doc =
+        (start.rfind("/run/user/", 0) == 0 && start.find("/doc/") != std::string::npos);
+    if (is_portal_doc || !fs::is_directory(fs::path(start), ec)) {
         start = user_home.string();
     }
 
@@ -537,6 +622,51 @@ std::optional<fs::path> pick_folder_dialog(const std::string& title, const fs::p
     return std::nullopt;
 }
 
+} // namespace
+
+std::optional<fs::path> pick_folder_dialog(const std::string& title, const fs::path& initial_dir) {
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) {
+        return pick_folder_dialog_blocking(title, initial_dir);
+    }
+
+    // Release any active pointer capture and keep SDL's event loop pumped on the main thread
+    // while the out-of-process chooser runs, avoiding X11 pointer-grab and Wayland ping freezes.
+    SDL_CaptureMouse(SDL_FALSE);
+
+    std::atomic<bool> done{false};
+    std::optional<fs::path> result;
+    std::thread worker([&]() {
+        result = pick_folder_dialog_blocking(title, initial_dir);
+        done.store(true, std::memory_order_release);
+    });
+
+    bool saw_quit = false;
+    while (!done.load(std::memory_order_acquire)) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_QUIT) {
+                saw_quit = true;
+            }
+        }
+        SDL_Delay(16);
+    }
+    worker.join();
+
+    SDL_PumpEvents();
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_QUIT) {
+            saw_quit = true;
+        }
+    }
+    if (saw_quit) {
+        SDL_Event q{};
+        q.type = SDL_QUIT;
+        SDL_PushEvent(&q);
+    }
+    return result;
+}
+
 int64_t file_mtime_seconds(const fs::path& path) {
     struct stat st{};
     if (stat(path.c_str(), &st) == 0) {
@@ -551,6 +681,14 @@ bool move_to_trash(const fs::path& path) {
 
     fs::path abs_path = fs::weakly_canonical(path, ec);
     if (ec) abs_path = fs::absolute(path, ec);
+
+    // Inside a strict Snap sandbox, prefer org.freedesktop.portal.Trash.TrashFile so
+    // files (including document-portal /run/user/<uid>/doc/... mounts) move cleanly into
+    // the host desktop's real Trash instead of the sandboxed $SNAP_USER_DATA directory.
+    const bool in_snap = (std::getenv("SNAP") != nullptr && *std::getenv("SNAP") != '\0');
+    if (in_snap && try_portal_trash_file(abs_path)) {
+        return true;
+    }
 
     // XDG Trash specification: $XDG_DATA_HOME/Trash/{files,info}
     fs::path data_home = home_dir() / ".local" / "share";
@@ -603,6 +741,12 @@ bool move_to_trash(const fs::path& path) {
             return false;
         }
         fs::remove(abs_path, ec);
+        if (ec) {
+            std::error_code cec;
+            fs::remove_all(dest_file, cec);
+            fs::remove(info_file, cec);
+            return false;
+        }
     }
     return true;
 }

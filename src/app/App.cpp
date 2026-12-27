@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <thread>
 
 namespace kujira {
@@ -54,6 +55,8 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
 
     fs::path direct_archive;
     fs::path direct_image;
+    std::vector<fs::path> direct_images;
+    std::string cli_open_error;
     nav_.active_root_index_ = settings_.active_root_index;
 
     if (!cli_paths.empty()) {
@@ -108,22 +111,54 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
             nav_.active_root_index_ = static_cast<int>(settings_.indexed_dirs.size()) + temp_idx;
         };
 
+        const bool in_snap = (std::getenv("SNAP") != nullptr && *std::getenv("SNAP") != '\0');
+        auto can_read_file = [](const fs::path& fp) {
+            std::ifstream f(fp, std::ios::binary);
+            return f.is_open();
+        };
+        auto record_cli_error = [&](const fs::path& bad_p, const std::string& reason) {
+            std::fprintf(stderr, "Kujira: cannot access CLI path '%s': %s\n",
+                         path_to_utf8(bad_p).c_str(), reason.c_str());
+            std::fflush(stderr);
+            if (!cli_open_error.empty()) return;
+            if (in_snap) {
+                cli_open_error = "Snap sandbox blocked " + path_filename_utf8(bad_p) +
+                                 " — run: sudo snap connect kujira-image:removable-media (or use + Add Folder)";
+            } else {
+                cli_open_error = "Could not open " + path_filename_utf8(bad_p) + " (" + reason + ")";
+            }
+        };
+
         for (const auto& p : cli_paths) {
             ec.clear();
             if (fs::is_directory(p, ec)) {
                 add_cli_dir(p, settings_.default_scan_depth);
             } else if (fs::is_regular_file(p, ec)) {
+                if (!can_read_file(p)) {
+                    record_cli_error(p, "permission denied");
+                    continue;
+                }
                 if (is_supported_archive_extension(p) && direct_archive.empty()) {
-                    direct_archive = fs::weakly_canonical(p, ec);
-                    if (ec) direct_archive = p;
+                    std::error_code cec;
+                    direct_archive = fs::weakly_canonical(p, cec);
+                    if (cec) direct_archive = p;
                     // Opening a single file: list only direct files in its folder when going back
                     add_cli_dir(direct_archive.parent_path(), 0);
-                } else if (is_supported_image_extension(p) && direct_image.empty()) {
-                    direct_image = fs::weakly_canonical(p, ec);
-                    if (ec) direct_image = p;
-                    // Opening an image file: depth 0 so going back never triggers a recursive scan
-                    add_cli_dir(direct_image.parent_path(), 0);
+                } else if (is_supported_image_extension(p)) {
+                    std::error_code cec;
+                    fs::path resolved = fs::weakly_canonical(p, cec);
+                    if (cec) resolved = p;
+                    if (direct_image.empty()) {
+                        direct_image = resolved;
+                        // Opening an image file: depth 0 so going back never triggers a recursive scan
+                        add_cli_dir(direct_image.parent_path(), 0);
+                    }
+                    direct_images.push_back(std::move(resolved));
                 }
+            } else if (!p.empty()) {
+                std::error_code st_ec;
+                (void)fs::status(p, st_ec);
+                record_cli_error(p, st_ec ? st_ec.message() : "not accessible");
             }
         }
     }
@@ -256,12 +291,45 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     } else if (!direct_archive.empty()) {
         open_archive_as_strip(direct_archive);
     } else if (!direct_image.empty()) {
-        auto imgs = LibraryIndex::list_directory_images(direct_image.parent_path());
+        std::vector<MediaKey> imgs;
         size_t idx = 0;
-        for (size_t i = 0; i < imgs.size(); ++i) {
-            if (imgs[i].file_path == direct_image) {
-                idx = i;
-                break;
+        if (direct_images.size() > 1) {
+            // Multiple image paths passed on CLI (e.g. multi-select open in Thunar/portal)
+            imgs.reserve(direct_images.size());
+            for (const auto& ip : direct_images) {
+                std::error_code fec;
+                MediaKey mk;
+                mk.file_path = ip;
+                mk.mtime = platform::file_mtime_seconds(ip);
+                mk.file_size = fs::file_size(ip, fec);
+                imgs.push_back(std::move(mk));
+            }
+        } else {
+            imgs = LibraryIndex::list_directory_images(direct_image.parent_path());
+            bool found = false;
+            std::error_code dec;
+            fs::path canon_target = fs::weakly_canonical(direct_image, dec);
+            if (dec) canon_target = direct_image;
+            for (size_t i = 0; i < imgs.size(); ++i) {
+                std::error_code iec;
+                fs::path canon_item = fs::weakly_canonical(imgs[i].file_path, iec);
+                if (iec) canon_item = imgs[i].file_path;
+                if (imgs[i].file_path == direct_image || canon_item == canon_target) {
+                    idx = i;
+                    found = true;
+                    break;
+                }
+            }
+            // Fallback for single-file portal mounts (/run/user/<uid>/doc/<hash>/file.jpg)
+            // or non-enumerable parent directories where directory_iterator returns empty.
+            if (!found) {
+                std::error_code fec;
+                MediaKey mk;
+                mk.file_path = direct_image;
+                mk.mtime = platform::file_mtime_seconds(direct_image);
+                mk.file_size = fs::file_size(direct_image, fec);
+                imgs.insert(imgs.begin(), std::move(mk));
+                idx = 0;
             }
         }
         if (!imgs.empty()) {
@@ -269,6 +337,8 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
             lightbox_.open(std::move(imgs), idx);
             sync_topbar();
         }
+    } else if (!cli_open_error.empty()) {
+        show_toast(cli_open_error, 5.0);
     }
 
     return true;

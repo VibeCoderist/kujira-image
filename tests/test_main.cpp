@@ -50,6 +50,7 @@ void test_cursor_policy();
 void test_menu_layout();
 void test_pointer_drag();
 void test_menu_keyboard();
+void test_ui_aa_and_middle_click_menus();
 
 namespace {
 
@@ -89,6 +90,7 @@ const TestGroup k_groups[] = {
     {"test_menu_layout", test_menu_layout},
     {"test_pointer_drag", test_pointer_drag},
     {"test_menu_keyboard", test_menu_keyboard},
+    {"test_ui_aa_and_middle_click_menus", test_ui_aa_and_middle_click_menus},
 };
 
 } // namespace

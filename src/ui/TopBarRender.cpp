@@ -449,8 +449,11 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
                           sw, sh};
                 ui_draw::fill_rounded_rect(r, pill, sh / 2,
                                            row.checked ? theme.accent : theme.slider_track);
-                int kx = row.checked ? (pill.x + pill.w - sh / 2) : (pill.x + sh / 2);
-                ui_draw::fill_circle(r, kx, pill.y + sh / 2, 6, Color{248, 252, 255, 255});
+                const float half_h = static_cast<float>(sh) * 0.5f;
+                const float kx = row.checked ? (static_cast<float>(pill.x + pill.w) - half_h)
+                                             : (static_cast<float>(pill.x) + half_h);
+                const float ky = static_cast<float>(pill.y) + half_h;
+                ui_draw::fill_circle_f(r, kx, ky, 6.25f, Color{248, 252, 255, 255});
             }
         }
 
@@ -512,8 +515,11 @@ void TopBar::draw_hamburger_menu(SDL_Renderer* r, const ThemePalette& theme, Fon
                               sw, sh};
                     ui_draw::fill_rounded_rect(r, pill, sh / 2,
                                                rr.checked ? theme.accent : theme.slider_track);
-                    int kx = rr.checked ? (pill.x + pill.w - sh / 2) : (pill.x + sh / 2);
-                    ui_draw::fill_circle(r, kx, pill.y + sh / 2, 6, Color{248, 252, 255, 255});
+                    const float half_h = static_cast<float>(sh) * 0.5f;
+                    const float kx = rr.checked ? (static_cast<float>(pill.x + pill.w) - half_h)
+                                                : (static_cast<float>(pill.x) + half_h);
+                    const float ky = static_cast<float>(pill.y) + half_h;
+                    ui_draw::fill_circle_f(r, kx, ky, 6.25f, Color{248, 252, 255, 255});
                 }
             }
         }

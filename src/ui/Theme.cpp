@@ -92,137 +92,404 @@ void draw_rect(SDL_Renderer* r, const Rect& rect, Color c) {
     SDL_RenderDrawRect(r, &sr);
 }
 
+namespace {
+
+inline uint8_t scale_alpha(uint8_t base_a, float cov) noexcept {
+    int a = static_cast<int>(
+        std::lround(static_cast<float>(base_a) * std::clamp(cov, 0.0f, 1.0f)));
+    return static_cast<uint8_t>(std::clamp(a, 0, 255));
+}
+
+struct CornerAA {
+    int dx;
+    int dy;
+    uint8_t alpha;
+};
+
+} // namespace
+
 void fill_rounded_rect(SDL_Renderer* r, const Rect& rect, int radius, Color c) {
-    if (rect.w <= 0 || rect.h <= 0) return;
+    if (rect.w <= 0 || rect.h <= 0 || c.a == 0) return;
     int rad = std::clamp(radius, 0, std::min(rect.w, rect.h) / 2);
-    if (rad <= 1) {
+    if (rad <= 0) {
         fill_rect(r, rect, c);
         return;
     }
 
     set_color(r, c);
 
-    // Center vertical body
+    // Center vertical body (100% inside)
     SDL_Rect mid{rect.x, rect.y + rad, rect.w, rect.h - 2 * rad};
     if (mid.h > 0) SDL_RenderFillRect(r, &mid);
 
-    // Rounded top and bottom caps using horizontal scanlines
+    // Rounded top & bottom bands using exact rounded-box SDF centered on pixel centers
+    // (px + 0.5, py + 0.5). Outer boundary sits at sd = 0.0 (cov = 0 for sd >= +0.5),
+    // matching draw_rounded_rect pixel-for-pixel so fill never spills past the border.
     const float rf = static_cast<float>(rad);
+    CornerAA aa_buf[128];
+    int aa_count = 0;
+
+    auto flush_aa = [&]() {
+        if (aa_count == 0) return;
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        uint8_t last_a = 0;
+        for (int i = 0; i < aa_count; ++i) {
+            const CornerAA& p = aa_buf[i];
+            if (p.alpha != last_a) {
+                SDL_SetRenderDrawColor(r, c.r, c.g, c.b, p.alpha);
+                last_a = p.alpha;
+            }
+            const int lx = rect.x + p.dx;
+            const int rx = rect.x + rect.w - 1 - p.dx;
+            const int ty = rect.y + p.dy;
+            const int by = rect.y + rect.h - 1 - p.dy;
+            const SDL_Point pts[4] = {{lx, ty}, {rx, ty}, {lx, by}, {rx, by}};
+            SDL_RenderDrawPoints(r, pts, 4);
+        }
+        aa_count = 0;
+    };
+
     for (int dy = 0; dy < rad; ++dy) {
-        float y = rf - static_cast<float>(dy) - 0.5f;
-        int dx = static_cast<int>(std::floor(rf - std::sqrt(std::max(0.0f, rf * rf - y * y))));
-        int x0 = rect.x + dx;
-        int x1 = rect.x + rect.w - 1 - dx;
-        if (x1 >= x0) {
-            SDL_RenderDrawLine(r, x0, rect.y + dy, x1, rect.y + dy);
-            SDL_RenderDrawLine(r, x0, rect.y + rect.h - 1 - dy, x1, rect.y + rect.h - 1 - dy);
+        const float oy = rf - (static_cast<float>(dy) + 0.5f);
+        int dx_inner = rad;
+        for (int dx = 0; dx < rad; ++dx) {
+            const float ox = rf - (static_cast<float>(dx) + 0.5f);
+            const float sd = std::hypot(ox, oy) - rf;
+            if (sd >= 0.5f) continue;
+            if (sd <= -0.5f) {
+                dx_inner = dx;
+                break;
+            }
+            const uint8_t a = scale_alpha(c.a, 0.5f - sd);
+            if (a > 0) {
+                if (aa_count == 128) {
+                    flush_aa();
+                    set_color(r, c);
+                }
+                aa_buf[aa_count++] = CornerAA{dx, dy, a};
+            }
+        }
+
+        const int span = rect.w - 2 * dx_inner;
+        if (span > 0) {
+            SDL_Rect top{rect.x + dx_inner, rect.y + dy, span, 1};
+            SDL_Rect bot{rect.x + dx_inner, rect.y + rect.h - 1 - dy, span, 1};
+            SDL_RenderFillRect(r, &top);
+            SDL_RenderFillRect(r, &bot);
         }
     }
+
+    flush_aa();
 }
 
 void draw_rounded_rect(SDL_Renderer* r, const Rect& rect, int radius, Color c) {
-    if (rect.w <= 0 || rect.h <= 0) return;
+    if (rect.w <= 0 || rect.h <= 0 || c.a == 0) return;
     int rad = std::clamp(radius, 0, std::min(rect.w, rect.h) / 2);
-    if (rad <= 1) {
+    if (rad <= 0) {
         draw_rect(r, rect, c);
         return;
     }
 
     set_color(r, c);
 
-    // Straight edges
-    SDL_RenderDrawLine(r, rect.x + rad, rect.y, rect.x + rect.w - 1 - rad, rect.y);
-    SDL_RenderDrawLine(r, rect.x + rad, rect.y + rect.h - 1, rect.x + rect.w - 1 - rad, rect.y + rect.h - 1);
-    SDL_RenderDrawLine(r, rect.x, rect.y + rad, rect.x, rect.y + rect.h - 1 - rad);
-    SDL_RenderDrawLine(r, rect.x + rect.w - 1, rect.y + rad, rect.x + rect.w - 1, rect.y + rect.h - 1 - rad);
-
-    // Corner arcs
-    const float rf = static_cast<float>(rad);
-    int prev_dx = rad;
-    for (int dy = 0; dy <= rad; ++dy) {
-        float y = rf - static_cast<float>(dy);
-        int dx = static_cast<int>(std::lround(rf - std::sqrt(std::max(0.0f, rf * rf - y * y))));
-        int x_start = std::min(dx, prev_dx);
-        int x_end = std::max(dx, prev_dx);
-        for (int sx = x_start; sx <= x_end; ++sx) {
-            SDL_RenderDrawPoint(r, rect.x + sx, rect.y + dy);
-            SDL_RenderDrawPoint(r, rect.x + rect.w - 1 - sx, rect.y + dy);
-            SDL_RenderDrawPoint(r, rect.x + sx, rect.y + rect.h - 1 - dy);
-            SDL_RenderDrawPoint(r, rect.x + rect.w - 1 - sx, rect.y + rect.h - 1 - dy);
+    // Straight edges (exact 1px solid spans, disjoint from the 4 rad x rad corner quadrants)
+    const int horiz_w = rect.w - 2 * rad;
+    if (horiz_w > 0) {
+        SDL_Rect top{rect.x + rad, rect.y, horiz_w, 1};
+        SDL_RenderFillRect(r, &top);
+        if (rect.h > 1) {
+            SDL_Rect bot{rect.x + rad, rect.y + rect.h - 1, horiz_w, 1};
+            SDL_RenderFillRect(r, &bot);
         }
-        prev_dx = dx;
+    }
+    const int vert_h = rect.h - 2 * rad;
+    if (vert_h > 0) {
+        SDL_Rect left{rect.x, rect.y + rad, 1, vert_h};
+        SDL_RenderFillRect(r, &left);
+        if (rect.w > 1) {
+            SDL_Rect right{rect.x + rect.w - 1, rect.y + rad, 1, vert_h};
+            SDL_RenderFillRect(r, &right);
+        }
+    }
+
+    // Corner arcs using the identical SDF as fill_rounded_rect, with a 1px stroke
+    // centered at sd = -0.5 (cov = clamp(1 - |sd + 0.5|, 0, 1)) so straight edges and
+    // fill_rounded_rect outer edges meet seamlessly with zero corner spill.
+    const float rf = static_cast<float>(rad);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    uint8_t last_a = 0;
+    for (int dy = 0; dy < rad; ++dy) {
+        const float oy = rf - (static_cast<float>(dy) + 0.5f);
+        for (int dx = 0; dx < rad; ++dx) {
+            const float ox = rf - (static_cast<float>(dx) + 0.5f);
+            const float sd = std::hypot(ox, oy) - rf;
+            if (sd >= 0.5f) continue;
+            if (sd <= -1.5f) break;
+            const uint8_t a = scale_alpha(c.a, 1.0f - std::abs(sd + 0.5f));
+            if (a == 0) continue;
+            if (a != last_a) {
+                SDL_SetRenderDrawColor(r, c.r, c.g, c.b, a);
+                last_a = a;
+            }
+            const int lx = rect.x + dx;
+            const int rx = rect.x + rect.w - 1 - dx;
+            const int ty = rect.y + dy;
+            const int by = rect.y + rect.h - 1 - dy;
+            const SDL_Point pts[4] = {{lx, ty}, {rx, ty}, {lx, by}, {rx, by}};
+            SDL_RenderDrawPoints(r, pts, 4);
+        }
     }
 }
 
 void fill_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c) {
-    if (w <= 0.0f || h <= 0.0f) return;
+    if (w <= 0.0f || h <= 0.0f || c.a == 0) return;
     int rad = std::clamp(radius, 0, static_cast<int>(std::min(w, h) * 0.5f));
-    set_color(r, c);
-    if (rad <= 1) {
+    if (rad <= 0) {
+        set_color(r, c);
         SDL_FRect sr{x, y, w, h};
         SDL_RenderFillRectF(r, &sr);
         return;
     }
 
+    set_color(r, c);
     const float rf = static_cast<float>(rad);
     SDL_FRect mid{x, y + rf, w, h - 2.0f * rf};
     if (mid.h > 0.0f) SDL_RenderFillRectF(r, &mid);
 
+    CornerAA aa_buf[128];
+    int aa_count = 0;
+    auto flush_aa = [&]() {
+        if (aa_count == 0) return;
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        uint8_t last_a = 0;
+        for (int i = 0; i < aa_count; ++i) {
+            const CornerAA& p = aa_buf[i];
+            if (p.alpha != last_a) {
+                SDL_SetRenderDrawColor(r, c.r, c.g, c.b, p.alpha);
+                last_a = p.alpha;
+            }
+            const float lx = x + static_cast<float>(p.dx);
+            const float rx = x + w - 1.0f - static_cast<float>(p.dx);
+            const float ty = y + static_cast<float>(p.dy);
+            const float by = y + h - 1.0f - static_cast<float>(p.dy);
+            const SDL_FRect q[4] = {
+                {lx, ty, 1.0f, 1.0f},
+                {rx, ty, 1.0f, 1.0f},
+                {lx, by, 1.0f, 1.0f},
+                {rx, by, 1.0f, 1.0f},
+            };
+            SDL_RenderFillRectsF(r, q, 4);
+        }
+        aa_count = 0;
+    };
+
     for (int dy = 0; dy < rad; ++dy) {
-        float cy = rf - static_cast<float>(dy) - 0.5f;
-        float dx = std::floor(rf - std::sqrt(std::max(0.0f, rf * rf - cy * cy)));
-        float x0 = x + dx;
-        float span = w - 2.0f * dx;
+        const float oy = rf - (static_cast<float>(dy) + 0.5f);
+        int dx_inner = rad;
+        for (int dx = 0; dx < rad; ++dx) {
+            const float ox = rf - (static_cast<float>(dx) + 0.5f);
+            const float sd = std::hypot(ox, oy) - rf;
+            if (sd >= 0.5f) continue;
+            if (sd <= -0.5f) {
+                dx_inner = dx;
+                break;
+            }
+            const uint8_t a = scale_alpha(c.a, 0.5f - sd);
+            if (a > 0) {
+                if (aa_count == 128) {
+                    flush_aa();
+                    set_color(r, c);
+                }
+                aa_buf[aa_count++] = CornerAA{dx, dy, a};
+            }
+        }
+
+        const float span = w - 2.0f * static_cast<float>(dx_inner);
         if (span > 0.0f) {
+            const float x0 = x + static_cast<float>(dx_inner);
             SDL_FRect top{x0, y + static_cast<float>(dy), span, 1.0f};
             SDL_FRect bot{x0, y + h - 1.0f - static_cast<float>(dy), span, 1.0f};
             SDL_RenderFillRectF(r, &top);
             SDL_RenderFillRectF(r, &bot);
         }
     }
+
+    flush_aa();
 }
 
 void draw_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c) {
-    if (w <= 0.0f || h <= 0.0f) return;
+    if (w <= 0.0f || h <= 0.0f || c.a == 0) return;
     int rad = std::clamp(radius, 0, static_cast<int>(std::min(w, h) * 0.5f));
-    set_color(r, c);
-    if (rad <= 1) {
+    if (rad <= 0) {
+        set_color(r, c);
         SDL_FRect sr{x, y, w, h};
         SDL_RenderDrawRectF(r, &sr);
         return;
     }
 
+    set_color(r, c);
     const float rf = static_cast<float>(rad);
-    SDL_RenderDrawLineF(r, x + rf, y, x + w - 1.0f - rf, y);
-    SDL_RenderDrawLineF(r, x + rf, y + h - 1.0f, x + w - 1.0f - rf, y + h - 1.0f);
-    SDL_RenderDrawLineF(r, x, y + rf, x, y + h - 1.0f - rf);
-    SDL_RenderDrawLineF(r, x + w - 1.0f, y + rf, x + w - 1.0f, y + h - 1.0f - rf);
-
-    int prev_dx = rad;
-    for (int dy = 0; dy <= rad; ++dy) {
-        float cy = rf - static_cast<float>(dy);
-        int dx = static_cast<int>(std::lround(rf - std::sqrt(std::max(0.0f, rf * rf - cy * cy))));
-        int x_start = std::min(dx, prev_dx);
-        int x_end = std::max(dx, prev_dx);
-        float dyf = static_cast<float>(dy);
-        for (int sx = x_start; sx <= x_end; ++sx) {
-            float sxf = static_cast<float>(sx);
-            SDL_RenderDrawPointF(r, x + sxf, y + dyf);
-            SDL_RenderDrawPointF(r, x + w - 1.0f - sxf, y + dyf);
-            SDL_RenderDrawPointF(r, x + sxf, y + h - 1.0f - dyf);
-            SDL_RenderDrawPointF(r, x + w - 1.0f - sxf, y + h - 1.0f - dyf);
+    const float horiz_w = w - 2.0f * rf;
+    if (horiz_w > 0.0f) {
+        SDL_FRect top{x + rf, y, horiz_w, 1.0f};
+        SDL_RenderFillRectF(r, &top);
+        if (h > 1.0f) {
+            SDL_FRect bot{x + rf, y + h - 1.0f, horiz_w, 1.0f};
+            SDL_RenderFillRectF(r, &bot);
         }
-        prev_dx = dx;
+    }
+    const float vert_h = h - 2.0f * rf;
+    if (vert_h > 0.0f) {
+        SDL_FRect left{x, y + rf, 1.0f, vert_h};
+        SDL_RenderFillRectF(r, &left);
+        if (w > 1.0f) {
+            SDL_FRect right{x + w - 1.0f, y + rf, 1.0f, vert_h};
+            SDL_RenderFillRectF(r, &right);
+        }
+    }
+
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    uint8_t last_a = 0;
+    for (int dy = 0; dy < rad; ++dy) {
+        const float oy = rf - (static_cast<float>(dy) + 0.5f);
+        for (int dx = 0; dx < rad; ++dx) {
+            const float ox = rf - (static_cast<float>(dx) + 0.5f);
+            const float sd = std::hypot(ox, oy) - rf;
+            if (sd >= 0.5f) continue;
+            if (sd <= -1.5f) break;
+            const uint8_t a = scale_alpha(c.a, 1.0f - std::abs(sd + 0.5f));
+            if (a == 0) continue;
+            if (a != last_a) {
+                SDL_SetRenderDrawColor(r, c.r, c.g, c.b, a);
+                last_a = a;
+            }
+            const float lx = x + static_cast<float>(dx);
+            const float rx = x + w - 1.0f - static_cast<float>(dx);
+            const float ty = y + static_cast<float>(dy);
+            const float by = y + h - 1.0f - static_cast<float>(dy);
+            const SDL_FRect q[4] = {
+                {lx, ty, 1.0f, 1.0f},
+                {rx, ty, 1.0f, 1.0f},
+                {lx, by, 1.0f, 1.0f},
+                {rx, by, 1.0f, 1.0f},
+            };
+            SDL_RenderFillRectsF(r, q, 4);
+        }
+    }
+}
+
+void fill_circle_f(SDL_Renderer* r, float cx, float cy, float radius, Color c) {
+    if (radius <= 0.0f || c.a == 0) return;
+
+    const float r_out = radius + 0.5f;
+    const float r_in = radius - 0.5f;
+    const int y0 = static_cast<int>(std::floor(cy - r_out));
+    const int y1 = static_cast<int>(std::floor(cy + r_out));
+
+    // Pass 1: solid interior horizontal spans
+    if (r_in > 0.0f) {
+        set_color(r, c);
+        for (int py = y0; py <= y1; ++py) {
+            const float dy = (static_cast<float>(py) + 0.5f) - cy;
+            const float ady = std::abs(dy);
+            if (ady >= r_in) continue;
+            const float half_in = std::sqrt(r_in * r_in - ady * ady);
+            const int sx0 = static_cast<int>(std::ceil(cx - half_in - 0.5f));
+            const int sx1 = static_cast<int>(std::floor(cx + half_in - 0.5f));
+            if (sx1 >= sx0) {
+                SDL_Rect span{sx0, py, sx1 - sx0 + 1, 1};
+                SDL_RenderFillRect(r, &span);
+            }
+        }
+    }
+
+    // Pass 2: smooth sub-pixel anti-aliased 1px rim
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    uint8_t last_a = 0;
+    auto plot_aa = [&](int px, int py, float dy) {
+        const float dx = (static_cast<float>(px) + 0.5f) - cx;
+        const float sd = std::hypot(dx, dy) - radius;
+        if (sd >= 0.5f || sd <= -0.5f) return;
+        const uint8_t a = scale_alpha(c.a, 0.5f - sd);
+        if (a == 0) return;
+        if (a != last_a) {
+            SDL_SetRenderDrawColor(r, c.r, c.g, c.b, a);
+            last_a = a;
+        }
+        SDL_RenderDrawPoint(r, px, py);
+    };
+
+    for (int py = y0; py <= y1; ++py) {
+        const float dy = (static_cast<float>(py) + 0.5f) - cy;
+        const float ady = std::abs(dy);
+        if (ady >= r_out) continue;
+        const float half_out = std::sqrt(r_out * r_out - ady * ady);
+        const int x_left = static_cast<int>(std::floor(cx - half_out - 0.5f));
+        const int x_right = static_cast<int>(std::floor(cx + half_out + 0.5f));
+
+        if (r_in > 0.0f && ady < r_in) {
+            const float half_in = std::sqrt(r_in * r_in - ady * ady);
+            const int sx0 = static_cast<int>(std::ceil(cx - half_in - 0.5f));
+            const int sx1 = static_cast<int>(std::floor(cx + half_in - 0.5f));
+            if (sx1 >= sx0) {
+                for (int px = x_left; px < sx0; ++px) plot_aa(px, py, dy);
+                for (int px = sx1 + 1; px <= x_right; ++px) plot_aa(px, py, dy);
+                continue;
+            }
+        }
+        for (int px = x_left; px <= x_right; ++px) plot_aa(px, py, dy);
+    }
+}
+
+void draw_circle_f(SDL_Renderer* r, float cx, float cy, float radius, Color c) {
+    if (radius <= 0.0f || c.a == 0) return;
+
+    const float r_out = radius + 0.5f;
+    const float r_hole = std::max(0.0f, radius - 1.5f);
+    const int y0 = static_cast<int>(std::floor(cy - r_out));
+    const int y1 = static_cast<int>(std::floor(cy + r_out));
+
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    uint8_t last_a = 0;
+    auto plot_ring = [&](int px, int py, float dy) {
+        const float dx = (static_cast<float>(px) + 0.5f) - cx;
+        const float sd = std::hypot(dx, dy) - radius;
+        if (sd >= 0.5f || sd <= -1.5f) return;
+        const uint8_t a = scale_alpha(c.a, 1.0f - std::abs(sd + 0.5f));
+        if (a == 0) return;
+        if (a != last_a) {
+            SDL_SetRenderDrawColor(r, c.r, c.g, c.b, a);
+            last_a = a;
+        }
+        SDL_RenderDrawPoint(r, px, py);
+    };
+
+    for (int py = y0; py <= y1; ++py) {
+        const float dy = (static_cast<float>(py) + 0.5f) - cy;
+        const float ady = std::abs(dy);
+        if (ady >= r_out) continue;
+        const float half_out = std::sqrt(r_out * r_out - ady * ady);
+        const int x_left = static_cast<int>(std::floor(cx - half_out - 0.5f));
+        const int x_right = static_cast<int>(std::floor(cx + half_out + 0.5f));
+
+        if (r_hole > 0.0f && ady < r_hole) {
+            const float half_hole = std::sqrt(r_hole * r_hole - ady * ady);
+            const int hx0 = static_cast<int>(std::ceil(cx - half_hole - 0.5f));
+            const int hx1 = static_cast<int>(std::floor(cx + half_hole - 0.5f));
+            if (hx1 >= hx0) {
+                for (int px = x_left; px < hx0; ++px) plot_ring(px, py, dy);
+                for (int px = hx1 + 1; px <= x_right; ++px) plot_ring(px, py, dy);
+                continue;
+            }
+        }
+        for (int px = x_left; px <= x_right; ++px) plot_ring(px, py, dy);
     }
 }
 
 void fill_circle(SDL_Renderer* r, int cx, int cy, int radius, Color c) {
     if (radius <= 0) return;
-    set_color(r, c);
-    for (int dy = -radius; dy <= radius; ++dy) {
-        int dx = static_cast<int>(std::floor(std::sqrt(static_cast<double>(radius * radius - dy * dy)) + 0.25));
-        SDL_RenderDrawLine(r, cx - dx, cy + dy, cx + dx, cy + dy);
-    }
+    fill_circle_f(r, static_cast<float>(cx) + 0.5f, static_cast<float>(cy) + 0.5f,
+                  static_cast<float>(radius), c);
 }
 
 void draw_autoscroll_indicator(SDL_Renderer* r,
@@ -233,30 +500,19 @@ void draw_autoscroll_indicator(SDL_Renderer* r,
                                int dir_x,
                                int dir_y,
                                const ThemePalette& theme) {
-    constexpr int kRad = 16;
+    constexpr float kRad = 16.0f;
+    const float cxf = static_cast<float>(cx) + 0.5f;
+    const float cyf = static_cast<float>(cy) + 0.5f;
     // Soft drop shadow + translucent disc
-    fill_circle(r, cx + 1, cy + 2, kRad + 1, Color{0, 0, 0, 95});
-    fill_circle(r, cx, cy, kRad, theme.topbar_bg.with_alpha(232));
+    fill_circle_f(r, cxf + 1.0f, cyf + 2.0f, kRad + 1.0f, Color{0, 0, 0, 95});
+    fill_circle_f(r, cxf, cyf, kRad, theme.topbar_bg.with_alpha(232));
 
-    // Crisp outer ring
-    set_color(r, (dir_x != 0 || dir_y != 0) ? theme.accent : theme.card_border);
-    int prev_dx = kRad;
-    for (int dy = 0; dy <= kRad; ++dy) {
-        double fy = static_cast<double>(dy);
-        int dx = static_cast<int>(std::lround(std::sqrt(std::max(0.0, static_cast<double>(kRad * kRad) - fy * fy))));
-        int x0 = std::min(dx, prev_dx);
-        int x1 = std::max(dx, prev_dx);
-        for (int sx = x0; sx <= x1; ++sx) {
-            SDL_RenderDrawPoint(r, cx + sx, cy + dy);
-            SDL_RenderDrawPoint(r, cx - sx, cy + dy);
-            SDL_RenderDrawPoint(r, cx + sx, cy - dy);
-            SDL_RenderDrawPoint(r, cx - sx, cy - dy);
-        }
-        prev_dx = dx;
-    }
+    // Crisp anti-aliased outer ring matching the disc boundary pixel-for-pixel
+    draw_circle_f(r, cxf, cyf, kRad,
+                  (dir_x != 0 || dir_y != 0) ? theme.accent : theme.card_border);
 
     // Center dot
-    fill_circle(r, cx, cy, 2, theme.accent);
+    fill_circle_f(r, cxf, cyf, 2.2f, theme.accent);
 
     // Directional arrowheads (highlighted in accent when scrolling in that direction)
     if (allow_vert) {

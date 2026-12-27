@@ -52,6 +52,8 @@ void draw_rounded_rect(SDL_Renderer* r, const Rect& rect, int radius, Color c);
 void fill_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c);
 void draw_rounded_rect_f(SDL_Renderer* r, float x, float y, float w, float h, int radius, Color c);
 void fill_circle(SDL_Renderer* r, int cx, int cy, int radius, Color c);
+void fill_circle_f(SDL_Renderer* r, float cx, float cy, float radius, Color c);
+void draw_circle_f(SDL_Renderer* r, float cx, float cy, float radius, Color c);
 void draw_autoscroll_indicator(SDL_Renderer* r,
                                int cx,
                                int cy,
