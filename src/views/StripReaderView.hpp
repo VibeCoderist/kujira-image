@@ -66,10 +66,16 @@ public:
     int page_margin() const noexcept { return page_margin_; }
     void set_scroll_options(bool reverse_scroll,
                             bool reverse_zoom,
-                            float touch_momentum = 1.5f) noexcept {
+                            float touch_momentum = 1.5f,
+                            float wheel_speed = 1.5f,
+                            float touchpad_speed = 0.3f,
+                            float touchpad_accel = 0.6f) noexcept {
         reverse_scroll_ = reverse_scroll;
         reverse_zoom_ = reverse_zoom;
         touch_momentum_ = std::clamp(touch_momentum, 0.0f, 3.0f);
+        wheel_speed_ = std::clamp(wheel_speed, 0.2f, 3.0f);
+        touchpad_speed_ = std::clamp(touchpad_speed, 0.1f, 3.0f);
+        touchpad_accel_ = std::clamp(touchpad_accel, 0.0f, 10.0f);
     }
     void jump_to_page(int zero_based_page);
 
@@ -87,7 +93,9 @@ public:
 
     bool handle_event(const SDL_Event& e, const Rect& viewport) override;
     bool update(double dt_seconds, const Rect& viewport, SDL_Renderer* r);
-    bool is_animating() const noexcept override { return std::abs(scroll_vel_) > 0.5 || autoscroll_.active; }
+    bool is_animating() const noexcept override {
+        return wheel_smooth_active_ || std::abs(scroll_vel_) > 0.5 || autoscroll_.active;
+    }
     bool is_autoscrolling() const noexcept { return autoscroll_.active; }
     void cancel_autoscroll() noexcept { autoscroll_.active = false; }
     bool has_pending_pages() const;
@@ -176,6 +184,9 @@ private:
     double scroll_x_ = 0.0;
     double scroll_y_ = 0.0;
     double scroll_vel_ = 0.0;
+    bool wheel_smooth_active_ = false;
+    double wheel_target_ = 0.0;
+    double wheel_omega_ = 18.0;
     double zoom_ = 1.0;
     int dimmer_alpha_ = 0; // 0 = bright (no dimming), up to 210
     int current_page_ = 0;
@@ -184,6 +195,11 @@ private:
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
     float touch_momentum_ = 1.5f;
+    float wheel_speed_ = 1.5f;
+    float touchpad_speed_ = 0.3f;
+    float touchpad_accel_ = 0.6f;
+    uint32_t tp_wheel_last_ms_ = 0;
+    double tp_wheel_vel_ema_ = 0.0;
     bool touch_coasting_ = false;
     TouchTracker touch_tracker_;
     double touch_vel_ema_ = 0.0;

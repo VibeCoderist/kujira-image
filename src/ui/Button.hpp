@@ -25,12 +25,12 @@ public:
     bool icon_only() const noexcept { return icon_only_ && icon_ != IconKind::None; }
     void set_tooltip(std::string tip) { tooltip_ = std::move(tip); }
     const std::string& tooltip() const noexcept { return tooltip_; }
-    std::string effective_tooltip() const {
+    std::string effective_tooltip() const override {
         if (!tooltip_.empty()) return tooltip_;
         if (icon_only()) return label_;
         return {};
     }
-    void clear_hover() noexcept { pointer_.reset(); }
+    void clear_hover() noexcept override { pointer_.reset(); }
 
     bool wants_hand_cursor() const noexcept override {
         return visible_ && enabled_ && pointer_.hovering;

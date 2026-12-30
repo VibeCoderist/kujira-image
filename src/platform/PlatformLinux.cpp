@@ -7,6 +7,19 @@
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
+#include <SDL2/SDL_syswm.h>
+#include <X11/extensions/XInput2.h>
+#ifdef None
+#undef None
+#endif
+#ifdef Status
+#undef Status
+#endif
+#ifdef Success
+#undef Success
+#endif
+
+#include <dlfcn.h>
 
 #include <algorithm>
 #include <array>
@@ -1203,6 +1216,253 @@ void configure_frameless_window(SDL_Window* /*window*/) {}
 
 bool is_ctrl_pressed() {
     return (SDL_GetModState() & KMOD_CTRL) != 0;
+}
+
+namespace {
+
+struct Xi2ScrollTracker {
+    bool initialized = false;
+    bool active = false;
+    int xi_opcode = -1;
+    std::atomic<ScrollInputSource> current{ScrollInputSource::Unknown};
+    std::unordered_map<int, ScrollInputSource> device_cache;
+
+    // Dynamically resolved X11 / libXi symbols (no hard link dependency on -lXi).
+    using XQueryExtensionFn = Bool(*)(Display*, const char*, int*, int*, int*);
+    using XInternAtomFn = Atom(*)(Display*, const char*, Bool);
+    using XFreeFn = int(*)(void*);
+    using XGetEventDataFn = Bool(*)(Display*, XGenericEventCookie*);
+    using XFreeEventDataFn = void(*)(Display*, XGenericEventCookie*);
+    using XSyncFn = int(*)(Display*, Bool);
+    using XSetErrorHandlerFn = XErrorHandler(*)(XErrorHandler);
+    using XISelectEventsFn = int(*)(Display*, Window, XIEventMask*, int);
+    using XIGetSelectedEventsFn = XIEventMask*(*)(Display*, Window, int*);
+    using XIQueryDeviceFn = XIDeviceInfo*(*)(Display*, int, int*);
+    using XIFreeDeviceInfoFn = void(*)(XIDeviceInfo*);
+    using XIGetClientPointerFn = Bool(*)(Display*, Window, int*);
+    using XIGetPropertyFn = int(*)(Display*, int, Atom, long, long, Bool, Atom,
+                                   Atom*, int*, unsigned long*, unsigned long*, unsigned char**);
+
+    XQueryExtensionFn pXQueryExtension = nullptr;
+    XInternAtomFn pXInternAtom = nullptr;
+    XFreeFn pXFree = nullptr;
+    XGetEventDataFn pXGetEventData = nullptr;
+    XFreeEventDataFn pXFreeEventData = nullptr;
+    XSyncFn pXSync = nullptr;
+    XSetErrorHandlerFn pXSetErrorHandler = nullptr;
+    XISelectEventsFn pXISelectEvents = nullptr;
+    XIGetSelectedEventsFn pXIGetSelectedEvents = nullptr;
+    XIQueryDeviceFn pXIQueryDevice = nullptr;
+    XIFreeDeviceInfoFn pXIFreeDeviceInfo = nullptr;
+    XIGetClientPointerFn pXIGetClientPointer = nullptr;
+    XIGetPropertyFn pXIGetProperty = nullptr;
+
+    Atom atom_libinput_tap = 0;
+    Atom atom_synaptics_tap = 0;
+
+    bool has_prop(Display* dpy, int deviceid, Atom prop) const {
+        if (!prop || !pXIGetProperty) return false;
+        Atom actual_type = 0;
+        int actual_fmt = 0;
+        unsigned long nitems = 0;
+        unsigned long bytes_after = 0;
+        unsigned char* data = nullptr;
+        int rc = pXIGetProperty(dpy, deviceid, prop, 0, 0, False, AnyPropertyType,
+                                &actual_type, &actual_fmt, &nitems, &bytes_after, &data);
+        if (data && pXFree) pXFree(data);
+        return (rc == 0 && actual_type != 0);
+    }
+
+    ScrollInputSource classify(Display* dpy, int deviceid) {
+        auto it = device_cache.find(deviceid);
+        if (it != device_cache.end()) return it->second;
+
+        ScrollInputSource res = ScrollInputSource::MouseWheel;
+        if (has_prop(dpy, deviceid, atom_libinput_tap) ||
+            has_prop(dpy, deviceid, atom_synaptics_tap)) {
+            res = ScrollInputSource::Touchpad;
+        } else if (pXIQueryDevice && pXIFreeDeviceInfo) {
+            int n = 0;
+            if (XIDeviceInfo* info = pXIQueryDevice(dpy, deviceid, &n)) {
+                if (n > 0 && info[0].name) {
+                    std::string low(info[0].name);
+                    for (char& ch : low) {
+                        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    }
+                    if (low.find("touchpad") != std::string::npos ||
+                        low.find("trackpad") != std::string::npos ||
+                        low.find("synaptics") != std::string::npos ||
+                        low.find("elan") != std::string::npos ||
+                        low.find("alps") != std::string::npos ||
+                        low.find("bcm5974") != std::string::npos) {
+                        res = ScrollInputSource::Touchpad;
+                    }
+                }
+                pXIFreeDeviceInfo(info);
+            }
+        }
+        device_cache[deviceid] = res;
+        return res;
+    }
+};
+
+Xi2ScrollTracker& xi2_tracker() {
+    static Xi2ScrollTracker t;
+    return t;
+}
+
+} // namespace
+
+void init_scroll_source_tracker(SDL_Window* window) {
+    Xi2ScrollTracker& t = xi2_tracker();
+    if (t.initialized || !window) return;
+    t.initialized = true;
+
+    SDL_SysWMinfo wm{};
+    SDL_VERSION(&wm.version);
+    if (!SDL_GetWindowWMInfo(window, &wm) || wm.subsystem != SDL_SYSWM_X11) {
+        return;
+    }
+
+    void* x11 = dlopen("libX11.so.6", RTLD_LAZY);
+    void* xi = dlopen("libXi.so.6", RTLD_LAZY);
+    if (!x11 || !xi) return;
+
+    t.pXQueryExtension = reinterpret_cast<Xi2ScrollTracker::XQueryExtensionFn>(
+        dlsym(x11, "XQueryExtension"));
+    t.pXInternAtom = reinterpret_cast<Xi2ScrollTracker::XInternAtomFn>(
+        dlsym(x11, "XInternAtom"));
+    t.pXFree = reinterpret_cast<Xi2ScrollTracker::XFreeFn>(dlsym(x11, "XFree"));
+    t.pXGetEventData = reinterpret_cast<Xi2ScrollTracker::XGetEventDataFn>(
+        dlsym(x11, "XGetEventData"));
+    t.pXFreeEventData = reinterpret_cast<Xi2ScrollTracker::XFreeEventDataFn>(
+        dlsym(x11, "XFreeEventData"));
+    t.pXSync = reinterpret_cast<Xi2ScrollTracker::XSyncFn>(dlsym(x11, "XSync"));
+    t.pXSetErrorHandler = reinterpret_cast<Xi2ScrollTracker::XSetErrorHandlerFn>(
+        dlsym(x11, "XSetErrorHandler"));
+    t.pXISelectEvents = reinterpret_cast<Xi2ScrollTracker::XISelectEventsFn>(
+        dlsym(xi, "XISelectEvents"));
+    t.pXIGetSelectedEvents = reinterpret_cast<Xi2ScrollTracker::XIGetSelectedEventsFn>(
+        dlsym(xi, "XIGetSelectedEvents"));
+    t.pXIQueryDevice = reinterpret_cast<Xi2ScrollTracker::XIQueryDeviceFn>(
+        dlsym(xi, "XIQueryDevice"));
+    t.pXIFreeDeviceInfo = reinterpret_cast<Xi2ScrollTracker::XIFreeDeviceInfoFn>(
+        dlsym(xi, "XIFreeDeviceInfo"));
+    t.pXIGetClientPointer = reinterpret_cast<Xi2ScrollTracker::XIGetClientPointerFn>(
+        dlsym(xi, "XIGetClientPointer"));
+    t.pXIGetProperty = reinterpret_cast<Xi2ScrollTracker::XIGetPropertyFn>(
+        dlsym(xi, "XIGetProperty"));
+
+    if (!t.pXQueryExtension || !t.pXInternAtom || !t.pXISelectEvents || !t.pXFree) {
+        return;
+    }
+
+    Display* dpy = wm.info.x11.display;
+    int first_ev = 0, first_err = 0;
+    if (!t.pXQueryExtension(dpy, "XInputExtension", &t.xi_opcode, &first_ev, &first_err)) {
+        return;
+    }
+
+    t.atom_libinput_tap = t.pXInternAtom(dpy, "libinput Tapping Enabled", True);
+    t.atom_synaptics_tap = t.pXInternAtom(dpy, "Synaptics Tap Action", True);
+
+    // Preserve SDL2's existing XInput2 mask on this window (e.g. XI_Touch*) by merging
+    // XI_DeviceChangedMask into XIAllMasterDevices, and guard against X errors.
+    static bool x_err_seen = false;
+    x_err_seen = false;
+    auto err_handler = [](Display*, XErrorEvent*) -> int {
+        x_err_seen = true;
+        return 0;
+    };
+    XErrorHandler prev_handler = t.pXSetErrorHandler ? t.pXSetErrorHandler(err_handler) : nullptr;
+
+    std::vector<unsigned char> merged_mask(XIMaskLen(XI_LASTEVENT), 0);
+    if (t.pXIGetSelectedEvents) {
+        int num_masks = 0;
+        if (XIEventMask* existing = t.pXIGetSelectedEvents(dpy, wm.info.x11.window, &num_masks)) {
+            for (int i = 0; i < num_masks; ++i) {
+                if (existing[i].deviceid == XIAllMasterDevices && existing[i].mask_len > 0 &&
+                    existing[i].mask) {
+                    if (static_cast<size_t>(existing[i].mask_len) > merged_mask.size()) {
+                        merged_mask.resize(static_cast<size_t>(existing[i].mask_len), 0);
+                    }
+                    std::memcpy(merged_mask.data(), existing[i].mask,
+                                static_cast<size_t>(existing[i].mask_len));
+                    break;
+                }
+            }
+            t.pXFree(existing);
+        }
+    }
+    XISetMask(merged_mask.data(), XI_DeviceChanged);
+    XISetMask(merged_mask.data(), XI_Motion);
+
+    XIEventMask evmask{};
+    evmask.deviceid = XIAllMasterDevices;
+    evmask.mask_len = static_cast<int>(merged_mask.size());
+    evmask.mask = merged_mask.data();
+
+    t.pXISelectEvents(dpy, wm.info.x11.window, &evmask, 1);
+    if (t.pXSync) t.pXSync(dpy, False);
+    if (t.pXSetErrorHandler) t.pXSetErrorHandler(prev_handler);
+    if (x_err_seen) return;
+
+    SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
+    t.active = true;
+
+    // Seed initial scroll source: if a touchpad is present and no physical mouse slave exists,
+    // default to Touchpad immediately; otherwise XI_Motion updates it on the very first move.
+    if (t.pXIQueryDevice && t.pXIFreeDeviceInfo) {
+        int n = 0;
+        if (XIDeviceInfo* devs = t.pXIQueryDevice(dpy, XIAllDevices, &n)) {
+            bool any_touchpad = false;
+            bool any_mouse = false;
+            for (int i = 0; i < n; ++i) {
+                if (devs[i].use != XISlavePointer || !devs[i].enabled) continue;
+                if (devs[i].name && std::strstr(devs[i].name, "XTEST")) continue;
+                if (t.classify(dpy, devs[i].deviceid) == ScrollInputSource::Touchpad) {
+                    any_touchpad = true;
+                } else {
+                    any_mouse = true;
+                }
+            }
+            if (any_touchpad && !any_mouse) {
+                t.current.store(ScrollInputSource::Touchpad, std::memory_order_relaxed);
+            }
+            t.pXIFreeDeviceInfo(devs);
+        }
+    }
+}
+
+void process_scroll_source_event(const SDL_Event& e) {
+    Xi2ScrollTracker& t = xi2_tracker();
+    if (!t.active || e.type != SDL_SYSWMEVENT || !e.syswm.msg) return;
+    if (e.syswm.msg->subsystem != SDL_SYSWM_X11) return;
+
+    XEvent xev = e.syswm.msg->msg.x11.event;
+    if (xev.type != GenericEvent || xev.xcookie.extension != t.xi_opcode) return;
+
+    Display* dpy = xev.xany.display;
+    bool need_free = false;
+    if (!xev.xcookie.data && t.pXGetEventData && dpy) {
+        need_free = t.pXGetEventData(dpy, &xev.xcookie);
+    }
+    if (xev.xcookie.data && dpy) {
+        if (xev.xcookie.evtype == XI_DeviceChanged) {
+            const auto* dce = static_cast<const XIDeviceChangedEvent*>(xev.xcookie.data);
+            t.current.store(t.classify(dpy, dce->sourceid), std::memory_order_relaxed);
+        } else if (xev.xcookie.evtype == XI_Motion) {
+            const auto* de = static_cast<const XIDeviceEvent*>(xev.xcookie.data);
+            t.current.store(t.classify(dpy, de->sourceid), std::memory_order_relaxed);
+        }
+    }
+    if (need_free && t.pXFreeEventData && dpy) {
+        t.pXFreeEventData(dpy, &xev.xcookie);
+    }
+}
+
+ScrollInputSource current_scroll_source() noexcept {
+    return xi2_tracker().current.load(std::memory_order_relaxed);
 }
 
 // WPD stubs on Linux (Linux uses gvfs MTP/PTP filesystem mounts instead)

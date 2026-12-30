@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 
 #include <SDL2/SDL.h>
+#include <string>
 
 namespace kujira {
 
@@ -25,6 +26,9 @@ public:
 
     // Each widget answers its own cursor policy from its pointer state.
     virtual bool wants_hand_cursor() const noexcept = 0;
+
+    virtual void clear_hover() noexcept {}
+    virtual std::string effective_tooltip() const { return {}; }
 
     // Returns true if the event was consumed by this widget.
     virtual bool handle_event(const SDL_Event& e) = 0;

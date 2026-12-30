@@ -244,6 +244,7 @@ bool GalleryView::handle_middle_button_input(const SDL_Event& e, const Rect& vie
         autoscroll_.cur_x = e.button.x;
         autoscroll_.cur_y = e.button.y;
         scroll_vel_ = 0.0;
+        wheel_smooth_active_ = false;
         touch_coasting_ = false;
         mouse_drag_armed_ = false;
         mouse_dragging_ = false;
@@ -294,10 +295,48 @@ bool GalleryView::handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect
             }
             return true;
         }
+        const bool has_fractional =
+            (std::abs(raw_wy - std::round(raw_wy)) > 1e-4) ||
+            (std::abs(raw_wy) > 0.0 && std::abs(raw_wy) < 0.99);
+        const bool is_touchpad =
+            (platform::current_scroll_source() == platform::ScrollInputSource::Touchpad) ||
+            has_fractional;
         double wy = reverse_scroll_ ? -raw_wy : raw_wy;
+        const GridLayout& gl = ensure_layout(viewport);
+        const double max_y = std::max(0.0, gl.content_h - viewport.h);
+        if (!wheel_smooth_active_) {
+            wheel_target_y_ = scroll_y_;
+            scroll_vel_ = 0.0;
+        }
+        double step_px = 0.0;
+        if (is_touchpad) {
+            // Velocity-based acceleration + fast 48 rad/s spring to smooth X11-to-VSync event cadence
+            // without perceptible momentum.
+            const uint32_t now_ms = SDL_GetTicks();
+            const uint32_t gap_ms = (tp_wheel_last_ms_ > 0 && now_ms >= tp_wheel_last_ms_)
+                                        ? (now_ms - tp_wheel_last_ms_)
+                                        : 200;
+            if (gap_ms > 180) tp_wheel_vel_ema_ = 0.0;
+            const double dt = std::clamp(static_cast<double>(gap_ms) / 1000.0, 0.005, 0.25);
+            tp_wheel_last_ms_ = now_ms;
+            const double inst_v = std::abs(wy) / dt;
+            tp_wheel_vel_ema_ = (tp_wheel_vel_ema_ < 0.01)
+                                    ? inst_v
+                                    : (0.55 * tp_wheel_vel_ema_ + 0.45 * inst_v);
+            constexpr double kAccelKnee = 6.0;
+            const double accel_gain =
+                (tp_wheel_vel_ema_ > kAccelKnee)
+                    ? (1.0 + static_cast<double>(touchpad_accel_) * ((tp_wheel_vel_ema_ - kAccelKnee) / 24.0))
+                    : 1.0;
+            step_px = wy * accel_gain * 60.0 * static_cast<double>(touchpad_speed_);
+            wheel_omega_ = 48.0;
+        } else {
+            step_px = wy * 105.0 * static_cast<double>(wheel_speed_);
+            wheel_omega_ = 18.0;
+        }
+        wheel_target_y_ = std::clamp(wheel_target_y_ - step_px, 0.0, max_y);
+        wheel_smooth_active_ = true;
         touch_coasting_ = false;
-        scroll_vel_ -= wy * 840.0;
-        scroll_vel_ = std::clamp(scroll_vel_, -6400.0, 6400.0);
         return true;
     }
 
@@ -308,6 +347,7 @@ bool GalleryView::handle_scroll_wheel_touch_input(const SDL_Event& e, const Rect
         const int count = touch_tracker_.on_finger_down(
             e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, win_w, win_h);
         scroll_vel_ = 0.0;
+        wheel_smooth_active_ = false;
         touch_coasting_ = false;
         mouse_drag_armed_ = false;
         mouse_dragging_ = false;

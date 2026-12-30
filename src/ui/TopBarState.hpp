@@ -26,6 +26,11 @@ struct TopBarState {
     bool reverse_scroll = false;
     bool reverse_zoom = false;
     float touch_momentum = 0.0f;
+    float gallery_touchpad_speed = 0.2f;
+    float gallery_wheel_speed = 1.4f;
+    float comic_touchpad_speed = 0.3f;
+    float comic_wheel_speed = 1.5f;
+    float touchpad_accel = 0.6f;
     bool frameless_tiles = false;
     bool remember_light_level = false;
     bool gallery_has_images = false;

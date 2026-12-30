@@ -160,6 +160,8 @@ private:
     void toggle_reverse_scroll();
     void toggle_reverse_zoom();
     void cycle_touch_momentum();
+    void adjust_scroll_speed(ScrollSpeedTarget target, int delta);
+    void sync_scroll_options();
     void cycle_reader_margin();
     void minimize_window();
 

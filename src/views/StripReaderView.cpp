@@ -21,6 +21,7 @@ StripReaderView::StripReaderView() : pool_(2) {
             scroll_y_ = pos;
         }
         scroll_vel_ = 0.0;
+        wheel_smooth_active_ = false;
     });
 }
 
@@ -112,6 +113,7 @@ void StripReaderView::jump_to_page(int zero_based_page) {
     size_t idx = static_cast<size_t>(idx_i);
     current_page_ = idx_i;
     scroll_vel_ = 0.0;
+    wheel_smooth_active_ = false;
 
     if (is_horizontal()) {
         scroll_y_ = 0.0;
@@ -598,9 +600,51 @@ bool StripReaderView::handle_wheel_pan_input(const SDL_Event& e, const Rect& vie
             delta = -raw_wy;
         }
         if (reverse_scroll_) delta = -delta;
+        const bool has_fractional =
+            (std::abs(raw_wy - std::round(raw_wy)) > 1e-4) ||
+            (std::abs(raw_wx - std::round(raw_wx)) > 1e-4) ||
+            (std::abs(raw_wy) > 0.0 && std::abs(raw_wy) < 0.99) ||
+            (std::abs(raw_wx) > 0.0 && std::abs(raw_wx) < 0.99);
+        const bool is_touchpad =
+            (platform::current_scroll_source() == platform::ScrollInputSource::Touchpad) ||
+            has_fractional;
+        const double total = horiz ? compute_total_width(viewport) : compute_total_height(viewport);
+        const int vp_main = horiz ? viewport.w : viewport.h;
+        const double max_main = std::max(0.0, total - vp_main);
+        const double cur_main = horiz ? scroll_x_ : scroll_y_;
+        if (!wheel_smooth_active_) {
+            wheel_target_ = cur_main;
+            scroll_vel_ = 0.0;
+        }
+        double step_px = 0.0;
+        if (is_touchpad) {
+            // Velocity-based acceleration + fast 48 rad/s spring to smooth X11-to-VSync event cadence
+            // without perceptible momentum.
+            const uint32_t now_ms = SDL_GetTicks();
+            const uint32_t gap_ms = (tp_wheel_last_ms_ > 0 && now_ms >= tp_wheel_last_ms_)
+                                        ? (now_ms - tp_wheel_last_ms_)
+                                        : 200;
+            if (gap_ms > 180) tp_wheel_vel_ema_ = 0.0;
+            const double dt = std::clamp(static_cast<double>(gap_ms) / 1000.0, 0.005, 0.25);
+            tp_wheel_last_ms_ = now_ms;
+            const double inst_v = std::abs(delta) / dt;
+            tp_wheel_vel_ema_ = (tp_wheel_vel_ema_ < 0.01)
+                                    ? inst_v
+                                    : (0.55 * tp_wheel_vel_ema_ + 0.45 * inst_v);
+            constexpr double kAccelKnee = 6.0;
+            const double accel_gain =
+                (tp_wheel_vel_ema_ > kAccelKnee)
+                    ? (1.0 + static_cast<double>(touchpad_accel_) * ((tp_wheel_vel_ema_ - kAccelKnee) / 24.0))
+                    : 1.0;
+            step_px = delta * accel_gain * 68.0 * static_cast<double>(touchpad_speed_);
+            wheel_omega_ = 48.0;
+        } else {
+            step_px = delta * 128.0 * static_cast<double>(wheel_speed_);
+            wheel_omega_ = 18.0;
+        }
+        wheel_target_ = std::clamp(wheel_target_ + step_px, 0.0, max_main);
+        wheel_smooth_active_ = true;
         touch_coasting_ = false;
-        scroll_vel_ += delta * 960.0;
-        scroll_vel_ = std::clamp(scroll_vel_, -7200.0, 7200.0);
         return true;
     }
 
@@ -615,6 +659,7 @@ bool StripReaderView::handle_wheel_pan_input(const SDL_Event& e, const Rect& vie
         pan_last_x_ = e.button.x;
         pan_last_y_ = e.button.y;
         scroll_vel_ = 0.0;
+        wheel_smooth_active_ = false;
         touch_coasting_ = false;
         touch_vel_ema_ = 0.0;
         touch_last_ms_ = SDL_GetTicks();
@@ -675,6 +720,7 @@ bool StripReaderView::handle_touch_input(const SDL_Event& e, const Rect& viewpor
     if (e.type == SDL_FINGERDOWN) {
         touch_tracker_.on_finger_down(e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, win_w, win_h);
         scroll_vel_ = 0.0;
+        wheel_smooth_active_ = false;
         touch_coasting_ = false;
         pan_dragging_ = false;
         pan_drag_from_touch_ = false;
@@ -877,6 +923,27 @@ bool StripReaderView::update(double dt_seconds, const Rect& viewport, SDL_Render
             clamp_scroll(viewport);
         }
         animating = true;
+    } else if (wheel_smooth_active_) {
+        const bool horiz = is_horizontal();
+        const double total = horiz ? compute_total_width(viewport) : compute_total_height(viewport);
+        const int vp_main = horiz ? viewport.w : viewport.h;
+        const double max_main = std::max(0.0, total - vp_main);
+        wheel_target_ = std::clamp(wheel_target_, 0.0, max_main);
+        double& cur_main = horiz ? scroll_x_ : scroll_y_;
+        const double omega = wheel_omega_;
+        const double disp = cur_main - wheel_target_;
+        if (std::abs(disp) <= 0.25 && std::abs(scroll_vel_) <= 1.0) {
+            cur_main = wheel_target_;
+            scroll_vel_ = 0.0;
+            wheel_smooth_active_ = false;
+        } else {
+            const double decay = std::exp(-omega * dt_seconds);
+            const double temp = (scroll_vel_ + omega * disp) * dt_seconds;
+            scroll_vel_ = (scroll_vel_ - omega * temp) * decay;
+            cur_main = wheel_target_ + (disp + temp) * decay;
+            animating = true;
+        }
+        clamp_scroll(viewport);
     } else if (std::abs(scroll_vel_) > 0.5) {
         // Viscous + constant kinetic (Coulomb) friction: dv/dt = -k*v - c*sign(v)
         // Gives a generous high-speed glide and a crisp, finite-time stop without a long

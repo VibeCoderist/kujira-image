@@ -239,6 +239,7 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     SDL_EventState(SDL_FINGERUP, SDL_ENABLE);
     SDL_EventState(SDL_FINGERMOTION, SDL_ENABLE);
     SDL_EventState(SDL_MULTIGESTURE, SDL_ENABLE);
+    platform::init_scroll_source_tracker(window_);
 
     cursor_arrow_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
     cursor_hand_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
@@ -267,10 +268,12 @@ bool App::init(const std::vector<fs::path>& cli_paths, const fs::path& import_te
     gallery_.set_tile_size(settings_.thumb_size, ww, std::max(1, wh - TopBar::kMainHeight));
     gallery_.set_frameless_tiles(settings_.frameless_gallery_tiles);
     gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                settings_.touch_momentum);
+                                settings_.touch_momentum, settings_.gallery_wheel_speed,
+                                settings_.gallery_touchpad_speed, settings_.touchpad_accel);
     lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
     strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                     settings_.touch_momentum);
+                                     settings_.touch_momentum, settings_.comic_wheel_speed,
+                                     settings_.comic_touchpad_speed, settings_.touchpad_accel);
 
     wire_callbacks();
 

@@ -31,6 +31,11 @@ struct Settings {
     bool reverse_scroll = false; // Invert mouse-wheel scroll direction (vertical & horizontal)
     bool reverse_zoom = false; // Invert mouse-wheel zoom direction
     float touch_momentum = 1.5f; // Touch flick inertia multiplier (0.0 = Off .. 3.0)
+    float gallery_touchpad_speed = 0.2f; // Gallery touchpad scroll speed (0.1 .. 3.0)
+    float gallery_wheel_speed = 1.4f;    // Gallery mouse-wheel scroll speed (0.2 .. 3.0)
+    float comic_touchpad_speed = 0.3f;   // Comic/strip touchpad scroll speed (0.1 .. 3.0)
+    float comic_wheel_speed = 1.5f;      // Comic/strip mouse-wheel scroll speed (0.2 .. 3.0)
+    float touchpad_accel = 0.6f;         // Touchpad fast-swipe acceleration factor (0.0 .. 10.0)
     bool remember_light_level = false; // If true, preserve dimmer/light level across sessions/books
     int strip_dimmer = 0; // 0..210 night-reading dimmer overlay alpha
     bool import_use_subfolders = true; // Organize camera imports into date subfolders

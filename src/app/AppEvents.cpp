@@ -173,6 +173,10 @@ void App::process_event(const SDL_Event& e, EventEffect& effect) {
 }
 
 bool App::handle_system_events(const SDL_Event& e, EventEffect& effect) {
+            if (e.type == SDL_SYSWMEVENT) {
+                platform::process_scroll_source_event(e);
+                return false;
+            }
             if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_KEYDOWN) {
                 slideshow_idle_sec_ = 0.0;
                 if (slideshow_chrome_hidden_) {

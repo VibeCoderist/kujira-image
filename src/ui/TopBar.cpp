@@ -102,6 +102,54 @@ TopBar::TopBar()
         btn_preset_[i].set_label(tr("preset." + std::to_string(i),
                                     preset_name(static_cast<PhotoPreset>(i))));
     }
+
+    mode_widgets_ = {
+        &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_,
+        &btn_strip_mode_, &slider_thumb_size_,
+        &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
+        &btn_fav_, &btn_info_, &btn_edit_, &btn_fit_,
+        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_,
+        &btn_filter_clear_, &btn_filter_kind_[0], &btn_filter_kind_[1],
+        &btn_filter_kind_[2], &btn_filter_kind_[3],
+        &btn_prev_chapter_, &btn_next_chapter_, &btn_reader_flow_, &btn_reader_margin_,
+        &slider_reader_zoom_, &btn_dim_minus_, &btn_dim_plus_,
+    };
+    main_bar_widgets_ = {
+        &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
+        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_,
+        &btn_strip_mode_, &slider_thumb_size_,
+        &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
+        &btn_fav_, &btn_info_, &btn_edit_, &btn_fit_,
+        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_,
+        &btn_prev_chapter_, &btn_next_chapter_, &btn_reader_flow_, &btn_reader_margin_,
+        &slider_reader_zoom_, &btn_dim_minus_, &btn_dim_plus_,
+        &btn_fullscreen_, &btn_theme_, &btn_menu_,
+        &btn_win_min_, &btn_win_max_, &btn_win_close_,
+    };
+    edit_bar_widgets_ = {
+        &slider_brightness_, &slider_contrast_, &slider_saturation_, &slider_warmth_,
+        &btn_auto_enhance_, &btn_edit_more_, &btn_crop_, &btn_crop_aspect_,
+        &btn_compare_, &btn_save_copy_,
+    };
+    edit_more_widgets_ = {
+        &slider_exposure_, &slider_shadows_, &slider_highlights_,
+        &slider_sharpen_, &slider_vignette_, &slider_straighten_,
+        &btn_preset_[0], &btn_preset_[1], &btn_preset_[2],
+        &btn_preset_[3], &btn_preset_[4], &btn_preset_[5],
+        &btn_rot_ccw_, &btn_rot_cw_, &btn_flip_h_,
+        &btn_undo_, &btn_redo_, &btn_reset_edit_,
+    };
+    filter_widgets_ = {
+        &btn_filter_clear_, &btn_filter_kind_[0], &btn_filter_kind_[1],
+        &btn_filter_kind_[2], &btn_filter_kind_[3],
+    };
+    for (Widget* w : main_bar_widgets_.widgets()) bar_event_widgets_.add(w);
+    for (Widget* w : edit_bar_widgets_.widgets()) bar_event_widgets_.add(w);
+    for (Widget* w : filter_widgets_.widgets()) bar_event_widgets_.add(w);
+    for (Widget* w : bar_event_widgets_.widgets()) all_widgets_.add(w);
+    for (Widget* w : edit_more_widgets_.widgets()) all_widgets_.add(w);
+
     apply_language();
 }
 
@@ -178,20 +226,7 @@ void TopBar::apply_language() {
 
 void TopBar::clear_hover() noexcept {
     whale_hovered_ = false;
-    Button* btns[] = {
-        &btn_back_, &btn_root_switcher_, &btn_add_folder_, &btn_device_import_,
-        &btn_sort_, &btn_sort_dir_, &btn_expand_folders_, &btn_file_manager_, &btn_strip_mode_,
-        &btn_fullscreen_, &btn_theme_, &btn_menu_,
-        &btn_win_min_, &btn_win_max_, &btn_win_close_,
-        &btn_imp_new_, &btn_imp_all_, &btn_imp_none_, &btn_imp_opts_, &btn_imp_go_,
-        &btn_fav_, &btn_info_, &btn_edit_, &btn_fit_,
-        &btn_sel_copy_, &btn_sel_move_, &btn_sel_fav_, &btn_sel_trash_,
-        &btn_prev_chapter_, &btn_next_chapter_, &btn_reader_flow_, &btn_reader_margin_,
-        &btn_dim_minus_, &btn_dim_plus_,
-    };
-    for (Button* b : btns) {
-        b->clear_hover();
-    }
+    all_widgets_.clear_hover();
 }
 
 void TopBar::close_dropdown() noexcept {
@@ -629,11 +664,21 @@ void TopBar::set_reader_options(StripDirection dir, int page_margin_px) {
 void TopBar::set_scroll_options(bool manga_rtl,
                                 bool reverse_scroll,
                                 bool reverse_zoom,
-                                float touch_momentum) {
+                                float touch_momentum,
+                                float gallery_touchpad_speed,
+                                float gallery_wheel_speed,
+                                float comic_touchpad_speed,
+                                float comic_wheel_speed,
+                                float touchpad_accel) {
     manga_rtl_ = manga_rtl;
     reverse_scroll_ = reverse_scroll;
     reverse_zoom_ = reverse_zoom;
     touch_momentum_ = touch_momentum;
+    gallery_touchpad_speed_ = gallery_touchpad_speed;
+    gallery_wheel_speed_ = gallery_wheel_speed;
+    comic_touchpad_speed_ = comic_touchpad_speed;
+    comic_wheel_speed_ = comic_wheel_speed;
+    touchpad_accel_ = touchpad_accel;
     if (hamburger_.open) rebuild_menu_rows();
 }
 
@@ -800,6 +845,7 @@ void TopBar::rebuild_menu_rows() {
     for (size_t i = 0; i < devices_.size(); ++i) {
         add(kMenuDeviceBase + static_cast<int>(i),
             tr_fmt("menu.import_device", platform::device_display_name(devices_[i])));
+        hamburger_.rows.back().accent_text = true;
     }
     add(kMenuImportFolder, tr("menu.import_folder"));
 
@@ -872,8 +918,34 @@ void TopBar::rebuild_reader_submenu_rows(int anchor_y) {
         return std::string(buf);
     };
 
+    auto format_speed = [](float v) -> std::string {
+        char buf[16]{};
+        std::snprintf(buf, sizeof(buf), "%.1fx", static_cast<double>(v));
+        return std::string(buf);
+    };
+    auto add_stepper = [&](int id, std::string label, float val) {
+        MenuItemRow r;
+        r.rect = Rect{sub_x + 6, cy, sub_w - 12, row_h};
+        r.action = id;
+        r.label = std::move(label);
+        r.stepper = true;
+        r.value_text = format_speed(val);
+        reader_submenu_.rows.push_back(std::move(r));
+        cy += row_h + 2;
+    };
+
     add_sub(kMenuComicMargin, tr_fmt("menu.comic_margin", std::to_string(reader_page_margin_)));
     add_sub(kMenuTouchMomentum, tr_fmt("menu.touch_momentum", format_momentum()));
+    add_stepper(kMenuGalleryTouchpadSpeed,
+                tr("menu.gallery_touchpad_speed", "Gallery touchpad"), gallery_touchpad_speed_);
+    add_stepper(kMenuGalleryWheelSpeed,
+                tr("menu.gallery_wheel_speed", "Gallery wheel"), gallery_wheel_speed_);
+    add_stepper(kMenuComicTouchpadSpeed,
+                tr("menu.comic_touchpad_speed", "Comic touchpad"), comic_touchpad_speed_);
+    add_stepper(kMenuComicWheelSpeed,
+                tr("menu.comic_wheel_speed", "Comic wheel"), comic_wheel_speed_);
+    add_stepper(kMenuTouchpadAccel,
+                tr("menu.touchpad_accel", "Touchpad accel"), touchpad_accel_);
     add_sub(kMenuMangaRtl, tr("menu.manga_rtl"), true, manga_rtl_);
     add_sub(kMenuReverseScroll, tr("menu.reverse_scroll"), true, reverse_scroll_);
     add_sub(kMenuReverseZoom, tr("menu.reverse_zoom"), true, reverse_zoom_);
@@ -912,7 +984,9 @@ void TopBar::apply(const TopBarState& state) {
     set_thumb_size(state.thumb_size);
     set_reader_options(state.strip_direction, state.strip_page_margin);
     set_scroll_options(state.manga_rtl, state.reverse_scroll, state.reverse_zoom,
-                        state.touch_momentum);
+                       state.touch_momentum, state.gallery_touchpad_speed,
+                       state.gallery_wheel_speed, state.comic_touchpad_speed,
+                       state.comic_wheel_speed, state.touchpad_accel);
     set_frameless_tiles(state.frameless_tiles);
     set_remember_light_level(state.remember_light_level);
     set_gallery_has_images(state.gallery_has_images);

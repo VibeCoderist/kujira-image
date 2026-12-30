@@ -302,8 +302,13 @@ bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& vie
             e.tfinger.fingerId, e.tfinger.x, e.tfinger.y, win_w, win_h);
         if (count >= 2) {
             panning_ = false;
+            touch_swipe_active_ = false;
             return true;
         }
+        touch_swipe_active_ = (zoom_ <= 1.02);
+        touch_swipe_dx_ = 0.0;
+        touch_swipe_dy_ = 0.0;
+        touch_swipe_start_ms_ = SDL_GetTicks();
         return false;
     }
 
@@ -314,6 +319,7 @@ bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& vie
             win_w, win_h, dx_norm, dy_norm, scale, cx_px, cy_px);
         if (touch_tracker_.active_count() >= 2) {
             panning_ = false;
+            touch_swipe_active_ = false;
             if (got_pinch) {
                 int anchor_x = std::clamp(static_cast<int>(std::lround(cx_px)),
                                           viewport.x, viewport.x + viewport.w);
@@ -324,14 +330,44 @@ bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& vie
             return true;
         }
         if (zoom_ > 1.02 && !panning_) {
-            pan_x_ += dx_norm * static_cast<double>(win_w);
-            pan_y_ += dy_norm * static_cast<double>(win_h);
+            touch_swipe_active_ = false;
+            const double dx_px = dx_norm * static_cast<double>(win_w);
+            const double dy_px = dy_norm * static_cast<double>(win_h);
+            pan_x_ += dx_px;
+            pan_y_ += dy_px;
+            if (std::hypot(dx_px, dy_px) > 2.0) {
+                last_click_ticks_ = 0;
+            }
+            return true;
+        }
+        if (touch_swipe_active_ && zoom_ <= 1.02) {
+            const double dx_px = dx_norm * static_cast<double>(win_w);
+            const double dy_px = dy_norm * static_cast<double>(win_h);
+            touch_swipe_dx_ += dx_px;
+            touch_swipe_dy_ += dy_px;
+            if (std::hypot(touch_swipe_dx_, touch_swipe_dy_) > 10.0) {
+                last_click_ticks_ = 0;
+            }
             return true;
         }
     }
 
     if (e.type == SDL_FINGERUP && !crop_mode_) {
-        touch_tracker_.on_finger_up(e.tfinger.fingerId, win_w, win_h);
+        const int count = touch_tracker_.on_finger_up(e.tfinger.fingerId, win_w, win_h);
+        if (count == 0 && touch_swipe_active_) {
+            touch_swipe_active_ = false;
+            const uint32_t elapsed_ms = SDL_GetTicks() - touch_swipe_start_ms_;
+            if (zoom_ <= 1.02 && elapsed_ms <= 700 &&
+                std::abs(touch_swipe_dx_) >= 60.0 &&
+                std::abs(touch_swipe_dx_) > std::abs(touch_swipe_dy_) * 1.35) {
+                if (touch_swipe_dx_ < 0.0) {
+                    next_image(false);
+                } else {
+                    prev_image();
+                }
+                return true;
+            }
+        }
         return false;
     }
 
@@ -352,6 +388,8 @@ bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& vie
 }
 
 bool LightboxView::handle_button_input(const SDL_Event& e, const Rect& viewport) {
+    const bool native_touch_owns_mouse =
+        (touch_tracker_.active_count() > 0 || touch_tracker_.seen_any_finger());
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         if (touch_tracker_.active_count() >= 2) return true;
         if (!viewport.contains(e.button.x, e.button.y)) return false;
@@ -367,10 +405,13 @@ bool LightboxView::handle_button_input(const SDL_Event& e, const Rect& viewport)
         }
         if (!crop_mode_) {
             uint32_t now_ms = SDL_GetTicks();
+            const bool is_touch_tap = (e.button.which == SDL_TOUCH_MOUSEID);
+            const uint32_t tol_ms = is_touch_tap ? 420 : 360;
+            const int tol_px = is_touch_tap ? 40 : 10;
             bool is_double = (last_click_ticks_ != 0) &&
-                             (now_ms - last_click_ticks_ <= 360) &&
-                             (std::abs(e.button.x - last_click_x_) <= 10) &&
-                             (std::abs(e.button.y - last_click_y_) <= 10);
+                             (now_ms - last_click_ticks_ <= tol_ms) &&
+                             (std::abs(e.button.x - last_click_x_) <= tol_px) &&
+                             (std::abs(e.button.y - last_click_y_) <= tol_px);
             if (is_double) {
                 // Consume the double-click so a 3rd click does NOT immediately zoom again!
                 last_click_ticks_ = 0;
@@ -385,7 +426,8 @@ bool LightboxView::handle_button_input(const SDL_Event& e, const Rect& viewport)
             last_click_x_ = e.button.x;
             last_click_y_ = e.button.y;
         }
-        if (!crop_mode_ && zoom_ > 1.02) {
+        if (!crop_mode_ && zoom_ > 1.02 &&
+            !(e.button.which == SDL_TOUCH_MOUSEID && native_touch_owns_mouse)) {
             panning_ = true;
             pan_last_x_ = e.button.x;
             pan_last_y_ = e.button.y;

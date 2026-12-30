@@ -1,4 +1,6 @@
 #include "ui/Theme.hpp"
+#include "ui/FontManager.hpp"
+#include "ui/VectorIcons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -567,6 +569,110 @@ SDL_Rect cover_source_rect(int src_w, int src_h, int dst_w, int dst_h) noexcept 
         int crop_h = std::max(1, static_cast<int>(std::lround(src_w / dst_aspect)));
         return SDL_Rect{0, (src_h - crop_h) / 2, src_w, crop_h};
     }
+}
+
+void draw_panel(SDL_Renderer* r,
+                const Rect& rect,
+                int radius,
+                Color bg,
+                Color border,
+                uint8_t shadow_alpha,
+                int shadow_dx,
+                int shadow_dy) {
+    if (shadow_alpha > 0) {
+        fill_rounded_rect(r,
+                          Rect{rect.x + shadow_dx, rect.y + shadow_dy, rect.w, rect.h},
+                          radius,
+                          Color{0, 0, 0, shadow_alpha});
+    }
+    fill_rounded_rect(r, rect, radius, bg);
+    draw_rounded_rect(r, rect, radius, border);
+}
+
+void draw_toggle_switch(SDL_Renderer* r,
+                        const Rect& pill,
+                        bool checked,
+                        const ThemePalette& theme) {
+    fill_rounded_rect(r, pill, pill.h / 2, checked ? theme.accent : theme.slider_track);
+    const float half_h = static_cast<float>(pill.h) * 0.5f;
+    const float kx = checked ? (static_cast<float>(pill.x + pill.w) - half_h)
+                             : (static_cast<float>(pill.x) + half_h);
+    const float ky = static_cast<float>(pill.y) + half_h;
+    fill_circle_f(r, kx, ky, 6.25f, Color{248, 252, 255, 255});
+}
+
+void draw_checkbox(SDL_Renderer* r,
+                   const Rect& rect,
+                   int radius,
+                   bool checked,
+                   Color unchecked_bg,
+                   Color unchecked_border,
+                   const ThemePalette& theme,
+                   bool fill_unchecked) {
+    if (checked) {
+        fill_rounded_rect(r, rect, radius, theme.accent);
+        const int inset = std::max(2, rect.w / 5);
+        vector_icons::draw(r, IconKind::Save,
+                           Rect{rect.x + inset, rect.y + inset,
+                                std::max(1, rect.w - inset * 2), std::max(1, rect.h - inset * 2)},
+                           theme.text_on_accent);
+    } else {
+        if (fill_unchecked) {
+            fill_rounded_rect(r, rect, radius, unchecked_bg);
+        }
+        draw_rounded_rect(r, rect, radius, unchecked_border);
+    }
+}
+
+void draw_chevron(SDL_Renderer* r,
+                  int cx,
+                  int cy,
+                  ChevronDir dir,
+                  int half_w,
+                  int half_h,
+                  Color c) {
+    set_color(r, c);
+    switch (dir) {
+    case ChevronDir::Right:
+        SDL_RenderDrawLine(r, cx - half_w, cy - half_h, cx + half_w, cy);
+        SDL_RenderDrawLine(r, cx + half_w, cy, cx - half_w, cy + half_h);
+        SDL_RenderDrawLine(r, cx - half_w + 1, cy - half_h, cx + half_w + 1, cy);
+        SDL_RenderDrawLine(r, cx + half_w + 1, cy, cx - half_w + 1, cy + half_h);
+        break;
+    case ChevronDir::Left:
+        SDL_RenderDrawLine(r, cx + half_w, cy - half_h, cx - half_w, cy);
+        SDL_RenderDrawLine(r, cx - half_w, cy, cx + half_w, cy + half_h);
+        SDL_RenderDrawLine(r, cx + half_w - 1, cy - half_h, cx - half_w - 1, cy);
+        SDL_RenderDrawLine(r, cx - half_w - 1, cy, cx + half_w - 1, cy + half_h);
+        break;
+    case ChevronDir::Down:
+        SDL_RenderDrawLine(r, cx - half_w, cy - half_h, cx, cy + half_h);
+        SDL_RenderDrawLine(r, cx, cy + half_h, cx + half_w, cy - half_h);
+        SDL_RenderDrawLine(r, cx - half_w, cy - half_h + 1, cx, cy + half_h + 1);
+        SDL_RenderDrawLine(r, cx, cy + half_h + 1, cx + half_w, cy - half_h + 1);
+        break;
+    case ChevronDir::Up:
+        SDL_RenderDrawLine(r, cx - half_w, cy + half_h, cx, cy - half_h);
+        SDL_RenderDrawLine(r, cx, cy - half_h, cx + half_w, cy + half_h);
+        SDL_RenderDrawLine(r, cx - half_w, cy + half_h - 1, cx, cy - half_h - 1);
+        SDL_RenderDrawLine(r, cx, cy - half_h - 1, cx + half_w, cy + half_h - 1);
+        break;
+    }
+}
+
+void draw_text_centered(SDL_Renderer* r,
+                        FontManager& fonts,
+                        const std::string& text,
+                        const Rect& bounds,
+                        int font_size,
+                        Color c,
+                        int y_offset) {
+    int tw = 0, th = 0;
+    fonts.measure(text, font_size, tw, th);
+    fonts.draw_text(r, text,
+                    bounds.x + (bounds.w - tw) / 2,
+                    bounds.y + (bounds.h - th) / 2 + y_offset,
+                    font_size, c);
 }
 
 } // namespace ui_draw

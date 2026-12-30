@@ -5,6 +5,7 @@
 #include "ui/Button.hpp"
 #include "ui/MenuModel.hpp"
 #include "ui/Slider.hpp"
+#include "ui/WidgetGroup.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -24,6 +25,14 @@ enum class TopBarMode {
     Import,
     Lightbox,
     StripReader,
+};
+
+enum class ScrollSpeedTarget {
+    GalleryTouchpad,
+    GalleryWheel,
+    ComicTouchpad,
+    ComicWheel,
+    TouchpadAccel,
 };
 
 struct TopBarCallbacks {
@@ -104,6 +113,7 @@ struct TopBarCallbacks {
     std::function<void()> on_toggle_reverse_scroll;
     std::function<void()> on_toggle_reverse_zoom;
     std::function<void()> on_cycle_touch_momentum;
+    std::function<void(ScrollSpeedTarget, int delta)> on_scroll_speed_delta;
     std::function<void()> on_prev_chapter;
     std::function<void()> on_next_chapter;
     std::function<void()> on_toggle_fullscreen;
@@ -159,7 +169,15 @@ public:
 
     void set_reader_zoom(float zoom);
     void set_reader_options(StripDirection dir, int page_margin_px);
-    void set_scroll_options(bool manga_rtl, bool reverse_scroll, bool reverse_zoom, float touch_momentum);
+    void set_scroll_options(bool manga_rtl,
+                            bool reverse_scroll,
+                            bool reverse_zoom,
+                            float touch_momentum,
+                            float gallery_touchpad_speed = 0.2f,
+                            float gallery_wheel_speed = 1.4f,
+                            float comic_touchpad_speed = 0.3f,
+                            float comic_wheel_speed = 1.5f,
+                            float touchpad_accel = 0.6f);
     void set_chapter_nav(bool has_prev, bool has_next);
     void set_filter_state(bool open,
                           const std::string& query,
@@ -447,6 +465,11 @@ private:
     bool reverse_scroll_ = false;
     bool reverse_zoom_ = false;
     float touch_momentum_ = 1.5f;
+    float gallery_touchpad_speed_ = 0.2f;
+    float gallery_wheel_speed_ = 1.4f;
+    float comic_touchpad_speed_ = 0.3f;
+    float comic_wheel_speed_ = 1.5f;
+    float touchpad_accel_ = 0.6f;
     HamburgerMenuState hamburger_;
     Rect menu_rect_{};
     LangSubmenuState lang_submenu_;
@@ -460,6 +483,15 @@ private:
     Rect imp_dest_btn_rect_{};
     Rect imp_sub_toggle_rect_{};
     Rect imp_naming_rects_[3]{};
+
+    // Composite widget groups (populated in TopBar::TopBar)
+    WidgetGroup mode_widgets_;
+    WidgetGroup main_bar_widgets_;
+    WidgetGroup edit_bar_widgets_;
+    WidgetGroup edit_more_widgets_;
+    WidgetGroup filter_widgets_;
+    WidgetGroup bar_event_widgets_;
+    WidgetGroup all_widgets_;
 };
 
 } // namespace kujira

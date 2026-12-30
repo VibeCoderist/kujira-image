@@ -169,6 +169,16 @@ bool Settings::load(const fs::path& file_path) {
             reverse_zoom = (val == "true" || val == "1" || val == "yes");
         } else if (key == "touch_momentum") {
             try { touch_momentum = std::clamp(std::stof(val), 0.0f, 3.0f); } catch (...) {}
+        } else if (key == "gallery_touchpad_speed") {
+            try { gallery_touchpad_speed = std::clamp(std::stof(val), 0.1f, 3.0f); } catch (...) {}
+        } else if (key == "gallery_wheel_speed" || key == "gallery_scroll_speed") {
+            try { gallery_wheel_speed = std::clamp(std::stof(val), 0.2f, 3.0f); } catch (...) {}
+        } else if (key == "comic_touchpad_speed") {
+            try { comic_touchpad_speed = std::clamp(std::stof(val), 0.1f, 3.0f); } catch (...) {}
+        } else if (key == "comic_wheel_speed" || key == "comic_scroll_speed") {
+            try { comic_wheel_speed = std::clamp(std::stof(val), 0.2f, 3.0f); } catch (...) {}
+        } else if (key == "touchpad_accel") {
+            try { touchpad_accel = std::clamp(std::stof(val), 0.0f, 10.0f); } catch (...) {}
         } else if (key == "remember_light_level") {
             remember_light_level = (val == "true" || val == "1" || val == "yes");
         } else if (key == "strip_dimmer") {
@@ -236,6 +246,11 @@ bool Settings::save(const fs::path& file_path) const {
     out << "reverse_scroll = " << (reverse_scroll ? "true" : "false") << "\n";
     out << "reverse_zoom = " << (reverse_zoom ? "true" : "false") << "\n";
     out << "touch_momentum = " << touch_momentum << "\n";
+    out << "gallery_touchpad_speed = " << gallery_touchpad_speed << "\n";
+    out << "gallery_wheel_speed = " << gallery_wheel_speed << "\n";
+    out << "comic_touchpad_speed = " << comic_touchpad_speed << "\n";
+    out << "comic_wheel_speed = " << comic_wheel_speed << "\n";
+    out << "touchpad_accel = " << touchpad_accel << "\n";
     out << "remember_light_level = " << (remember_light_level ? "true" : "false") << "\n";
     if (remember_light_level) {
         out << "strip_dimmer = " << strip_dimmer << "\n";

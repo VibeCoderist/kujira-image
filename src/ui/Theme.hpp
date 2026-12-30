@@ -3,8 +3,11 @@
 #include "core/Types.hpp"
 
 #include <SDL2/SDL.h>
+#include <string>
 
 namespace kujira {
+
+class FontManager;
 
 struct ThemePalette {
     Color bg;             // Main canvas background
@@ -68,6 +71,52 @@ Rect fit_aspect(int src_w, int src_h, const Rect& bounds) noexcept;
 
 // Computes aspect-filling source crop rect (for neat 2x2 collage cells).
 SDL_Rect cover_source_rect(int src_w, int src_h, int dst_w, int dst_h) noexcept;
+
+enum class ChevronDir { Left, Right, Up, Down };
+
+// Renders a floating panel with drop shadow, rounded fill, and border.
+void draw_panel(SDL_Renderer* r,
+                const Rect& rect,
+                int radius,
+                Color bg,
+                Color border,
+                uint8_t shadow_alpha = 105,
+                int shadow_dx = 2,
+                int shadow_dy = 4);
+
+// Renders a pill toggle switch (track + circular knob).
+void draw_toggle_switch(SDL_Renderer* r,
+                        const Rect& pill,
+                        bool checked,
+                        const ThemePalette& theme);
+
+// Renders a rounded checkbox with Save/Checkmark icon when checked.
+void draw_checkbox(SDL_Renderer* r,
+                   const Rect& rect,
+                   int radius,
+                   bool checked,
+                   Color unchecked_bg,
+                   Color unchecked_border,
+                   const ThemePalette& theme,
+                   bool fill_unchecked = false);
+
+// Renders a 2px-thick directional chevron centered at (cx, cy).
+void draw_chevron(SDL_Renderer* r,
+                  int cx,
+                  int cy,
+                  ChevronDir dir,
+                  int half_w,
+                  int half_h,
+                  Color c);
+
+// Measures `text` and draws it centered inside `bounds`.
+void draw_text_centered(SDL_Renderer* r,
+                        FontManager& fonts,
+                        const std::string& text,
+                        const Rect& bounds,
+                        int font_size,
+                        Color c,
+                        int y_offset = 0);
 
 } // namespace ui_draw
 

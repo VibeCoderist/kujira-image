@@ -89,6 +89,8 @@ public:
 
     void reset_zoom();
     double zoom() const noexcept { return zoom_; }
+    double pan_x() const noexcept { return pan_x_; }
+    double pan_y() const noexcept { return pan_y_; }
     void rotate_cw();
     void rotate_ccw();
     void flip_h();
@@ -263,6 +265,10 @@ private:
     int pan_last_x_ = 0;
     int pan_last_y_ = 0;
     TouchTracker touch_tracker_;
+    bool touch_swipe_active_ = false;
+    double touch_swipe_dx_ = 0.0;
+    double touch_swipe_dy_ = 0.0;
+    uint32_t touch_swipe_start_ms_ = 0;
 
     // Explicit double-click state (avoids SDL2 cumulative clicks==3 single-click zoom bug)
     uint32_t last_click_ticks_ = 0;

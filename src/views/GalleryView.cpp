@@ -426,6 +426,7 @@ void GalleryView::set_scroll_y(double y) noexcept {
     scroll_y_ = std::max(0.0, y);
     last_frame_scroll_y_ = scroll_y_;
     scroll_vel_ = 0.0;
+    wheel_smooth_active_ = false;
     scroll_settle_sec_ = kScrollSettleDelaySec;
 }
 
@@ -471,6 +472,23 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
             scroll_y_ += auto_vel * dt_seconds;
         }
         animating = true;
+    } else if (wheel_smooth_active_) {
+        const GridLayout& gl = ensure_layout(viewport);
+        const double max_y = std::max(0.0, gl.content_h - viewport.h);
+        wheel_target_y_ = std::clamp(wheel_target_y_, 0.0, max_y);
+        const double omega = wheel_omega_;
+        const double disp = scroll_y_ - wheel_target_y_;
+        if (std::abs(disp) <= 0.25 && std::abs(scroll_vel_) <= 1.0) {
+            scroll_y_ = wheel_target_y_;
+            scroll_vel_ = 0.0;
+            wheel_smooth_active_ = false;
+        } else {
+            const double decay = std::exp(-omega * dt_seconds);
+            const double temp = (scroll_vel_ + omega * disp) * dt_seconds;
+            scroll_vel_ = (scroll_vel_ - omega * temp) * decay;
+            scroll_y_ = wheel_target_y_ + (disp + temp) * decay;
+            animating = true;
+        }
     } else if (std::abs(scroll_vel_) > 0.5) {
         // Viscous + constant kinetic (Coulomb) friction: dv/dt = -k*v - c*sign(v)
         // Eliminates the long exponential <1 px/frame crawl tail while landing cleanly at zero.
@@ -520,6 +538,23 @@ bool GalleryView::update(double dt_seconds, const Rect& viewport) {
 
     if (autoscroll_.active) {
         pan_vel_y_ = auto_vel;
+    } else if (wheel_smooth_active_) {
+        const GridLayout& gl = ensure_layout(viewport);
+        const double max_y = std::max(0.0, gl.content_h - viewport.h);
+        wheel_target_y_ = std::clamp(wheel_target_y_, 0.0, max_y);
+        const double omega = wheel_omega_;
+        const double disp = scroll_y_ - wheel_target_y_;
+        if (std::abs(disp) <= 0.25 && std::abs(scroll_vel_) <= 1.0) {
+            scroll_y_ = wheel_target_y_;
+            scroll_vel_ = 0.0;
+            wheel_smooth_active_ = false;
+        } else {
+            const double decay = std::exp(-omega * dt_seconds);
+            const double temp = (scroll_vel_ + omega * disp) * dt_seconds;
+            scroll_vel_ = (scroll_vel_ - omega * temp) * decay;
+            scroll_y_ = wheel_target_y_ + (disp + temp) * decay;
+            animating = true;
+        }
     } else if (std::abs(scroll_vel_) > 0.5) {
         pan_vel_y_ = scroll_vel_;
     } else if (scroll_delta > 0.25) {

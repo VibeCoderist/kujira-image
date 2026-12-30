@@ -639,6 +639,10 @@ bool is_ctrl_pressed() {
     return ((SDL_GetModState() & KMOD_CTRL) != 0) || ((GetKeyState(VK_CONTROL) & 0x8000) != 0);
 }
 
+void init_scroll_source_tracker(SDL_Window* /*window*/) {}
+void process_scroll_source_event(const SDL_Event& /*e*/) {}
+ScrollInputSource current_scroll_source() noexcept { return ScrollInputSource::Unknown; }
+
 void set_device_debug_logging(bool /*enabled*/) {}
 void set_video_debug_logging(bool /*enabled*/) {}
 

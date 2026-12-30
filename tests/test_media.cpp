@@ -575,6 +575,23 @@ void test_scale_2500_images_and_whale_loader() {
         CHECK(gv.handle_event(ke, vp));
         CHECK(gv.scroll_y() == 0.0);
 
+        // Slow fractional touchpad wheel events use a sub-linear low-increment curve
+        // while keeping normal swipes responsive, and respect gallery scroll_speed
+        {
+            SDL_Event pw{};
+            pw.type = SDL_MOUSEWHEEL;
+            pw.wheel.preciseY = -0.05f;
+            double prev_y = gv.scroll_y();
+            for (int k = 0; k < 10; ++k) {
+                CHECK(gv.handle_event(pw, vp));
+                gv.update(0.016, vp);
+                CHECK(gv.scroll_y() > prev_y);
+                prev_y = gv.scroll_y();
+            }
+            CHECK(gv.scroll_y() > 2.5 && gv.scroll_y() < 10.0); // default 0.2x touchpad speed + velocity accel
+            gv.set_scroll_y(0.0);
+        }
+
         // Touch flick pan & significant coasting momentum in GalleryView
         gv.set_scroll_options(false, false, 2.2f);
         SDL_Event td{};

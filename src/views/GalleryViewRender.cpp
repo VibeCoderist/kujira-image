@@ -8,6 +8,7 @@
 #include "platform/Platform.hpp"
 #include "ui/FontManager.hpp"
 #include "ui/MenuModel.hpp"
+#include "ui/RenderContext.hpp"
 #include "ui/Theme.hpp"
 #include "ui/VectorIcons.hpp"
 
@@ -143,16 +144,16 @@ void GalleryView::render(SDL_Renderer* r,
     }
 
     // File-manager rectangle (marquee) selection overlay
-        draw_marquee_overlay(r, viewport, gl, theme);
+    draw_marquee_overlay(r, viewport, gl, theme);
     // Compact hover filename + date tooltip bar at bottom-left in file-manager mode
-        draw_fm_tooltip(r, viewport, gl, theme, fonts);
+    draw_fm_tooltip(r, viewport, gl, theme, fonts);
 
     scrollbar_.set_bounds(Rect{viewport.x + viewport.w - gl.scrollbar_w, viewport.y,
                                gl.scrollbar_w, viewport.h});
     scrollbar_.set_metrics(scroll_y_, viewport.h, gl.content_h);
     scrollbar_.render(r, theme, fonts);
     // Floating timeline date/section pill beside the scrollbar thumb while scrubbing
-        draw_scrub_pill(r, viewport, gl, theme, fonts, row_step);
+    draw_scrub_pill(r, viewport, gl, theme, fonts, row_step);
 
     if (autoscroll_.active) {
         const int dy = autoscroll_.cur_y - autoscroll_.origin_y;
@@ -162,427 +163,420 @@ void GalleryView::render(SDL_Renderer* r,
     }
 
     // Floating Right-Click Context Menu
-        draw_context_menu(r, theme, fonts);
+    draw_context_menu(r, theme, fonts);
     SDL_RenderSetClipRect(r, nullptr);
 }
 
 void GalleryView::draw_empty_screen(SDL_Renderer* r, const Rect& viewport, const ThemePalette& theme, FontManager& fonts) {
-        int cx = viewport.x + viewport.w / 2;
-        int cy = viewport.y + viewport.h / 2 - 24;
-        vector_icons::draw(r, IconKind::WhaleFluke, Rect{cx - 32, cy - 32, 64, 64},
-                           theme.accent.with_alpha(150));
+    int cx = viewport.x + viewport.w / 2;
+    int cy = viewport.y + viewport.h / 2 - 24;
+    vector_icons::draw(r, IconKind::WhaleFluke, Rect{cx - 32, cy - 32, 64, 64},
+                       theme.accent.with_alpha(150));
 
-        const std::string headline = selection_mode_
-            ? tr("gallery.import_empty_title")
-            : tr("gallery.empty_title");
-        const std::string sub = selection_mode_
-            ? (import_device_hint_ ? tr("gallery.import_device_empty_sub")
-                                   : tr("gallery.import_empty_sub"))
-            : tr("gallery.empty_sub");
-        int hw = 0, hh = 0, sw = 0, sh = 0;
-        fonts.measure(headline, 18, hw, hh);
-        fonts.measure(sub, 14, sw, sh);
-        const int max_w = std::max(120, viewport.w - 48);
-        fonts.draw_text_ellipsized(r, headline, std::max(viewport.x + 24, cx - hw / 2), cy + 44,
-                                   max_w, 18, theme.text);
-        fonts.draw_text_ellipsized(r, sub, std::max(viewport.x + 24, cx - sw / 2), cy + 72,
-                                   max_w, 14,
-                                   (selection_mode_ && import_device_hint_) ? theme.accent
-                                                                            : theme.text_muted);
+    const std::string headline = selection_mode_
+        ? tr("gallery.import_empty_title")
+        : tr("gallery.empty_title");
+    const std::string sub = selection_mode_
+        ? (import_device_hint_ ? tr("gallery.import_device_empty_sub")
+                               : tr("gallery.import_empty_sub"))
+        : tr("gallery.empty_sub");
+    int hw = 0, hh = 0, sw = 0, sh = 0;
+    fonts.measure(headline, 18, hw, hh);
+    fonts.measure(sub, 14, sw, sh);
+    const int max_w = std::max(120, viewport.w - 48);
+    fonts.draw_text_ellipsized(r, headline, std::max(viewport.x + 24, cx - hw / 2), cy + 44,
+                               max_w, 18, theme.text);
+    fonts.draw_text_ellipsized(r, sub, std::max(viewport.x + 24, cx - sw / 2), cy + 72,
+                               max_w, 14,
+                               (selection_mode_ && import_device_hint_) ? theme.accent
+                                                                        : theme.text_muted);
 }
 
 void GalleryView::draw_section_header(SDL_Renderer* r, const Section& sec, size_t sidx, const GridLayout& gl, const Rect& viewport, const ThemePalette& theme, FontManager& fonts) {
-        if (!sec.header.empty()) {
-            const float hyf = static_cast<float>(static_cast<double>(viewport.y + sec.y_header) - scroll_y_);
-            int hy = static_cast<int>(std::lround(hyf));
-            const float h_sub_dy = hyf - static_cast<float>(hy);
-            if (hy + gl.header_h >= viewport.y && hy <= viewport.y + viewport.h) {
-                const bool hhov = (static_cast<int>(sidx) == hovered_header_);
-                int bar_x = viewport.x + gl.pad_x;
-                int bar_w = viewport.w - gl.pad_x * 2 - gl.scrollbar_w;
-                if (hhov) {
-                    ui_draw::fill_rounded_rect_f(r, static_cast<float>(bar_x - 6), hyf + 1.0f,
-                                                 static_cast<float>(bar_w + 12),
-                                                 static_cast<float>(gl.header_h - 4),
-                                                 6, theme.card_hover);
+    if (sec.header.empty()) return;
+
+    const float hyf = static_cast<float>(static_cast<double>(viewport.y + sec.y_header) - scroll_y_);
+    int hy = static_cast<int>(std::lround(hyf));
+    const float h_sub_dy = hyf - static_cast<float>(hy);
+    if (hy + gl.header_h < viewport.y || hy > viewport.y + viewport.h) return;
+
+    const bool hhov = (static_cast<int>(sidx) == hovered_header_);
+    int bar_x = viewport.x + gl.pad_x;
+    int bar_w = viewport.w - gl.pad_x * 2 - gl.scrollbar_w;
+    if (hhov) {
+        ui_draw::fill_rounded_rect_f(r, static_cast<float>(bar_x - 6), hyf + 1.0f,
+                                     static_cast<float>(bar_w + 12),
+                                     static_cast<float>(gl.header_h - 4),
+                                     6, theme.card_hover);
+    }
+
+    // Crisp chevron: ">" when folded, "v" when expanded
+    int chev_cx = bar_x + 7;
+    int chev_cy = hy + gl.header_h / 2 - 1;
+    Color chev_c = hhov ? theme.accent_hover : theme.accent;
+    if (sec.collapsed) {
+        ui_draw::draw_chevron(r, chev_cx, chev_cy, ui_draw::ChevronDir::Right, 3, 5, chev_c);
+    } else {
+        ui_draw::draw_chevron(r, chev_cx, chev_cy, ui_draw::ChevronDir::Down, 5, 3, chev_c);
+    }
+
+    int hw = 0, hh = 0;
+    fonts.measure(sec.header, 15, hw, hh);
+    fonts.draw_text_f(r, sec.header, static_cast<float>(bar_x + 22),
+                      static_cast<float>(hy + (gl.header_h - hh) / 2 - 1) + h_sub_dy,
+                      15, hhov ? theme.accent : theme.text);
+
+    int line_x = bar_x + 22 + hw + 14;
+    int line_right = bar_x + bar_w;
+    if (selection_mode_) {
+        Rect sp = section_select_pill_rect(sec, gl, viewport);
+        line_right = sp.x - 10;
+
+        bool any_sel_item = false;
+        bool all_sel = true;
+        const size_t sec_end = std::min(items_.size(), sec.start_index + sec.count);
+        for (size_t k = sec.start_index; k < sec_end; ++k) {
+            if (!is_item_selectable(k)) continue;
+            any_sel_item = true;
+            if (k >= selected_.size() || !selected_[k]) {
+                all_sel = false;
+                break;
+            }
+        }
+        if (any_sel_item) {
+            const bool pill_hov = hhov && hover_header_select_;
+            Color pbg = all_sel
+                            ? theme.accent.with_alpha(pill_hov ? 235 : 200)
+                            : (pill_hov ? theme.button_hover : theme.button_bg);
+            Color pfg = all_sel ? theme.text_on_accent : theme.text_muted;
+            ui_draw::fill_rounded_rect(r, sp, 6, pbg);
+            ui_draw::draw_rounded_rect(r, sp, 6,
+                                       (all_sel || pill_hov) ? theme.accent : theme.card_border);
+            std::string plabel = all_sel
+                                     ? tr("gallery.deselect_group", "Deselect")
+                                     : tr("gallery.select_group", "Select");
+            int pw = 0, ph = 0;
+            fonts.measure(plabel, 12, pw, ph);
+            fonts.draw_text_ellipsized(r, plabel,
+                                       sp.x + std::max(6, (sp.w - pw) / 2),
+                                       sp.y + (sp.h - ph) / 2,
+                                       sp.w - 10, 12, pfg);
+        }
+    }
+    int line_w = line_right - line_x;
+    if (line_w > 20) {
+        SDL_FRect hline{static_cast<float>(line_x),
+                        hyf + static_cast<float>(gl.header_h) * 0.5f - 1.0f,
+                        static_cast<float>(line_w), 1.0f};
+        ui_draw::set_color(r, hhov ? theme.accent.with_alpha(120) : theme.card_border);
+        SDL_RenderFillRectF(r, &hline);
+    }
+}
+
+namespace {
+
+void draw_card_background(SDL_Renderer* r, int x, double yf, int cell_w, int cell_h,
+                          bool compact_fm, bool frameless_img, bool frameless_tiles,
+                          bool is_selected, bool is_hover, const ThemePalette& theme) {
+    if (compact_fm) {
+        if (is_selected) {
+            ui_draw::fill_rounded_rect_f(
+                r, static_cast<float>(x), static_cast<float>(yf),
+                static_cast<float>(cell_w), static_cast<float>(cell_h), 7, theme.selection_fill);
+        } else if (is_hover) {
+            ui_draw::fill_rounded_rect_f(
+                r, static_cast<float>(x), static_cast<float>(yf),
+                static_cast<float>(cell_w), static_cast<float>(cell_h), 7, theme.card_hover);
+        }
+    } else if (!frameless_img) {
+        ui_draw::fill_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
+                                     static_cast<float>(cell_w), static_cast<float>(cell_h),
+                                     frameless_tiles ? 6 : 10,
+                                     is_hover ? theme.card_hover : theme.card_bg);
+    }
+}
+
+void draw_card_border(SDL_Renderer* r, int x, double yf, int cell_w, int cell_h,
+                      bool compact_fm, bool frameless_img, bool frameless_tiles,
+                      bool is_selected, bool is_hover, const ThemePalette& theme) {
+    if (compact_fm) {
+        if (is_selected || is_hover) {
+            ui_draw::draw_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
+                                         static_cast<float>(cell_w), static_cast<float>(cell_h), 7,
+                                         is_selected ? theme.accent : theme.accent.with_alpha(150));
+        }
+    } else if (!frameless_img) {
+        const int radius = frameless_tiles ? 6 : 10;
+        Color border_c = (is_selected || is_hover) ? theme.accent : theme.card_border;
+        ui_draw::draw_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
+                                     static_cast<float>(cell_w), static_cast<float>(cell_h),
+                                     radius, border_c);
+        if (is_selected) {
+            ui_draw::draw_rounded_rect_f(
+                r, static_cast<float>(x + 1), static_cast<float>(yf) + 1.0f,
+                static_cast<float>(cell_w - 2), static_cast<float>(cell_h - 2),
+                radius - 1, theme.accent);
+        }
+    }
+}
+
+void draw_card_caption(const RenderContext& ctx, const std::string& name,
+                       int x, int y, float sub_dy, int cell_w, int media_h,
+                       bool compact_fm, bool frameless_img, bool frameless_tiles,
+                       bool is_hover, bool is_selected) {
+    Color text_c = (is_hover || is_selected) ? ctx.theme.text : ctx.theme.text_muted;
+    if (compact_fm) {
+        float text_yf = static_cast<float>(y + media_h + 1) + sub_dy;
+        const int pad = 4;
+        int tw = 0, th = 0;
+        ctx.fonts.measure(name, 11, tw, th);
+        const int avail = cell_w - pad * 2;
+        float tx = static_cast<float>(x + pad + std::max(0, (avail - tw) / 2));
+        ctx.fonts.draw_text_ellipsized_f(ctx.renderer, name, tx, text_yf, avail, 11, text_c);
+    } else {
+        float text_yf = static_cast<float>(y + media_h + (frameless_tiles ? 4 : 6)) + sub_dy;
+        int text_pad = frameless_img ? 4 : 10;
+        ctx.fonts.draw_text_ellipsized_f(ctx.renderer, name, static_cast<float>(x + text_pad), text_yf,
+                                         cell_w - text_pad * 2, 13, text_c);
+    }
+}
+
+void draw_collage_content(const RenderContext& ctx, const Rect& media_box, float sub_dy,
+                          const GalleryItem& item, bool compact_fm,
+                          ThumbCache& thumbs, int priority, bool fast_scrolling) {
+    const size_t n = std::min<size_t>(item.previews.size(), 4);
+    const int g = 3;
+    Rect slots[4]{};
+    if (n <= 1) {
+        slots[0] = media_box;
+    } else if (n == 2) {
+        int hw = (media_box.w - g) / 2;
+        slots[0] = Rect{media_box.x, media_box.y, hw, media_box.h};
+        slots[1] = Rect{media_box.x + hw + g, media_box.y, media_box.w - hw - g, media_box.h};
+    } else if (n == 3) {
+        int hw = (media_box.w - g) / 2;
+        int hh = (media_box.h - g) / 2;
+        slots[0] = Rect{media_box.x, media_box.y, hw, media_box.h};
+        slots[1] = Rect{media_box.x + hw + g, media_box.y, media_box.w - hw - g, hh};
+        slots[2] = Rect{media_box.x + hw + g, media_box.y + hh + g, media_box.w - hw - g,
+                        media_box.h - hh - g};
+    } else {
+        int hw = (media_box.w - g) / 2;
+        int hh = (media_box.h - g) / 2;
+        slots[0] = Rect{media_box.x, media_box.y, hw, hh};
+        slots[1] = Rect{media_box.x + hw + g, media_box.y, media_box.w - hw - g, hh};
+        slots[2] = Rect{media_box.x, media_box.y + hh + g, hw, media_box.h - hh - g};
+        slots[3] = Rect{media_box.x + hw + g, media_box.y + hh + g, media_box.w - hw - g,
+                        media_box.h - hh - g};
+    }
+
+    for (size_t s = 0; s < n; ++s) {
+        ThumbTexture tex = fast_scrolling
+            ? thumbs.request_cached_only(item.previews[s], priority)
+            : thumbs.request_texture(item.previews[s], priority);
+        if (tex.texture) {
+            SDL_Rect src = ui_draw::cover_source_rect(tex.width, tex.height, slots[s].w, slots[s].h);
+            SDL_FRect fdst{
+                static_cast<float>(slots[s].x),
+                static_cast<float>(slots[s].y) + sub_dy,
+                static_cast<float>(slots[s].w),
+                static_cast<float>(slots[s].h),
+            };
+            SDL_RenderCopyF(ctx.renderer, tex.texture, &src, &fdst);
+        } else {
+            ui_draw::fill_rounded_rect_f(ctx.renderer, static_cast<float>(slots[s].x),
+                                         static_cast<float>(slots[s].y) + sub_dy,
+                                         static_cast<float>(slots[s].w),
+                                         static_cast<float>(slots[s].h),
+                                         4, ctx.theme.placeholder_bg);
+        }
+    }
+
+    bool is_zip = (item.kind == ItemKind::Archive && lower_extension(item.path) == ".zip");
+    IconKind badge_icon = (item.kind == ItemKind::Archive && !is_zip)
+                              ? IconKind::BookCbz
+                              : IconKind::Folder;
+    if (compact_fm) {
+        Rect fdot{media_box.x + media_box.w - 18, media_box.y + media_box.h - 18, 17, 17};
+        ui_draw::fill_rounded_rect(ctx.renderer, fdot, 5, ctx.theme.badge_bg.with_alpha(230));
+        vector_icons::draw(ctx.renderer, badge_icon, Rect{fdot.x + 3, fdot.y + 3, 11, 11},
+                           ctx.theme.accent);
+    } else {
+        std::string badge_txt =
+            (item.kind == ItemKind::Archive ? (is_zip ? "ZIP " : "CBZ ") : "") +
+            std::to_string(item.item_count);
+        int btw = 0, bth = 0;
+        ctx.fonts.measure(badge_txt, 12, btw, bth);
+        int badge_w = 18 + btw + 10;
+        int badge_h = 22;
+        Rect badge{media_box.x + media_box.w - badge_w - 6, media_box.y + 6, badge_w, badge_h};
+        ui_draw::fill_rounded_rect(ctx.renderer, badge, 6, ctx.theme.badge_bg);
+        vector_icons::draw(ctx.renderer, badge_icon, Rect{badge.x + 5, badge.y + 4, 13, 13},
+                           ctx.theme.accent);
+        ctx.fonts.draw_text(ctx.renderer, badge_txt, badge.x + 21, badge.y + (badge_h - bth) / 2,
+                            12, ctx.theme.badge_text);
+    }
+}
+
+} // namespace
+
+void GalleryView::draw_card(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts, ThumbCache& thumbs, size_t idx, const GalleryItem& item, int col, double yf, int priority, bool fast_scrolling) {
+    int x = viewport.x + gl.pad_x + col * (gl.cell_w + gl.gap);
+    int y = static_cast<int>(std::lround(yf));
+    const float sub_dy = static_cast<float>(yf - static_cast<double>(y));
+    const bool is_hover = (static_cast<int>(idx) == hovered_index_);
+    const bool is_selected = (selection_mode_ && idx < selected_.size() && selected_[idx]);
+
+    Rect card{x, y, gl.cell_w, gl.cell_h};
+    const bool compact_fm = file_manager_mode_;
+    const bool frameless_img = (!compact_fm && frameless_tiles_ && is_media_kind(item.kind));
+    draw_card_background(r, x, yf, gl.cell_w, gl.cell_h,
+                         compact_fm, frameless_img, frameless_tiles_,
+                         is_selected, is_hover, theme);
+
+    const int inset = frameless_img ? 0 : (frameless_tiles_ ? 3 : 6);
+    Rect media_box = compact_fm
+                         ? Rect{x + (gl.cell_w - 64) / 2, y + 4, 64, 64}
+                         : Rect{x + inset, y + inset, gl.cell_w - inset * 2, gl.media_h - inset};
+
+    RenderContext ctx{r, theme, fonts};
+    if (is_media_kind(item.kind)) {
+        ThumbTexture tex{};
+        if (!item.previews.empty()) {
+            tex = fast_scrolling
+                      ? thumbs.request_cached_only(item.previews[0], priority)
+                      : thumbs.request_texture(item.previews[0], priority);
+        }
+        Rect img_bounds = media_box;
+        if (tex.texture) {
+            Rect dst = ui_draw::fit_aspect(tex.width, tex.height, media_box);
+            img_bounds = dst;
+            SDL_FRect fdst{
+                static_cast<float>(dst.x),
+                static_cast<float>(dst.y) + sub_dy,
+                static_cast<float>(dst.w),
+                static_cast<float>(dst.h),
+            };
+            // Gently dim unselected photos during import so ticked ones pop clearly
+            SDL_SetTextureAlphaMod(tex.texture, (selection_mode_ && !is_selected) ? 135 : 255);
+            SDL_RenderCopyF(r, tex.texture, nullptr, &fdst);
+            SDL_SetTextureAlphaMod(tex.texture, 255);
+        } else {
+            ui_draw::fill_rounded_rect(r, media_box, frameless_img ? 3 : 6, theme.placeholder_bg);
+            if (item.kind == ItemKind::Video) {
+                // Crisp ocean-themed Play emblem when video thumb is loading or unavailable
+                const int psize = std::clamp(std::min(media_box.w, media_box.h) / 3, 28, 48);
+                Rect pcirc{media_box.x + (media_box.w - psize) / 2,
+                           media_box.y + (media_box.h - psize) / 2, psize, psize};
+                ui_draw::fill_rounded_rect(r, pcirc, psize / 2, theme.badge_bg.with_alpha(200));
+                ui_draw::draw_rounded_rect(r, pcirc, psize / 2, theme.accent);
+                int icon_sz = std::max(14, psize / 2);
+                vector_icons::draw(r, IconKind::Play,
+                                   Rect{pcirc.x + (psize - icon_sz) / 2 + 2,
+                                        pcirc.y + (psize - icon_sz) / 2,
+                                        icon_sz, icon_sz},
+                                   theme.accent);
+            }
+        }
+
+        // Video play badge pill (bottom-right) so videos stand out cleanly among photos
+        if (item.kind == ItemKind::Video) {
+            if (compact_fm) {
+                Rect vdot{media_box.x + media_box.w - 18,
+                          media_box.y + media_box.h - 18, 16, 16};
+                ui_draw::fill_rounded_rect(r, vdot, 8, theme.badge_bg.with_alpha(225));
+                vector_icons::draw(r, IconKind::Play,
+                                   Rect{vdot.x + 3, vdot.y + 3, 10, 10}, theme.accent);
+            } else {
+                std::string vtag = path_to_utf8(item.path.extension());
+                if (!vtag.empty() && vtag[0] == '.') vtag.erase(0, 1);
+                for (char& ch : vtag) {
+                    ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
                 }
+                if (vtag.empty() || vtag.size() > 5) vtag = "VID";
 
-                // Crisp chevron: ">" when folded, "v" when expanded
-                int chev_cx = bar_x + 7;
-                int chev_cy = hy + gl.header_h / 2 - 1;
-                ui_draw::set_color(r, hhov ? theme.accent_hover : theme.accent);
-                if (sec.collapsed) {
-                    SDL_RenderDrawLine(r, chev_cx - 3, chev_cy - 5, chev_cx + 3, chev_cy);
-                    SDL_RenderDrawLine(r, chev_cx + 3, chev_cy, chev_cx - 3, chev_cy + 5);
-                    SDL_RenderDrawLine(r, chev_cx - 2, chev_cy - 5, chev_cx + 4, chev_cy);
-                    SDL_RenderDrawLine(r, chev_cx + 4, chev_cy, chev_cx - 2, chev_cy + 5);
-                } else {
-                    SDL_RenderDrawLine(r, chev_cx - 5, chev_cy - 3, chev_cx, chev_cy + 3);
-                    SDL_RenderDrawLine(r, chev_cx, chev_cy + 3, chev_cx + 5, chev_cy - 3);
-                    SDL_RenderDrawLine(r, chev_cx - 5, chev_cy - 2, chev_cx, chev_cy + 4);
-                    SDL_RenderDrawLine(r, chev_cx, chev_cy + 4, chev_cx + 5, chev_cy - 2);
-                }
-
-                int hw = 0, hh = 0;
-                fonts.measure(sec.header, 15, hw, hh);
-                fonts.draw_text_f(r, sec.header, static_cast<float>(bar_x + 22),
-                                  static_cast<float>(hy + (gl.header_h - hh) / 2 - 1) + h_sub_dy,
-                                  15, hhov ? theme.accent : theme.text);
-
-                int line_x = bar_x + 22 + hw + 14;
-                int line_right = bar_x + bar_w;
-                if (selection_mode_) {
-                    Rect sp = section_select_pill_rect(sec, gl, viewport);
-                    line_right = sp.x - 10;
-
-                    bool any_sel_item = false;
-                    bool all_sel = true;
-                    const size_t sec_end = std::min(items_.size(), sec.start_index + sec.count);
-                    for (size_t k = sec.start_index; k < sec_end; ++k) {
-                        if (!is_item_selectable(k)) continue;
-                        any_sel_item = true;
-                        if (k >= selected_.size() || !selected_[k]) {
-                            all_sel = false;
-                            break;
-                        }
-                    }
-                    if (any_sel_item) {
-                        const bool pill_hov = hhov && hover_header_select_;
-                        Color pbg = all_sel
-                                        ? theme.accent.with_alpha(pill_hov ? 235 : 200)
-                                        : (pill_hov ? theme.button_hover : theme.button_bg);
-                        Color pfg = all_sel ? theme.text_on_accent : theme.text_muted;
-                        ui_draw::fill_rounded_rect(r, sp, 6, pbg);
-                        ui_draw::draw_rounded_rect(r, sp, 6,
-                                                   (all_sel || pill_hov) ? theme.accent : theme.card_border);
-                        std::string plabel = all_sel
-                                                 ? tr("gallery.deselect_group", "Deselect")
-                                                 : tr("gallery.select_group", "Select");
-                        int pw = 0, ph = 0;
-                        fonts.measure(plabel, 12, pw, ph);
-                        fonts.draw_text_ellipsized(r, plabel,
-                                                   sp.x + std::max(6, (sp.w - pw) / 2),
-                                                   sp.y + (sp.h - ph) / 2,
-                                                   sp.w - 10, 12, pfg);
-                    }
-                }
-                int line_w = line_right - line_x;
-                if (line_w > 20) {
-                    SDL_FRect hline{static_cast<float>(line_x),
-                                    hyf + static_cast<float>(gl.header_h) * 0.5f - 1.0f,
-                                    static_cast<float>(line_w), 1.0f};
-                    ui_draw::set_color(r, hhov ? theme.accent.with_alpha(120) : theme.card_border);
-                    SDL_RenderFillRectF(r, &hline);
+                int vtw = 0, vth = 0;
+                fonts.measure(vtag, 11, vtw, vth);
+                const int bh = 21;
+                const int bw = 18 + vtw + 10;
+                Rect vbadge{img_bounds.x + img_bounds.w - bw - 6,
+                            img_bounds.y + img_bounds.h - bh - 6, bw, bh};
+                if (vbadge.x >= img_bounds.x + 2 && vbadge.y >= img_bounds.y + 2) {
+                    ui_draw::fill_rounded_rect(r, vbadge, 6, theme.badge_bg.with_alpha(215));
+                    vector_icons::draw(r, IconKind::Play,
+                                       Rect{vbadge.x + 6, vbadge.y + 4, 12, 12}, theme.accent);
+                    fonts.draw_text(r, vtag, vbadge.x + 21, vbadge.y + (bh - vth) / 2,
+                                    11, theme.badge_text);
                 }
             }
         }
-}
 
-void GalleryView::draw_card(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme, FontManager& fonts, ThumbCache& thumbs, size_t idx, const GalleryItem& item, int col, double yf, int priority, bool fast_scrolling) {
-                int x = viewport.x + gl.pad_x + col * (gl.cell_w + gl.gap);
-                int y = static_cast<int>(std::lround(yf));
-                const float sub_dy = static_cast<float>(yf - static_cast<double>(y));
-                const bool is_hover = (static_cast<int>(idx) == hovered_index_);
-                const bool is_selected = (selection_mode_ && idx < selected_.size() && selected_[idx]);
+        if (frameless_img && (is_selected || is_hover)) {
+            ui_draw::set_color(r, theme.accent);
+            SDL_Rect b1 = img_bounds.to_sdl();
+            SDL_RenderDrawRect(r, &b1);
+            if (is_selected && b1.w > 2 && b1.h > 2) {
+                SDL_Rect b2{b1.x + 1, b1.y + 1, b1.w - 2, b1.h - 2};
+                SDL_RenderDrawRect(r, &b2);
+            }
+        }
 
-                Rect card{x, y, gl.cell_w, gl.cell_h};
-                const bool compact_fm = file_manager_mode_;
-                const bool frameless_img = (!compact_fm && frameless_tiles_ && is_media_kind(item.kind));
-                if (compact_fm) {
-                    if (is_selected) {
-                        ui_draw::fill_rounded_rect_f(
-                            r, static_cast<float>(x), static_cast<float>(yf),
-                            static_cast<float>(gl.cell_w), static_cast<float>(gl.cell_h), 7,
-                            theme.selection_fill);
-                    } else if (is_hover) {
-                        ui_draw::fill_rounded_rect_f(
-                            r, static_cast<float>(x), static_cast<float>(yf),
-                            static_cast<float>(gl.cell_w), static_cast<float>(gl.cell_h), 7,
-                            theme.card_hover);
-                    }
-                } else if (!frameless_img) {
-                    ui_draw::fill_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
-                                                 static_cast<float>(gl.cell_w),
-                                                 static_cast<float>(gl.cell_h),
-                                                 frameless_tiles_ ? 6 : 10,
-                                                 is_hover ? theme.card_hover : theme.card_bg);
+        // Selection / Import tick overlay
+        if (selection_mode_) {
+            if (compact_fm) {
+                Rect chk{x + 4, y + 4, 16, 16};
+                if (is_selected || is_hover) {
+                    ui_draw::draw_checkbox(r, chk, 4, is_selected,
+                                           theme.badge_bg.with_alpha(210), theme.accent,
+                                           theme, true);
                 }
-
-                const int inset = frameless_img ? 0 : (frameless_tiles_ ? 3 : 6);
-                Rect media_box = compact_fm
-                                     ? Rect{x + (gl.cell_w - 64) / 2, y + 4, 64, 64}
-                                     : Rect{x + inset, y + inset, gl.cell_w - inset * 2,
-                                            gl.media_h - inset};
-
-                if (is_media_kind(item.kind)) {
-                    ThumbTexture tex{};
-                    if (!item.previews.empty()) {
-                        tex = fast_scrolling
-                                  ? thumbs.request_cached_only(item.previews[0], priority)
-                                  : thumbs.request_texture(item.previews[0], priority);
-                    }
-                    Rect img_bounds = media_box;
-                    if (tex.texture) {
-                        Rect dst = ui_draw::fit_aspect(tex.width, tex.height, media_box);
-                        img_bounds = dst;
-                        SDL_FRect fdst{
-                            static_cast<float>(dst.x),
-                            static_cast<float>(dst.y) + sub_dy,
-                            static_cast<float>(dst.w),
-                            static_cast<float>(dst.h),
-                        };
-                        // Gently dim unselected photos during import so ticked ones pop clearly
-                        if (selection_mode_ && !is_selected) {
-                            SDL_SetTextureAlphaMod(tex.texture, 135);
-                        } else {
-                            SDL_SetTextureAlphaMod(tex.texture, 255);
-                        }
-                        SDL_RenderCopyF(r, tex.texture, nullptr, &fdst);
-                        SDL_SetTextureAlphaMod(tex.texture, 255);
-                    } else {
-                        ui_draw::fill_rounded_rect(r, media_box, frameless_img ? 3 : 6,
-                                                   theme.placeholder_bg);
-                        if (item.kind == ItemKind::Video) {
-                            // Crisp ocean-themed Play emblem when video thumb is loading or unavailable
-                            const int psize = std::clamp(std::min(media_box.w, media_box.h) / 3, 28, 48);
-                            Rect pcirc{media_box.x + (media_box.w - psize) / 2,
-                                       media_box.y + (media_box.h - psize) / 2, psize, psize};
-                            ui_draw::fill_rounded_rect(r, pcirc, psize / 2,
-                                                       theme.badge_bg.with_alpha(200));
-                            ui_draw::draw_rounded_rect(r, pcirc, psize / 2, theme.accent);
-                            int icon_sz = std::max(14, psize / 2);
-                            vector_icons::draw(r, IconKind::Play,
-                                               Rect{pcirc.x + (psize - icon_sz) / 2 + 2,
-                                                    pcirc.y + (psize - icon_sz) / 2,
-                                                    icon_sz, icon_sz},
-                                               theme.accent);
-                        }
-                    }
-
-                    // Video play badge pill (bottom-right) so videos stand out cleanly among photos
-                    if (item.kind == ItemKind::Video) {
-                        if (compact_fm) {
-                            Rect vdot{media_box.x + media_box.w - 18,
-                                      media_box.y + media_box.h - 18, 16, 16};
-                            ui_draw::fill_rounded_rect(r, vdot, 8, theme.badge_bg.with_alpha(225));
-                            vector_icons::draw(r, IconKind::Play,
-                                               Rect{vdot.x + 3, vdot.y + 3, 10, 10}, theme.accent);
-                        } else {
-                            std::string vtag = path_to_utf8(item.path.extension());
-                            if (!vtag.empty() && vtag[0] == '.') vtag.erase(0, 1);
-                            for (char& ch : vtag) {
-                                ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-                            }
-                            if (vtag.empty() || vtag.size() > 5) vtag = "VID";
-
-                            int vtw = 0, vth = 0;
-                            fonts.measure(vtag, 11, vtw, vth);
-                            const int bh = 21;
-                            const int bw = 18 + vtw + 10;
-                            Rect vbadge{img_bounds.x + img_bounds.w - bw - 6,
-                                        img_bounds.y + img_bounds.h - bh - 6, bw, bh};
-                            if (vbadge.x >= img_bounds.x + 2 && vbadge.y >= img_bounds.y + 2) {
-                                ui_draw::fill_rounded_rect(r, vbadge, 6, theme.badge_bg.with_alpha(215));
-                                vector_icons::draw(r, IconKind::Play,
-                                                   Rect{vbadge.x + 6, vbadge.y + 4, 12, 12},
-                                                   theme.accent);
-                                fonts.draw_text(r, vtag, vbadge.x + 21, vbadge.y + (bh - vth) / 2,
-                                                11, theme.badge_text);
-                            }
-                        }
-                    }
-
-                    if (frameless_img && (is_selected || is_hover)) {
-                        ui_draw::set_color(r, theme.accent);
-                        SDL_Rect b1 = img_bounds.to_sdl();
-                        SDL_RenderDrawRect(r, &b1);
-                        if (is_selected && b1.w > 2 && b1.h > 2) {
-                            SDL_Rect b2{b1.x + 1, b1.y + 1, b1.w - 2, b1.h - 2};
-                            SDL_RenderDrawRect(r, &b2);
-                        }
-                    }
-
-                    // Selection / Import tick overlay
-                    if (selection_mode_) {
-                        if (compact_fm) {
-                            Rect chk{x + 4, y + 4, 16, 16};
-                            if (is_selected) {
-                                ui_draw::fill_rounded_rect(r, chk, 4, theme.accent);
-                                vector_icons::draw(r, IconKind::Save,
-                                                   Rect{chk.x + 2, chk.y + 2, 12, 12},
-                                                   theme.text_on_accent);
-                            } else if (is_hover) {
-                                ui_draw::fill_rounded_rect(r, chk, 4, theme.badge_bg.with_alpha(210));
-                                ui_draw::draw_rounded_rect(r, chk, 4, theme.accent);
-                            }
-                            if (item.already_imported) {
-                                Rect dot{x + gl.cell_w - 14, y + 5, 9, 9};
-                                ui_draw::fill_rounded_rect(r, dot, 4, theme.text_muted.with_alpha(190));
-                            }
-                        } else {
-                            Rect chk{frameless_img ? (img_bounds.x + 6) : (x + 12),
-                                     frameless_img ? (img_bounds.y + 6) : (y + 12), 24, 24};
-                            if (is_selected) {
-                                ui_draw::fill_rounded_rect(r, chk, 6, theme.accent);
-                                vector_icons::draw(r, IconKind::Save,
-                                                   Rect{chk.x + 4, chk.y + 4, 16, 16},
-                                                   theme.text_on_accent);
-                            } else {
-                                ui_draw::fill_rounded_rect(r, chk, 6, theme.badge_bg);
-                                ui_draw::draw_rounded_rect(r, chk, 6,
-                                                           is_hover ? theme.accent : theme.badge_text);
-                            }
-
-                            if (item.already_imported) {
-                                const std::string imp_txt = tr("import.badge_imported", "Imported");
-                                int iw = 0, ih = 0;
-                                fonts.measure(imp_txt, 11, iw, ih);
-                                Rect badge{img_bounds.x + img_bounds.w - iw - 14, img_bounds.y + 6,
-                                           iw + 12, 20};
-                                ui_draw::fill_rounded_rect(r, badge, 5, theme.badge_bg);
-                                fonts.draw_text(r, imp_txt, badge.x + 6, badge.y + (20 - ih) / 2, 11,
-                                                theme.text_muted);
-                            }
-                        }
-                    } else if (!compact_fm && (item.favorite || is_hover) &&
-                               !(!item.previews.empty() && item.previews[0].is_archive_member())) {
-                        // Subtle Favorites heart button top-left of image
-                        Rect hbox = heart_rect_for_card(card);
-                        ui_draw::fill_rounded_rect(
-                            r, hbox, 7,
-                            item.favorite ? theme.badge_bg : theme.badge_bg.with_alpha(150));
-                        Color hc = item.favorite
-                            ? kFavoriteHeart
-                            : ((is_hover && hover_heart_) ? kFavoriteHeart
-                                                          : theme.badge_text);
-                        vector_icons::draw(r, item.favorite ? IconKind::HeartFilled : IconKind::Heart,
-                                           Rect{hbox.x + 5, hbox.y + 5, 16, 16}, hc);
-                    }
-                } else {
-                    // Sub-directory or .cbz archive: 2x2 collage of first 4 images
-                    const size_t n = std::min<size_t>(item.previews.size(), 4);
-                    const int g = 3;
-                    Rect slots[4]{};
-                    if (n <= 1) {
-                        slots[0] = media_box;
-                    } else if (n == 2) {
-                        int hw = (media_box.w - g) / 2;
-                        slots[0] = Rect{media_box.x, media_box.y, hw, media_box.h};
-                        slots[1] = Rect{media_box.x + hw + g, media_box.y, media_box.w - hw - g, media_box.h};
-                    } else if (n == 3) {
-                        int hw = (media_box.w - g) / 2;
-                        int hh = (media_box.h - g) / 2;
-                        slots[0] = Rect{media_box.x, media_box.y, hw, media_box.h};
-                        slots[1] = Rect{media_box.x + hw + g, media_box.y, media_box.w - hw - g, hh};
-                        slots[2] = Rect{media_box.x + hw + g, media_box.y + hh + g, media_box.w - hw - g,
-                                        media_box.h - hh - g};
-                    } else {
-                        int hw = (media_box.w - g) / 2;
-                        int hh = (media_box.h - g) / 2;
-                        slots[0] = Rect{media_box.x, media_box.y, hw, hh};
-                        slots[1] = Rect{media_box.x + hw + g, media_box.y, media_box.w - hw - g, hh};
-                        slots[2] = Rect{media_box.x, media_box.y + hh + g, hw, media_box.h - hh - g};
-                        slots[3] = Rect{media_box.x + hw + g, media_box.y + hh + g, media_box.w - hw - g,
-                                        media_box.h - hh - g};
-                    }
-
-                    for (size_t s = 0; s < n; ++s) {
-                        ThumbTexture tex = fast_scrolling
-                            ? thumbs.request_cached_only(item.previews[s], priority)
-                            : thumbs.request_texture(item.previews[s], priority);
-                        if (tex.texture) {
-                            SDL_Rect src = ui_draw::cover_source_rect(tex.width, tex.height,
-                                                                      slots[s].w, slots[s].h);
-                            SDL_FRect fdst{
-                                static_cast<float>(slots[s].x),
-                                static_cast<float>(slots[s].y) + sub_dy,
-                                static_cast<float>(slots[s].w),
-                                static_cast<float>(slots[s].h),
-                            };
-                            SDL_RenderCopyF(r, tex.texture, &src, &fdst);
-                        } else {
-                            ui_draw::fill_rounded_rect_f(r, static_cast<float>(slots[s].x),
-                                                         static_cast<float>(slots[s].y) + sub_dy,
-                                                         static_cast<float>(slots[s].w),
-                                                         static_cast<float>(slots[s].h),
-                                                         4, theme.placeholder_bg);
-                        }
-                    }
-
-                    bool is_zip = false;
-                    if (item.kind == ItemKind::Archive) {
-                        const std::string ext = lower_extension(item.path);
-                        is_zip = (ext == ".zip");
-                    }
-                    IconKind badge_icon = (item.kind == ItemKind::Archive && !is_zip)
-                                              ? IconKind::BookCbz
-                                              : IconKind::Folder;
-                    if (compact_fm) {
-                        Rect fdot{media_box.x + media_box.w - 18,
-                                  media_box.y + media_box.h - 18, 17, 17};
-                        ui_draw::fill_rounded_rect(r, fdot, 5, theme.badge_bg.with_alpha(230));
-                        vector_icons::draw(r, badge_icon,
-                                           Rect{fdot.x + 3, fdot.y + 3, 11, 11}, theme.accent);
-                    } else {
-                        std::string badge_txt =
-                            (item.kind == ItemKind::Archive ? (is_zip ? "ZIP " : "CBZ ") : "") +
-                            std::to_string(item.item_count);
-                        int btw = 0, bth = 0;
-                        fonts.measure(badge_txt, 12, btw, bth);
-                        int badge_w = 18 + btw + 10;
-                        int badge_h = 22;
-                        Rect badge{media_box.x + media_box.w - badge_w - 6, media_box.y + 6,
-                                   badge_w, badge_h};
-                        ui_draw::fill_rounded_rect(r, badge, 6, theme.badge_bg);
-                        vector_icons::draw(r, badge_icon,
-                                           Rect{badge.x + 5, badge.y + 4, 13, 13}, theme.accent);
-                        fonts.draw_text(r, badge_txt, badge.x + 21, badge.y + (badge_h - bth) / 2, 12,
-                                        theme.badge_text);
-                    }
+                if (item.already_imported) {
+                    Rect dot{x + gl.cell_w - 14, y + 5, 9, 9};
+                    ui_draw::fill_rounded_rect(r, dot, 4, theme.text_muted.with_alpha(190));
                 }
+            } else {
+                Rect chk{frameless_img ? (img_bounds.x + 6) : (x + 12),
+                         frameless_img ? (img_bounds.y + 6) : (y + 12), 24, 24};
+                ui_draw::draw_checkbox(r, chk, 6, is_selected,
+                                       theme.badge_bg,
+                                       is_hover ? theme.accent : theme.badge_text,
+                                       theme, true);
 
-                // Card border highlight (omitted for frameless photo tiles)
-                if (compact_fm) {
-                    if (is_selected || is_hover) {
-                        ui_draw::draw_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
-                                                     static_cast<float>(gl.cell_w),
-                                                     static_cast<float>(gl.cell_h), 7,
-                                                     is_selected ? theme.accent
-                                                                 : theme.accent.with_alpha(150));
-                    }
-                } else if (!frameless_img) {
-                    const int radius = frameless_tiles_ ? 6 : 10;
-                    Color border_c = (is_selected || is_hover) ? theme.accent : theme.card_border;
-                    ui_draw::draw_rounded_rect_f(r, static_cast<float>(x), static_cast<float>(yf),
-                                                 static_cast<float>(gl.cell_w),
-                                                 static_cast<float>(gl.cell_h),
-                                                 radius, border_c);
-                    if (is_selected) {
-                        ui_draw::draw_rounded_rect_f(
-                            r, static_cast<float>(x + 1), static_cast<float>(yf) + 1.0f,
-                            static_cast<float>(gl.cell_w - 2), static_cast<float>(gl.cell_h - 2),
-                            radius - 1, theme.accent);
-                    }
+                if (item.already_imported) {
+                    const std::string imp_txt = tr("import.badge_imported", "Imported");
+                    int iw = 0, ih = 0;
+                    fonts.measure(imp_txt, 11, iw, ih);
+                    Rect badge{img_bounds.x + img_bounds.w - iw - 14, img_bounds.y + 6,
+                               iw + 12, 20};
+                    ui_draw::fill_rounded_rect(r, badge, 5, theme.badge_bg);
+                    fonts.draw_text(r, imp_txt, badge.x + 6, badge.y + (20 - ih) / 2, 11,
+                                    theme.text_muted);
                 }
+            }
+        } else if (!compact_fm && (item.favorite || is_hover) &&
+                   !(!item.previews.empty() && item.previews[0].is_archive_member())) {
+            // Subtle Favorites heart button top-left of image
+            Rect hbox = heart_rect_for_card(card);
+            ui_draw::fill_rounded_rect(
+                r, hbox, 7,
+                item.favorite ? theme.badge_bg : theme.badge_bg.with_alpha(150));
+            Color hc = item.favorite
+                ? kFavoriteHeart
+                : ((is_hover && hover_heart_) ? kFavoriteHeart : theme.badge_text);
+            vector_icons::draw(r, item.favorite ? IconKind::HeartFilled : IconKind::Heart,
+                               Rect{hbox.x + 5, hbox.y + 5, 16, 16}, hc);
+        }
+    } else {
+        draw_collage_content(ctx, media_box, sub_dy, item, compact_fm,
+                             thumbs, priority, fast_scrolling);
+    }
 
-                // Caption beneath media
-                if (compact_fm) {
-                    float text_yf = static_cast<float>(y + gl.media_h + 1) + sub_dy;
-                    const int pad = 4;
-                    int tw = 0, th = 0;
-                    fonts.measure(item.name, 11, tw, th);
-                    const int avail = gl.cell_w - pad * 2;
-                    float tx = static_cast<float>(x + pad + std::max(0, (avail - tw) / 2));
-                    fonts.draw_text_ellipsized_f(r, item.name, tx, text_yf, avail, 11,
-                                                 (is_hover || is_selected) ? theme.text
-                                                                           : theme.text_muted);
-                } else {
-                    float text_yf = static_cast<float>(y + gl.media_h + (frameless_tiles_ ? 4 : 6)) + sub_dy;
-                    int text_pad = frameless_img ? 4 : 10;
-                    fonts.draw_text_ellipsized_f(r, item.name, static_cast<float>(x + text_pad), text_yf,
-                                                 gl.cell_w - text_pad * 2, 13,
-                                                 (is_hover || is_selected) ? theme.text : theme.text_muted);
-                }
+    draw_card_border(r, x, yf, gl.cell_w, gl.cell_h,
+                     compact_fm, frameless_img, frameless_tiles_,
+                     is_selected, is_hover, theme);
+    draw_card_caption(ctx, item.name, x, y, sub_dy, gl.cell_w, gl.media_h,
+                      compact_fm, frameless_img, frameless_tiles_,
+                      is_hover, is_selected);
 }
 
 void GalleryView::draw_marquee_overlay(SDL_Renderer* r, const Rect& viewport, const GridLayout& gl, const ThemePalette& theme) {
@@ -658,10 +652,7 @@ void GalleryView::draw_scrub_pill(SDL_Renderer* r, const Rect& viewport, const G
                                 viewport.y + 8,
                                 std::max(viewport.y + 8, viewport.y + viewport.h - box_h - 8));
             Rect pill{viewport.x + viewport.w - gl.scrollbar_w - box_w - 10, py, box_w, box_h};
-            ui_draw::fill_rounded_rect(r, Rect{pill.x + 2, pill.y + 3, pill.w, pill.h}, 8,
-                                       Color{0, 0, 0, 95});
-            ui_draw::fill_rounded_rect(r, pill, 8, theme.badge_bg);
-            ui_draw::draw_rounded_rect(r, pill, 8, theme.accent);
+            ui_draw::draw_panel(r, pill, 8, theme.badge_bg, theme.accent, 95, 2, 3);
             fonts.draw_text_ellipsized(r, pill_label, pill.x + 12, pill.y + 7, box_w - 24, 14,
                                        theme.badge_text);
         }

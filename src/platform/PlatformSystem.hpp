@@ -8,6 +8,7 @@
 #include <vector>
 
 struct SDL_Window;
+union SDL_Event;
 
 namespace kujira::platform {
 
@@ -34,5 +35,20 @@ void configure_frameless_window(SDL_Window* window);
 
 // Returns true if Ctrl is held (also detects Windows Precision Touchpad synthetic Ctrl-wheel pinch).
 bool is_ctrl_pressed();
+
+enum class ScrollInputSource {
+    Unknown,
+    Touchpad,
+    MouseWheel,
+};
+
+// Subscribes to platform pointer-device change notifications (X11 XInput2 on Linux).
+void init_scroll_source_tracker(SDL_Window* window);
+
+// Processes SDL_SYSWMEVENT to track whether a touchpad or mouse is currently active.
+void process_scroll_source_event(const SDL_Event& e);
+
+// Returns the currently active scroll input device class, or Unknown if unavailable.
+ScrollInputSource current_scroll_source() noexcept;
 
 } // namespace kujira::platform

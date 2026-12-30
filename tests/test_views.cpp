@@ -1361,7 +1361,7 @@ void test_ui_aa_and_middle_click_menus() {
             CHECK(activations == 1);
         }
 
-        // LightboxView right-click context menu
+            // LightboxView right-click context menu & single-finger touch pan
         {
             std::vector<MediaKey> imgs = LibraryIndex::list_directory_images(fixtures::library().root);
             CHECK(!imgs.empty());
@@ -1372,6 +1372,92 @@ void test_ui_aa_and_middle_click_menus() {
             CHECK(lb.has_context_menu());
             CHECK(lb.handle_event(mdown(SDL_BUTTON_MIDDLE, 200, 200), vp));
             CHECK(!lb.has_context_menu());
+
+            // Zoom in via wheel, then drag with 1 finger while SDL also emits SDL_TOUCH_MOUSEID
+            SDL_Event wheel{};
+            wheel.type = SDL_MOUSEWHEEL;
+            wheel.wheel.y = 4;
+            CHECK(lb.handle_event(wheel, vp));
+            CHECK(lb.zoom() > 1.02);
+
+            const double pan_x0 = lb.pan_x();
+            const double pan_y0 = lb.pan_y();
+
+            SDL_Event fd{};
+            fd.type = SDL_FINGERDOWN;
+            fd.tfinger.fingerId = 1;
+            fd.tfinger.x = 0.50f;
+            fd.tfinger.y = 0.50f;
+            lb.handle_event(fd, vp);
+
+            SDL_Event synth_down = mdown(SDL_BUTTON_LEFT, 500, 400);
+            synth_down.button.which = SDL_TOUCH_MOUSEID;
+            lb.handle_event(synth_down, vp);
+
+            SDL_Event fm{};
+            fm.type = SDL_FINGERMOTION;
+            fm.tfinger.fingerId = 1;
+            fm.tfinger.x = 0.60f;
+            fm.tfinger.y = 0.55f;
+            CHECK(lb.handle_event(fm, vp));
+
+            SDL_Event synth_mv{};
+            synth_mv.type = SDL_MOUSEMOTION;
+            synth_mv.motion.which = SDL_TOUCH_MOUSEID;
+            synth_mv.motion.x = 600;
+            synth_mv.motion.y = 440;
+            lb.handle_event(synth_mv, vp);
+
+            CHECK(lb.pan_x() > pan_x0 + 80.0);
+            CHECK(lb.pan_y() > pan_y0 + 30.0);
+
+            SDL_Event fu{};
+            fu.type = SDL_FINGERUP;
+            fu.tfinger.fingerId = 1;
+            lb.handle_event(fu, vp);
+
+            SDL_Event synth_up = mup(SDL_BUTTON_LEFT, 600, 440);
+            synth_up.button.which = SDL_TOUCH_MOUSEID;
+            lb.handle_event(synth_up, vp);
+
+            // Reset zoom, then double-tap with a 25px finger offset -> zooms in
+            lb.reset_zoom();
+            CHECK(lb.zoom() <= 1.02);
+            SDL_Event tap1 = mdown(SDL_BUTTON_LEFT, 500, 400);
+            tap1.button.which = SDL_TOUCH_MOUSEID;
+            lb.handle_event(tap1, vp);
+            SDL_Event tap1_up = mup(SDL_BUTTON_LEFT, 500, 400);
+            tap1_up.button.which = SDL_TOUCH_MOUSEID;
+            lb.handle_event(tap1_up, vp);
+
+            SDL_Event tap2 = mdown(SDL_BUTTON_LEFT, 520, 415);
+            tap2.button.which = SDL_TOUCH_MOUSEID;
+            lb.handle_event(tap2, vp);
+            CHECK(lb.zoom() > 1.5);
+
+            // Reset zoom, then swipe left -> next image, swipe right -> previous image
+            lb.reset_zoom();
+            if (imgs.size() >= 2) {
+                CHECK(lb.current_index() == 0);
+                SDL_Event sd{}; sd.type = SDL_FINGERDOWN; sd.tfinger.fingerId = 2;
+                sd.tfinger.x = 0.65f; sd.tfinger.y = 0.50f;
+                lb.handle_event(sd, vp);
+                SDL_Event sm{}; sm.type = SDL_FINGERMOTION; sm.tfinger.fingerId = 2;
+                sm.tfinger.x = 0.45f; sm.tfinger.y = 0.51f;
+                CHECK(lb.handle_event(sm, vp));
+                SDL_Event su{}; su.type = SDL_FINGERUP; su.tfinger.fingerId = 2;
+                su.tfinger.x = 0.45f; su.tfinger.y = 0.51f;
+                CHECK(lb.handle_event(su, vp));
+                CHECK(lb.current_index() == 1);
+
+                sd.tfinger.x = 0.35f; sd.tfinger.y = 0.50f;
+                lb.handle_event(sd, vp);
+                sm.tfinger.x = 0.55f; sm.tfinger.y = 0.50f;
+                CHECK(lb.handle_event(sm, vp));
+                su.tfinger.x = 0.55f; su.tfinger.y = 0.50f;
+                CHECK(lb.handle_event(su, vp));
+                CHECK(lb.current_index() == 0);
+            }
         }
     }
 }

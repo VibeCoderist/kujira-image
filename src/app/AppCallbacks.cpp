@@ -142,6 +142,9 @@ void App::wire_reader_callbacks(TopBarCallbacks& cb) {
     cb.on_toggle_reverse_scroll = [this]() { toggle_reverse_scroll(); };
     cb.on_toggle_reverse_zoom = [this]() { toggle_reverse_zoom(); };
     cb.on_cycle_touch_momentum = [this]() { cycle_touch_momentum(); };
+    cb.on_scroll_speed_delta = [this](ScrollSpeedTarget target, int delta) {
+        adjust_scroll_speed(target, delta);
+    };
     cb.on_prev_chapter = [this]() { open_sibling_chapter(-1); };
     cb.on_next_chapter = [this]() { open_sibling_chapter(1); };
     cb.on_cycle_reader_margin = [this]() { cycle_reader_margin(); };
@@ -464,23 +467,31 @@ void App::toggle_manga_rtl() {
         strip_reader_.set_direction(effective_strip_direction());
     }
     persist_settings();
-    topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                               settings_.reverse_zoom, settings_.touch_momentum);
+    sync_scroll_options();
     show_toast(settings_.strip_manga_rtl ? tr("toast.manga_rtl_on")
                                          : tr("toast.manga_rtl_off"),
                2.2);
 }
 
-void App::toggle_reverse_scroll() {
-    settings_.reverse_scroll = !settings_.reverse_scroll;
+void App::sync_scroll_options() {
     gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                settings_.touch_momentum);
+                                settings_.touch_momentum, settings_.gallery_wheel_speed,
+                                settings_.gallery_touchpad_speed, settings_.touchpad_accel);
     lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
     strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                     settings_.touch_momentum);
-    persist_settings();
+                                     settings_.touch_momentum, settings_.comic_wheel_speed,
+                                     settings_.comic_touchpad_speed, settings_.touchpad_accel);
     topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                               settings_.reverse_zoom, settings_.touch_momentum);
+                               settings_.reverse_zoom, settings_.touch_momentum,
+                               settings_.gallery_touchpad_speed, settings_.gallery_wheel_speed,
+                               settings_.comic_touchpad_speed, settings_.comic_wheel_speed,
+                               settings_.touchpad_accel);
+}
+
+void App::toggle_reverse_scroll() {
+    settings_.reverse_scroll = !settings_.reverse_scroll;
+    persist_settings();
+    sync_scroll_options();
     show_toast(settings_.reverse_scroll ? tr("toast.reverse_scroll_on")
                                         : tr("toast.reverse_scroll_off"),
                2.2);
@@ -488,14 +499,8 @@ void App::toggle_reverse_scroll() {
 
 void App::toggle_reverse_zoom() {
     settings_.reverse_zoom = !settings_.reverse_zoom;
-    gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                settings_.touch_momentum);
-    lightbox_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom);
-    strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                     settings_.touch_momentum);
     persist_settings();
-    topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                               settings_.reverse_zoom, settings_.touch_momentum);
+    sync_scroll_options();
     show_toast(settings_.reverse_zoom ? tr("toast.reverse_zoom_on")
                                       : tr("toast.reverse_zoom_off"),
                2.2);
@@ -511,13 +516,8 @@ void App::cycle_touch_momentum() {
         }
     }
     settings_.touch_momentum = next;
-    gallery_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                settings_.touch_momentum);
-    strip_reader_.set_scroll_options(settings_.reverse_scroll, settings_.reverse_zoom,
-                                     settings_.touch_momentum);
     persist_settings();
-    topbar_.set_scroll_options(settings_.strip_manga_rtl, settings_.reverse_scroll,
-                               settings_.reverse_zoom, settings_.touch_momentum);
+    sync_scroll_options();
     std::string label;
     if (next <= 0.05f) {
         label = tr("value.off", "Off");
@@ -527,6 +527,23 @@ void App::cycle_touch_momentum() {
         label = buf;
     }
     show_toast(tr_fmt("toast.touch_momentum", label), 2.2);
+}
+
+void App::adjust_scroll_speed(ScrollSpeedTarget target, int delta) {
+    float* field = &settings_.gallery_touchpad_speed;
+    float min_v = 0.1f;
+    float max_v = 3.0f;
+    switch (target) {
+    case ScrollSpeedTarget::GalleryTouchpad: field = &settings_.gallery_touchpad_speed; min_v = 0.1f; break;
+    case ScrollSpeedTarget::GalleryWheel:    field = &settings_.gallery_wheel_speed;    min_v = 0.2f; break;
+    case ScrollSpeedTarget::ComicTouchpad:   field = &settings_.comic_touchpad_speed;   min_v = 0.1f; break;
+    case ScrollSpeedTarget::ComicWheel:      field = &settings_.comic_wheel_speed;      min_v = 0.2f; break;
+    case ScrollSpeedTarget::TouchpadAccel:   field = &settings_.touchpad_accel;         min_v = 0.0f; max_v = 10.0f; break;
+    }
+    float next = std::round((*field + static_cast<float>(delta) * 0.1f) * 10.0f) / 10.0f;
+    *field = std::clamp(next, min_v, max_v);
+    persist_settings();
+    sync_scroll_options();
 }
 
 void App::cycle_reader_margin() {

@@ -564,6 +564,11 @@ void App::sync_topbar() {
     s.reverse_scroll = settings_.reverse_scroll;
     s.reverse_zoom = settings_.reverse_zoom;
     s.touch_momentum = settings_.touch_momentum;
+    s.gallery_touchpad_speed = settings_.gallery_touchpad_speed;
+    s.gallery_wheel_speed = settings_.gallery_wheel_speed;
+    s.comic_touchpad_speed = settings_.comic_touchpad_speed;
+    s.comic_wheel_speed = settings_.comic_wheel_speed;
+    s.touchpad_accel = settings_.touchpad_accel;
     s.frameless_tiles = settings_.frameless_gallery_tiles;
     s.remember_light_level = settings_.remember_light_level;
     s.gallery_has_images = gallery_.has_displayable_images();

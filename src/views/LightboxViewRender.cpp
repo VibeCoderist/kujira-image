@@ -175,25 +175,17 @@ void LightboxView::render_edge_nav(SDL_Renderer* r, const Rect& viewport, const 
         if (index_ > 0) {
             Color bg = hover_prev_ ? theme.badge_bg : theme.badge_bg.with_alpha(95);
             ui_draw::fill_rounded_rect(r, prev_btn_rect_, 10, bg);
-            int cx = prev_btn_rect_.x + bw / 2;
-            int cy = prev_btn_rect_.y + bh / 2;
-            ui_draw::set_color(r, hover_prev_ ? theme.accent : theme.badge_text);
-            SDL_RenderDrawLine(r, cx + 6, cy - 12, cx - 6, cy);
-            SDL_RenderDrawLine(r, cx - 6, cy, cx + 6, cy + 12);
-            SDL_RenderDrawLine(r, cx + 5, cy - 12, cx - 7, cy);
-            SDL_RenderDrawLine(r, cx - 7, cy, cx + 5, cy + 12);
+            ui_draw::draw_chevron(r, prev_btn_rect_.x + bw / 2, prev_btn_rect_.y + bh / 2,
+                                  ui_draw::ChevronDir::Left, 6, 12,
+                                  hover_prev_ ? theme.accent : theme.badge_text);
         }
 
         if (index_ + 1 < images_.size()) {
             Color bg = hover_next_ ? theme.badge_bg : theme.badge_bg.with_alpha(95);
             ui_draw::fill_rounded_rect(r, next_btn_rect_, 10, bg);
-            int cx = next_btn_rect_.x + bw / 2;
-            int cy = next_btn_rect_.y + bh / 2;
-            ui_draw::set_color(r, hover_next_ ? theme.accent : theme.badge_text);
-            SDL_RenderDrawLine(r, cx - 6, cy - 12, cx + 6, cy);
-            SDL_RenderDrawLine(r, cx + 6, cy, cx - 6, cy + 12);
-            SDL_RenderDrawLine(r, cx - 5, cy - 12, cx + 7, cy);
-            SDL_RenderDrawLine(r, cx + 7, cy, cx - 5, cy + 12);
+            ui_draw::draw_chevron(r, next_btn_rect_.x + bw / 2, next_btn_rect_.y + bh / 2,
+                                  ui_draw::ChevronDir::Right, 6, 12,
+                                  hover_next_ ? theme.accent : theme.badge_text);
         }
     } else {
         prev_btn_rect_ = Rect{};
@@ -269,13 +261,8 @@ void LightboxView::render_info_popover(SDL_Renderer* r, const Rect& viewport, co
         info_reveal_rect_ = Rect{card.x + 14, card.y + card.h - 36, card_w - 28, 26};
         ui_draw::fill_rounded_rect(r, info_reveal_rect_, 6,
                                    hover_info_reveal_ ? theme.accent : theme.button_bg);
-        const std::string btn_txt = tr("menu.open_folder");
-        int bw2 = 0, bh2 = 0;
-        fonts.measure(btn_txt, 12, bw2, bh2);
-        fonts.draw_text(r, btn_txt,
-                        info_reveal_rect_.x + (info_reveal_rect_.w - bw2) / 2,
-                        info_reveal_rect_.y + (info_reveal_rect_.h - bh2) / 2,
-                        12, hover_info_reveal_ ? theme.text_on_accent : theme.text);
+        ui_draw::draw_text_centered(r, fonts, tr("menu.open_folder"), info_reveal_rect_, 12,
+                                    hover_info_reveal_ ? theme.text_on_accent : theme.text);
     } else {
         info_reveal_rect_ = Rect{};
         hover_info_reveal_ = false;

@@ -49,6 +49,7 @@ void LightboxView::close() {
     }
     loader_pool_.clear_view_jobs();
     touch_tracker_.clear();
+    touch_swipe_active_ = false;
     destroy_textures(false);
     full_surface_.reset();
     preview_base_.reset();
