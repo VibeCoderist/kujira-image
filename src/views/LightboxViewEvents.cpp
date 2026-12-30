@@ -336,7 +336,7 @@ bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& vie
             pan_x_ += dx_px;
             pan_y_ += dy_px;
             if (std::hypot(dx_px, dy_px) > 2.0) {
-                last_click_ticks_ = 0;
+                has_last_click_ = false;
             }
             return true;
         }
@@ -346,7 +346,7 @@ bool LightboxView::handle_scroll_touch_input(const SDL_Event& e, const Rect& vie
             touch_swipe_dx_ += dx_px;
             touch_swipe_dy_ += dy_px;
             if (std::hypot(touch_swipe_dx_, touch_swipe_dy_) > 10.0) {
-                last_click_ticks_ = 0;
+                has_last_click_ = false;
             }
             return true;
         }
@@ -408,13 +408,13 @@ bool LightboxView::handle_button_input(const SDL_Event& e, const Rect& viewport)
             const bool is_touch_tap = (e.button.which == SDL_TOUCH_MOUSEID);
             const uint32_t tol_ms = is_touch_tap ? 420 : 360;
             const int tol_px = is_touch_tap ? 40 : 10;
-            bool is_double = (last_click_ticks_ != 0) &&
+            bool is_double = has_last_click_ &&
                              (now_ms - last_click_ticks_ <= tol_ms) &&
                              (std::abs(e.button.x - last_click_x_) <= tol_px) &&
                              (std::abs(e.button.y - last_click_y_) <= tol_px);
             if (is_double) {
                 // Consume the double-click so a 3rd click does NOT immediately zoom again!
-                last_click_ticks_ = 0;
+                has_last_click_ = false;
                 if (zoom_ > 1.05) {
                     reset_zoom();
                 } else {
@@ -422,6 +422,7 @@ bool LightboxView::handle_button_input(const SDL_Event& e, const Rect& viewport)
                 }
                 return true;
             }
+            has_last_click_ = true;
             last_click_ticks_ = now_ms;
             last_click_x_ = e.button.x;
             last_click_y_ = e.button.y;

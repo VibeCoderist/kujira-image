@@ -271,6 +271,7 @@ private:
     uint32_t touch_swipe_start_ms_ = 0;
 
     // Explicit double-click state (avoids SDL2 cumulative clicks==3 single-click zoom bug)
+    bool has_last_click_ = false;
     uint32_t last_click_ticks_ = 0;
     int last_click_x_ = 0;
     int last_click_y_ = 0;
